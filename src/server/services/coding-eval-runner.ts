@@ -221,7 +221,7 @@ function getCurrentCommitRef(cwd = process.cwd()): string {
 }
 
 function modelForExpectedTier(tier?: string): { model: string; tier: string } {
-  if (tier === 'frontier') return { model: 'gemini-3.8-hydrogen', tier: 'frontier' };
+  if (tier === 'frontier') return { model: 'gemini-helium', tier: 'frontier' };
   if (tier === 'flash_lite') return { model: 'gemini-3.5-flash-lite', tier: 'flash_lite' };
   return { model: 'gemini-3.8-flash', tier: 'flash' };
 }

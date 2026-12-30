@@ -278,7 +278,7 @@ export const appState: WebAppState = {
     snapshotFormat: "tar.gz",
     profilesPersistent: false,
     companionOptional: true,
-    model: "gemini-4-hydrogen",
+    model: "gemini-helium",
   },
   parsedBrief: initialParsedBrief,
   QUIZ_STORE_KEY: initialQuizStoreKey,

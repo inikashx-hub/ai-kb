@@ -408,6 +408,11 @@ export function renderProactivePolicySection(): void {
     dndBtn.setAttribute("aria-pressed", String(isDnd));
     dndBtn.textContent = isDnd ? "Deep Focus: On" : "Deep Focus: Off";
   }
+  const postureSel = domEl("tasksProactivePostureSelect") as HTMLSelectElement | null;
+  if (postureSel) {
+    const normalizedPosture = String(cal.posture || "balanced");
+    postureSel.value = normalizedPosture === "proactive" ? "active" : normalizedPosture;
+  }
   if (listEl) {
     listEl.innerHTML = intentions.length
       ? intentions
@@ -1423,6 +1428,17 @@ export function initInspectorToggleBindings(): void {
       renderBoundaryProactiveNudge();
     });
   }
+  const postureSel = domEl("tasksProactivePostureSelect") as HTMLSelectElement | null;
+  if (postureSel && !postureSel.dataset.bound) {
+    postureSel.dataset.bound = "1";
+    postureSel.addEventListener("change", () => {
+      const cal = loadLocalProactiveCalibration();
+      cal.posture = postureSel.value || "balanced";
+      saveLocalProactiveCalibration(cal);
+      renderProactivePolicySection();
+      renderBoundaryProactiveNudge();
+    });
+  }
 
   const autoTriageChk = domEl("tasksWebhookAutoTriageChk") as HTMLInputElement | null;
   if (autoTriageChk && !autoTriageChk.dataset.bound) {
@@ -1730,45 +1746,69 @@ export function initInspectorToggleBindings(): void {
     });
   }
 
-  const syncQbatModeUi = (mode: string) => {
+  const recallSel = domEl("qbatTargetRecallSelect") as HTMLSelectElement | null;
+  const syncQbatModeUi = (mode: string, targetRecall?: string) => {
     const cleanMode = mode === "performance" || mode === "consistency" ? mode : "auto";
-    document.querySelectorAll("button[data-qbat-mode]").forEach((b: any) => {
-      const isActive = String(b.dataset.qbatMode || "") === cleanMode;
-      b.classList.toggle("active", isActive);
-      b.setAttribute("aria-pressed", String(isActive));
+    const cleanRecall =
+      targetRecall === "0.85" || targetRecall === "0.90" || targetRecall === "0.95" || targetRecall === "0.99"
+        ? targetRecall
+        : recallSel?.value || "0.95";
+    document.querySelectorAll("button[data-qbat-mode]").forEach((b: Element) => {
+      const btn = b as HTMLButtonElement;
+      const isActive = String(btn.dataset.qbatMode || "") === cleanMode;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-pressed", String(isActive));
     });
+    if (recallSel) recallSel.value = cleanRecall;
     const meta = domEl("qbatSearchHardnessMeta");
     if (meta) {
       meta.textContent =
         cleanMode === "performance"
-          ? "Performance mode · Minimizes probe budget for fast search"
+          ? `Performance mode · Minimizes probe budget (target recall ${cleanRecall})`
           : cleanMode === "consistency"
-            ? "Consistency mode · Holds target recall across hard queries"
-            : "Auto Consistency for search · D1/σ evaluated per query";
+            ? `Consistency mode · Holds target recall ${cleanRecall} across hard queries`
+            : `Auto Consistency for search · D1/σ evaluated per query (target recall ${cleanRecall})`;
     }
   };
 
   let savedQbatMode = "auto";
+  let savedQbatRecall = "0.95";
   try {
     const raw = JSON.parse(safeGet(PROJECT_QBAT_CONFIG_KEY, "{}"));
     if (raw?.mode) savedQbatMode = String(raw.mode);
+    if (raw?.targetRecall) savedQbatRecall = String(raw.targetRecall);
   } catch (_err) { logSwallowed('tasks:L1740', _err); }
-  syncQbatModeUi(savedQbatMode);
+  syncQbatModeUi(savedQbatMode, savedQbatRecall);
 
-  document.querySelectorAll("button[data-qbat-mode]").forEach((btn: any) => {
+  document.querySelectorAll("button[data-qbat-mode]").forEach((el: Element) => {
+    const btn = el as HTMLButtonElement;
     if (btn.dataset.qbatBound) return;
     btn.dataset.qbatBound = "1";
     btn.addEventListener("click", () => {
       const mode = String(btn.dataset.qbatMode || "auto");
-      let cfg: any = {};
+      let cfg: Record<string, string> = {};
       try {
         cfg = JSON.parse(safeGet(PROJECT_QBAT_CONFIG_KEY, "{}")) || {};
       } catch (_err) { logSwallowed('tasks:L1751', _err); }
       cfg.mode = mode;
       safeSet(PROJECT_QBAT_CONFIG_KEY, JSON.stringify(cfg));
-      syncQbatModeUi(mode);
+      syncQbatModeUi(mode, cfg.targetRecall);
     });
   });
+
+  if (recallSel && !recallSel.dataset.bound) {
+    recallSel.dataset.bound = "1";
+    recallSel.addEventListener("change", () => {
+      const targetRecall = recallSel.value || "0.95";
+      let cfg: Record<string, string> = {};
+      try {
+        cfg = JSON.parse(safeGet(PROJECT_QBAT_CONFIG_KEY, "{}")) || {};
+      } catch (_err) { logSwallowed('tasks:L1766', _err); }
+      cfg.targetRecall = targetRecall;
+      safeSet(PROJECT_QBAT_CONFIG_KEY, JSON.stringify(cfg));
+      syncQbatModeUi(cfg.mode || "auto", targetRecall);
+    });
+  }
 
   renderProactivePolicySection();
 }

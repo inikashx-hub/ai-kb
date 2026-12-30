@@ -221,8 +221,26 @@ export function extractScoreTopLevelProbability(probabilities?: Record<string, n
   return Number(Math.max(...vals).toFixed(4));
 }
 
-export function extractDecisionsUsage(result: any): DecisionsUsageSummary {
-  const u = result?.usage || result?.usageMetadata || result?.usage_metadata;
+interface DecisionsAnswerEntry {
+  type?: string;
+  score?: number;
+  noul?: number;
+  confidence?: number;
+  probabilities?: Record<string, number> | null;
+  legend?: Record<string, string> | null;
+}
+
+interface DecisionsResponseLike {
+  usage?: Record<string, unknown>;
+  usageMetadata?: Record<string, unknown>;
+  usage_metadata?: Record<string, unknown>;
+  answers?: Record<string, DecisionsAnswerEntry>;
+  prompt_feedback?: unknown;
+}
+
+export function extractDecisionsUsage(result: unknown): DecisionsUsageSummary {
+  const res = result && typeof result === "object" ? (result as DecisionsResponseLike) : null;
+  const u = res?.usage || res?.usageMetadata || res?.usage_metadata;
   const rawIn = Number(u?.total_input_tokens ?? u?.input_tokens ?? u?.totalInputTokens ?? u?.promptTokenCount);
   return {
     inputTokens: Number.isFinite(rawIn) && rawIn >= 0 ? Math.round(rawIn) : null,
@@ -271,16 +289,17 @@ export function buildDecisionsRequest(inputSpec: {
   };
 }
 
-export function assertDecisionsAnswersPresent(result: any): Record<string, any> {
-  const answers = result && result.answers;
+export function assertDecisionsAnswersPresent(result: unknown): Record<string, DecisionsAnswerEntry> {
+  const res = result && typeof result === "object" ? (result as DecisionsResponseLike) : null;
+  const answers = res?.answers;
   if (!answers || typeof answers !== "object") {
-    const feedback = result && result.prompt_feedback ? JSON.stringify(result.prompt_feedback) : "";
+    const feedback = res?.prompt_feedback ? JSON.stringify(res.prompt_feedback) : "";
     throw new DecisionsApiError(
       feedback
         ? `Decisions API returned no answers (prompt feedback: ${feedback}).`
         : "Decisions API returned an empty answers object.",
-      result?.prompt_feedback ? 400 : 502,
-      result?.prompt_feedback
+      res?.prompt_feedback ? 400 : 502,
+      res?.prompt_feedback
     );
   }
   return answers;
@@ -291,22 +310,23 @@ export function normalizeAudioMimeType(rawMime?: string | null): string {
   return ALLOWED_AUDIO_MIME_TYPES.has(base) ? base : "";
 }
 
-export function validateSingleAudioPayload(body: any): ValidationResult<ValidatedAudioPayload> {
+export function validateSingleAudioPayload(body: unknown): ValidationResult<ValidatedAudioPayload> {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { ok: false, status: 400, error: "Request body must be a JSON object." };
   }
+  const src = body as Record<string, unknown>;
 
-  const prompt = String(body.prompt || "").trim().slice(0, 1200);
+  const prompt = String(src.prompt || "").trim().slice(0, 1200);
   if (!prompt) {
     return { ok: false, status: 400, error: "Missing interview prompt text." };
   }
 
-  const mimeType = normalizeAudioMimeType(body.mimeType || "audio/webm");
+  const mimeType = normalizeAudioMimeType(typeof src.mimeType === "string" ? src.mimeType : "audio/webm");
   if (!mimeType) {
     return { ok: false, status: 400, error: "Unsupported audio mimeType." };
   }
 
-  const audioB64 = String(body.audioB64 || "").replace(/\s+/g, "");
+  const audioB64 = String(src.audioB64 || "").replace(/\s+/g, "");
   if (!audioB64 || audioB64.length < 32) {
     return { ok: false, status: 400, error: "Recorded audio payload is empty or too short." };
   }
@@ -317,20 +337,20 @@ export function validateSingleAudioPayload(body: any): ValidationResult<Validate
     return { ok: false, status: 400, error: "Audio payload is not valid base64." };
   }
 
-  const title = String(body.title || "Interview Drill").trim().slice(0, 200) || "Interview Drill";
-  const onsetRaw = body.onsetDelaySec;
+  const title = String(src.title || "Interview Drill").trim().slice(0, 200) || "Interview Drill";
+  const onsetRaw = src.onsetDelaySec;
   const onsetDelaySec =
     typeof onsetRaw === "number" && Number.isFinite(onsetRaw) && onsetRaw >= 0 && onsetRaw <= 120
       ? Number(onsetRaw.toFixed(2))
       : null;
 
-  const durRaw = body.durationSec;
+  const durRaw = src.durationSec;
   const durationSec =
     typeof durRaw === "number" && Number.isFinite(durRaw) && durRaw >= 0 && durRaw <= 600
       ? Number(durRaw.toFixed(1))
       : null;
 
-  const initiationFocus = Boolean(body.initiationFocus);
+  const initiationFocus = Boolean(src.initiationFocus);
 
   return {
     ok: true,
@@ -346,14 +366,15 @@ export function validateSingleAudioPayload(body: any): ValidationResult<Validate
   };
 }
 
-export function validateBlitzPayload(body: any): ValidationResult<ValidatedBlitzPayload> {
+export function validateBlitzPayload(body: unknown): ValidationResult<ValidatedBlitzPayload> {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { ok: false, status: 400, error: "Request body must be a JSON object." };
   }
-  if (!Array.isArray(body.clips) || body.clips.length === 0) {
+  const src = body as Record<string, unknown>;
+  if (!Array.isArray(src.clips) || src.clips.length === 0) {
     return { ok: false, status: 400, error: "Expected non-empty clips array." };
   }
-  if (body.clips.length > MAX_BLITZ_CLIPS) {
+  if (src.clips.length > MAX_BLITZ_CLIPS) {
     return {
       ok: false,
       status: 400,
@@ -361,13 +382,15 @@ export function validateBlitzPayload(body: any): ValidationResult<ValidatedBlitz
     };
   }
 
-  const initiationFocus = Boolean(body.initiationFocus);
+  const initiationFocus = Boolean(src.initiationFocus);
   const normalizedClips: ValidatedAudioPayload[] = [];
-  for (let i = 0; i < body.clips.length; i++) {
-    const check = validateSingleAudioPayload({
-      ...body.clips[i],
-      initiationFocus,
-    });
+  for (let i = 0; i < src.clips.length; i++) {
+    const rawClip = src.clips[i];
+    const check = validateSingleAudioPayload(
+      rawClip && typeof rawClip === "object" && !Array.isArray(rawClip)
+        ? { ...(rawClip as Record<string, unknown>), initiationFocus }
+        : { initiationFocus }
+    );
     if (!check.ok) {
       return {
         ok: false,
@@ -436,7 +459,7 @@ function pickTopProbEntry(
 }
 
 export function parseAudioRubricAnswers(
-  result: any,
+  result: unknown,
   options: { initiationFocus?: boolean } = {}
 ): ParsedAudioRubricResult {
   const initiationFocus = Boolean(options.initiationFocus);

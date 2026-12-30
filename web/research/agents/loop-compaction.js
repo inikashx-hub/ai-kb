@@ -16,10 +16,11 @@ export const DEFAULT_COMPACTION_TURN_THRESHOLD = 28;
 export const DEFAULT_COMPACTION_BYTE_THRESHOLD = 96_000;
 export const DEFAULT_COMPACTION_RECENT_TURNS = 10;
 export const DEFAULT_COMPACTION_MODEL = 'gemini-3.5-flash-lite';
-export const COMPACTION_FALLBACK_MODEL = 'gemini-4-hydrogen';
+export const COMPACTION_FALLBACK_MODEL = 'gemini-helium';
 export const FREE_COMPACTION_MODELS = [
     'gemini-3.5-flash-lite',
     'gemini-3.8-flash',
+    'gemini-helium',
     'gemini-4-hydrogen',
     'gemini-3.1-flash-lite',
 ];

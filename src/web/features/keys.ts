@@ -123,7 +123,7 @@ export function getOrderedBrowserKeyEntries(
     }
   }
   if (!ordered.length) {
-    return list.map((apiKey, idx) => ({ idx, apiKey, model: "gemini-4-hydrogen" }));
+    return list.map((apiKey, idx) => ({ idx, apiKey, model: "gemini-helium" }));
   }
   return ordered;
 }
@@ -325,12 +325,16 @@ export function initKeysUI(): void {
   }
   if (maskBtn && input && !maskBtn.dataset.bound) {
     maskBtn.dataset.bound = "1";
-    maskBtn.setAttribute("aria-label", "Reveal API keys");
-    maskBtn.setAttribute("aria-pressed", String(!input.classList.contains("masked")));
-    maskBtn.addEventListener("click", () => {
-      const masked = input.classList.toggle("masked");
+    const syncMaskBtn = () => {
+      const masked = input.classList.contains("masked");
       maskBtn.textContent = masked ? "Show Keys" : "Hide Keys";
+      maskBtn.setAttribute("aria-label", masked ? "Reveal API keys" : "Hide API keys");
       maskBtn.setAttribute("aria-pressed", String(!masked));
+    };
+    syncMaskBtn();
+    maskBtn.addEventListener("click", () => {
+      input.classList.toggle("masked");
+      syncMaskBtn();
     });
   }
   if (backBtn && !backBtn.dataset.bound) {
@@ -378,11 +382,14 @@ export function initKeysUI(): void {
   }
   if (maskSearchBtn && !maskSearchBtn.dataset.bound) {
     maskSearchBtn.dataset.bound = "1";
+    maskSearchBtn.setAttribute("aria-label", "Reveal search API keys");
+    maskSearchBtn.setAttribute("aria-pressed", "false");
     maskSearchBtn.addEventListener("click", () => {
       const reveal = (tvInput?.type || "password") === "password";
       if (tvInput) tvInput.type = reveal ? "text" : "password";
       if (exInput) exInput.type = reveal ? "text" : "password";
       maskSearchBtn.textContent = reveal ? "Hide Search Keys" : "Show Search Keys";
+      maskSearchBtn.setAttribute("aria-label", reveal ? "Hide search API keys" : "Reveal search API keys");
       maskSearchBtn.setAttribute("aria-pressed", String(reveal));
     });
   }

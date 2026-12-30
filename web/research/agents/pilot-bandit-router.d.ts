@@ -29,6 +29,33 @@ export declare const DEFAULT_PILOT_CONFIG: {
     dailyPerKeyFrontierSoftCap: number;
     dailyPerKeyTotalSoftCap: number;
 };
+type LooseRecord = Record<string, unknown>;
+interface SerializedArmState {
+    model: string;
+    tier: string;
+    unitCost: number;
+    priorQuality: number;
+    A: number[];
+    AInv: number[];
+    b: number[];
+    pulls: number;
+    discountedPulls: number;
+    successes: number;
+    ewmaReward: number;
+    ewmaErrorRate: number;
+    ewmaLatencyMs: number;
+    recent429Score: number;
+    last429AtMs: number;
+    lastUsedAtMs: number;
+}
+interface RoutingContextLike {
+    vector: number[];
+    hardnessScore: number;
+    isFinalSynthesis?: boolean;
+    isMidLoopToolRound?: boolean;
+    quotaSnapshot?: QuotaPressureSnapshot;
+    [key: string]: unknown;
+}
 /**
  * Exact Sherman-Morrison rank-1 update with optional ParetoBandit geometric forgetting.
  */
@@ -55,8 +82,8 @@ export interface QuotaPressureSnapshot {
  * into a single normalized [0, 1] quota pressure snapshot.
  */
 export declare function computeQuotaPressureSnapshot({ quotaSummary, quotaToday, policy, }?: {
-    quotaSummary?: any;
-    quotaToday?: any;
+    quotaSummary?: LooseRecord | null;
+    quotaToday?: LooseRecord | null;
     policy?: Partial<typeof DEFAULT_PILOT_CONFIG>;
 }): QuotaPressureSnapshot;
 /**
@@ -74,14 +101,26 @@ export declare function estimateLexicalQueryHardness(taskQuery?: string, { promp
 /**
  * Build the normalized d=8 contextual feature vector x in R^8 for LinUCB & ParetoBandit.
  */
-export declare function extractRoutingContextVector({ qbatFeatures, taskQuery, round, isFinalSynthesis, hasToolResults, promptChars, toolCount, threadRole, quotaSummary, quotaToday, quotaPressureSnapshot, }?: any): {
+export declare function extractRoutingContextVector({ qbatFeatures, taskQuery, round, isFinalSynthesis, hasToolResults, promptChars, toolCount, threadRole, quotaSummary, quotaToday, quotaPressureSnapshot, }?: {
+    qbatFeatures?: LooseRecord | null;
+    taskQuery?: string;
+    round?: number;
+    isFinalSynthesis?: boolean;
+    hasToolResults?: boolean;
+    promptChars?: number;
+    toolCount?: number;
+    threadRole?: string;
+    quotaSummary?: LooseRecord | null;
+    quotaToday?: LooseRecord | null;
+    quotaPressureSnapshot?: QuotaPressureSnapshot | null;
+}): {
     vector: number[];
-    rawFeatures: any[];
+    rawFeatures: number[];
     hardnessScore: number;
     ambiguityRatio: number;
     selectivityPressure: number;
-    quotaPressure: any;
-    quotaSnapshot: any;
+    quotaPressure: number;
+    quotaSnapshot: QuotaPressureSnapshot;
     isFinalSynthesis: boolean;
     isMidLoopToolRound: boolean;
     round: number;
@@ -91,14 +130,39 @@ export declare function extractRoutingContextVector({ qbatFeatures, taskQuery, r
  * Create a persistent PILOT + ParetoBandit contextual bandit model router.
  */
 export declare function createPilotBanditRouter({ initialState, persistFn, nowFn, config, armCatalog, }?: {
-    initialState?: any;
-    persistFn?: ((state: any) => void) | null;
+    initialState?: LooseRecord | null;
+    persistFn?: ((state: LooseRecord) => void) | null;
     nowFn?: () => number;
     config?: Partial<typeof DEFAULT_PILOT_CONFIG>;
     armCatalog?: PilotArmDefinition[];
 }): {
-    selectModelCascade: ({ primaryModel, fallbackModels, skippedModels, routingContext, qbatFeatures, taskQuery, round, isFinalSynthesis, hasToolResults, promptChars, toolCount, threadRole, quotaSummary, quotaToday, stepRoleInfo, cscrDecision, }?: any) => {
-        selectedModel: any;
+    selectModelCascade: ({ primaryModel, fallbackModels, skippedModels, routingContext, qbatFeatures, taskQuery, round, isFinalSynthesis, hasToolResults, promptChars, toolCount, threadRole, quotaSummary, quotaToday, stepRoleInfo, cscrDecision, }?: {
+        primaryModel?: string;
+        fallbackModels?: string[];
+        skippedModels?: Iterable<string> | null;
+        routingContext?: RoutingContextLike | null;
+        qbatFeatures?: LooseRecord | null;
+        taskQuery?: string;
+        round?: number;
+        isFinalSynthesis?: boolean;
+        hasToolResults?: boolean;
+        promptChars?: number;
+        toolCount?: number;
+        threadRole?: string;
+        quotaSummary?: LooseRecord | null;
+        quotaToday?: LooseRecord | null;
+        stepRoleInfo?: {
+            forceEscalate?: boolean;
+            recommendedTier?: string;
+            allowDowngrade?: boolean;
+            stepRole?: string;
+        } | null;
+        cscrDecision?: {
+            selectedModel?: string;
+            [key: string]: unknown;
+        } | null;
+    }) => {
+        selectedModel: string;
         orderedModels: string[];
         switchedFromPrimary: boolean;
         decisionReason: string;
@@ -107,9 +171,9 @@ export declare function createPilotBanditRouter({ initialState, persistFn, nowFn
         knapsackBudget: number;
         quotaPressure: number;
         quotaTier: string;
-        hardnessScore: any;
-        isFinalSynthesis: any;
-        vector: any;
+        hardnessScore: number;
+        isFinalSynthesis: boolean | undefined;
+        vector: number[];
         armScores: {
             model: string;
             tier: string;
@@ -126,7 +190,25 @@ export declare function createPilotBanditRouter({ initialState, persistFn, nowFn
             pulls: number;
         }[];
     };
-    recordOutcome: ({ model, ok, status, err, latencyMs, round, isFinalSynthesis, hasToolResults, promptChars, taskQuery, qbatFeatures, routingContext, contextVector, quotaSummary, quotaToday, unitCost, qualityScore, }?: any) => {
+    recordOutcome: ({ model, ok, status, err, latencyMs, round, isFinalSynthesis, hasToolResults, promptChars, taskQuery, qbatFeatures, routingContext, contextVector, quotaSummary, quotaToday, unitCost, qualityScore, }?: {
+        model?: string;
+        ok?: boolean;
+        status?: number;
+        err?: unknown;
+        latencyMs?: number;
+        round?: number;
+        isFinalSynthesis?: boolean;
+        hasToolResults?: boolean;
+        promptChars?: number;
+        taskQuery?: string;
+        qbatFeatures?: LooseRecord | null;
+        routingContext?: RoutingContextLike | null;
+        contextVector?: number[] | null;
+        quotaSummary?: LooseRecord | null;
+        quotaToday?: LooseRecord | null;
+        unitCost?: number | null;
+        qualityScore?: number | null;
+    }) => {
         model: string;
         reward: number;
         dualLambda: number;
@@ -141,7 +223,7 @@ export declare function createPilotBanditRouter({ initialState, persistFn, nowFn
         ewmaBurnRatio: number;
         totalDecisions: number;
         proactiveDowngrades: number;
-        lastDecision: any;
+        lastDecision: LooseRecord | null;
         arms: Record<string, any>;
         config: {
             alpha: number;
@@ -151,7 +233,7 @@ export declare function createPilotBanditRouter({ initialState, persistFn, nowFn
             hardQueryThreshold: number;
         };
     };
-    loadState: (raw: any) => void;
+    loadState: (raw: LooseRecord | null | undefined) => void;
     toJSON: () => {
         version: number;
         dim: number;
@@ -159,10 +241,11 @@ export declare function createPilotBanditRouter({ initialState, persistFn, nowFn
         ewmaBurnRatio: number;
         totalDecisions: number;
         proactiveDowngrades: number;
-        lastDecision: any;
-        arms: Record<string, any>;
+        lastDecision: LooseRecord | null;
+        arms: Record<string, SerializedArmState>;
         updatedAtMs: number;
     };
     reset: () => void;
 };
+export {};
 //# sourceMappingURL=pilot-bandit-router.d.ts.map

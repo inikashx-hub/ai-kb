@@ -91,10 +91,40 @@ export const DEFAULT_PILOT_CONFIG = {
   dailyPerKeyTotalSoftCap: 45,
 };
 
-function clamp(v: any, min: number, max: number, fallback = min): number {
+function clamp(v: unknown, min: number, max: number, fallback = min): number {
   const n = Number(v);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, n));
+}
+
+type LooseRecord = Record<string, unknown>;
+
+interface SerializedArmState {
+  model: string;
+  tier: string;
+  unitCost: number;
+  priorQuality: number;
+  A: number[];
+  AInv: number[];
+  b: number[];
+  pulls: number;
+  discountedPulls: number;
+  successes: number;
+  ewmaReward: number;
+  ewmaErrorRate: number;
+  ewmaLatencyMs: number;
+  recent429Score: number;
+  last429AtMs: number;
+  lastUsedAtMs: number;
+}
+
+interface RoutingContextLike {
+  vector: number[];
+  hardnessScore: number;
+  isFinalSynthesis?: boolean;
+  isMidLoopToolRound?: boolean;
+  quotaSnapshot?: QuotaPressureSnapshot;
+  [key: string]: unknown;
 }
 
 function makeIdentityMatrix(dim: number, scale = 1.0): number[] {
@@ -289,8 +319,8 @@ export function computeQuotaPressureSnapshot({
   quotaToday = null,
   policy = DEFAULT_PILOT_CONFIG,
 }: {
-  quotaSummary?: any;
-  quotaToday?: any;
+  quotaSummary?: LooseRecord | null;
+  quotaToday?: LooseRecord | null;
   policy?: Partial<typeof DEFAULT_PILOT_CONFIG>;
 } = {}): QuotaPressureSnapshot {
   const cfg = { ...DEFAULT_PILOT_CONFIG, ...(policy || {}) };
@@ -325,7 +355,7 @@ export function computeQuotaPressureSnapshot({
     for (const [m, rawCnt] of Object.entries(counts)) {
       const cnt = Math.max(0, Number(rawCnt) || 0);
       totalCalls += cnt;
-      if (/hydrogen|pro|ultra|frontier/i.test(m)) {
+      if (/helium|hydrogen|pro|ultra|frontier/i.test(m)) {
         frontierCalls += cnt;
       }
     }
@@ -430,7 +460,19 @@ export function extractRoutingContextVector({
   quotaSummary = null,
   quotaToday = null,
   quotaPressureSnapshot = null,
-}: any = {}) {
+}: {
+  qbatFeatures?: LooseRecord | null;
+  taskQuery?: string;
+  round?: number;
+  isFinalSynthesis?: boolean;
+  hasToolResults?: boolean;
+  promptChars?: number;
+  toolCount?: number;
+  threadRole?: string;
+  quotaSummary?: LooseRecord | null;
+  quotaToday?: LooseRecord | null;
+  quotaPressureSnapshot?: QuotaPressureSnapshot | null;
+} = {}) {
   const quotaSnap =
     quotaPressureSnapshot && typeof quotaPressureSnapshot.pressure === 'number'
       ? quotaPressureSnapshot
@@ -522,8 +564,8 @@ export function createPilotBanditRouter({
   config = {},
   armCatalog = DEFAULT_PILOT_ARMS,
 }: {
-  initialState?: any;
-  persistFn?: ((state: any) => void) | null;
+  initialState?: LooseRecord | null;
+  persistFn?: ((state: LooseRecord) => void) | null;
   nowFn?: () => number;
   config?: Partial<typeof DEFAULT_PILOT_CONFIG>;
   armCatalog?: PilotArmDefinition[];
@@ -537,7 +579,7 @@ export function createPilotBanditRouter({
   let ewmaBurnRatio = 0.5;
   let totalDecisions = 0;
   let proactiveDowngrades = 0;
-  let lastDecision: any = null;
+  let lastDecision: LooseRecord | null = null;
 
   const arms = new Map<string, ArmState>();
 
@@ -578,7 +620,7 @@ export function createPilotBanditRouter({
   };
 
   const serialize = () => {
-    const serializedArms: Record<string, any> = {};
+    const serializedArms: Record<string, SerializedArmState> = {};
     for (const [m, st] of arms.entries()) {
       serializedArms[m] = {
         model: st.model,
@@ -620,7 +662,7 @@ export function createPilotBanditRouter({
     }
   };
 
-  const loadState = (raw: any) => {
+  const loadState = (raw: LooseRecord | null | undefined) => {
     if (!raw || typeof raw !== 'object') return;
     if (Number.isFinite(Number(raw.lambdaDual))) {
       lambdaDual = clamp(raw.lambdaDual, 0, cfg.maxDual, 0);
@@ -635,21 +677,21 @@ export function createPilotBanditRouter({
       proactiveDowngrades = Math.max(0, Math.trunc(Number(raw.proactiveDowngrades)));
     }
     if (raw.lastDecision && typeof raw.lastDecision === 'object') {
-      lastDecision = { ...raw.lastDecision };
+      lastDecision = { ...(raw.lastDecision as LooseRecord) };
     }
     if (raw.arms && typeof raw.arms === 'object') {
-      for (const [m, savedArm] of Object.entries(raw.arms as Record<string, any>)) {
+      for (const [m, savedArm] of Object.entries(raw.arms as Record<string, LooseRecord>)) {
         if (!savedArm || typeof savedArm !== 'object') continue;
         const target = getOrCreateArm(m);
         if (!target) continue;
         if (Array.isArray(savedArm.A) && savedArm.A.length === dim * dim) {
-          target.A = savedArm.A.map((v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0));
+          target.A = savedArm.A.map((v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0));
         }
         if (Array.isArray(savedArm.AInv) && savedArm.AInv.length === dim * dim) {
-          target.AInv = savedArm.AInv.map((v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0));
+          target.AInv = savedArm.AInv.map((v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0));
         }
         if (Array.isArray(savedArm.b) && savedArm.b.length === dim) {
-          target.b = savedArm.b.map((v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0));
+          target.b = savedArm.b.map((v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0));
         }
         const rawPulls = Number(savedArm.pulls);
         const rawDiscPulls = Number(savedArm.discountedPulls);
@@ -674,12 +716,12 @@ export function createPilotBanditRouter({
 
   const scoreArm = (
     arm: ArmState,
-    ctx: any,
+    ctx: RoutingContextLike,
     effectiveDual: number,
     quotaSnap: QuotaPressureSnapshot,
     now: number,
-    cscrScoreObj: any = null,
-    stepRoleInfo: any = null
+    cscrScoreObj: { cscrScore?: unknown } | null = null,
+    stepRoleInfo: { forceEscalate?: boolean; recommendedTier?: string } | null = null
   ) => {
     const x: number[] = ctx.vector;
     const theta = solveLinearSystem(arm.A, arm.b);
@@ -761,7 +803,29 @@ export function createPilotBanditRouter({
     quotaToday = null,
     stepRoleInfo = null,
     cscrDecision = null,
-  }: any = {}) => {
+  }: {
+    primaryModel?: string;
+    fallbackModels?: string[];
+    skippedModels?: Iterable<string> | null;
+    routingContext?: RoutingContextLike | null;
+    qbatFeatures?: LooseRecord | null;
+    taskQuery?: string;
+    round?: number;
+    isFinalSynthesis?: boolean;
+    hasToolResults?: boolean;
+    promptChars?: number;
+    toolCount?: number;
+    threadRole?: string;
+    quotaSummary?: LooseRecord | null;
+    quotaToday?: LooseRecord | null;
+    stepRoleInfo?: {
+      forceEscalate?: boolean;
+      recommendedTier?: string;
+      allowDowngrade?: boolean;
+      stepRole?: string;
+    } | null;
+    cscrDecision?: { selectedModel?: string; [key: string]: unknown } | null;
+  } = {}) => {
     const now = nowFn();
     const skipSet = skippedModels instanceof Set
       ? skippedModels
@@ -860,7 +924,7 @@ export function createPilotBanditRouter({
         : stepRoleInfo?.forceEscalate
           ? 'router_r1_error_escalation'
           : roleRequiresFrontier
-            ? `router_r1_${stepRoleInfo.stepRole}`
+            ? `router_r1_${stepRoleInfo?.stepRole || 'step'}`
             : 'reserve_frontier_high_hardness';
     } else if (roleProactiveSubtaskDelegation && cscrDecision?.selectedModel && !primaryDegraded) {
       const cscrTop = cscrDecision.selectedModel;
@@ -871,7 +935,7 @@ export function createPilotBanditRouter({
           ...scored.filter(s => s.model !== cscrTop).sort((a, b) => b.scalarizedScore - a.scalarizedScore),
         ];
       }
-      decisionReason = `router_r1_cscr_${stepRoleInfo.stepRole}`;
+      decisionReason = `router_r1_cscr_${stepRoleInfo?.stepRole || 'step'}`;
     } else if (primaryHealthy && !primaryDegraded && !quotaSnap.isTight && qP < 0.35 && effectiveDual < 0.35) {
       ordered = [
         ...scored.filter(s => s.model === primaryModel),
@@ -949,8 +1013,26 @@ export function createPilotBanditRouter({
     quotaToday = null,
     unitCost = null,
     qualityScore = null,
-  }: any = {}) => {
-    const arm = getOrCreateArm(model);
+  }: {
+    model?: string;
+    ok?: boolean;
+    status?: number;
+    err?: unknown;
+    latencyMs?: number;
+    round?: number;
+    isFinalSynthesis?: boolean;
+    hasToolResults?: boolean;
+    promptChars?: number;
+    taskQuery?: string;
+    qbatFeatures?: LooseRecord | null;
+    routingContext?: RoutingContextLike | null;
+    contextVector?: number[] | null;
+    quotaSummary?: LooseRecord | null;
+    quotaToday?: LooseRecord | null;
+    unitCost?: number | null;
+    qualityScore?: number | null;
+  } = {}) => {
+    const arm = getOrCreateArm(model || '');
     if (!arm) return null;
 
     const now = nowFn();
@@ -975,8 +1057,9 @@ export function createPilotBanditRouter({
             });
 
     const x: number[] = ctx.vector;
-    const statusCode = Number(status || err?.status || err?.statusCode || (ok ? 200 : 500));
-    const is429OrOverload = !ok && (statusCode === 429 || statusCode === 503 || statusCode === 504 || /429|resource_exhausted|quota|overload|timeout/i.test(String(err?.message || '')));
+    const errObj = err && typeof err === 'object' ? (err as { status?: unknown; statusCode?: unknown; message?: unknown }) : null;
+    const statusCode = Number(status || errObj?.status || errObj?.statusCode || (ok ? 200 : 500));
+    const is429OrOverload = !ok && (statusCode === 429 || statusCode === 503 || statusCode === 504 || /429|resource_exhausted|quota|overload|timeout/i.test(String(errObj?.message || '')));
 
     const latMs = Math.max(50, Number(latencyMs) || arm.ewmaLatencyMs || arm.latencyPriorMs);
     const latTerm = clamp(1 - latMs / Math.max(1000, cfg.latencyScaleMs), 0.1, 1.0, 0.7);

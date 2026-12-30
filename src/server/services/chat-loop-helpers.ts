@@ -1,4 +1,5 @@
 import { buildToolInstructionsSection } from '../../../web/lib/project-core.mjs';
+import { logSwallowed } from './error-log.js';
 
 export interface DomainPackLike {
   name?: string;
@@ -13,6 +14,9 @@ export function filterAllowedMcpConnectors<T extends { id?: string }>(
   rawEnabledMcp: T[],
   allowedConnectors: string[]
 ): T[] {
+  if (allowedConnectors.includes('__deny_all__')) {
+    return [];
+  }
   if (
     !allowedConnectors.length ||
     allowedConnectors.includes('*') ||
@@ -70,7 +74,8 @@ export function extractSubagentJsonSummary(rawText = ''): SubagentJsonSummary | 
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as SubagentJsonSummary)
       : null;
-  } catch {
+  } catch (err: unknown) {
+    logSwallowed('chat-loop-helpers:extractSubagentJsonSummary', err);
     return null;
   }
 }

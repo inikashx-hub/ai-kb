@@ -656,6 +656,10 @@ export function bindMcpUiEvents(): void {
       const coordOn = Boolean((domEl("tutorMcpCoordCheck") as HTMLInputElement | null)?.checked ?? true);
       const workerOn = Boolean((domEl("tutorMcpWorkerCheck") as HTMLInputElement | null)?.checked ?? true);
       const enabledRoles = [coordOn ? "coordinator" : "", workerOn ? "worker" : ""].filter(Boolean);
+      if (enabledRoles.length === 0) {
+        setMcpFormNotice("Select at least one role (Coordinator or Workers), or pause the connector after adding.", "err");
+        return;
+      }
 
       if (transport === "server_json") {
         if (!serverJsonRaw) {
@@ -678,6 +682,7 @@ export function bindMcpUiEvents(): void {
             authToken,
             writePolicy: writePolicy === "read_only" ? "deny" : "ask",
             proxyExecutionTier,
+            enabledRoles,
           }),
         }).catch(() => null);
         const data = await resp?.json().catch(() => ({}));
@@ -714,7 +719,7 @@ export function bindMcpUiEvents(): void {
           args: argsRaw ? argsRaw.split(/\s+/) : [],
           writePolicy: writePolicy === "read_only" ? "deny" : "ask",
           proxyExecutionTier,
-          enabledRoles: enabledRoles.length ? enabledRoles : ["coordinator", "worker"],
+          enabledRoles,
         }),
       }).catch(() => null);
       const data = await resp?.json().catch(() => ({}));

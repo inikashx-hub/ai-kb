@@ -35,6 +35,7 @@ import {
   normalizeMemoryEntries,
   normalizeRoleRouting,
   resolveEdgeApiEndpoints,
+  resolveRoleExecutionRoute,
   validateEdgeRelayTargetUrl,
 } from "../../research/studio/project-core.js";
 import { summarizeVaultSlotStatuses } from "../../research/workspace/workspace-vault.js";
@@ -597,12 +598,12 @@ export function renderTutorRoutingPopover(): void {
   const routing = loadRoleRouting();
   const roles = ["coordinator", "worker", "side", "filter", "quant", "reasoning", "english", "synthesizer", "critic", "coder"];
   for (const role of roles) {
-    const cfg = routing?.[role];
-    if (!cfg) continue;
+    const resolved = resolveRoleExecutionRoute(routing, role);
     const modelSel = domEl(`tutorRouteModel_${role}`) as HTMLSelectElement | null;
     const depthSel = domEl(`tutorRouteDepth_${role}`) as HTMLSelectElement | null;
-    if (modelSel && cfg.model) modelSel.value = cfg.model;
-    if (depthSel && cfg.thinkingLevel) depthSel.value = cfg.thinkingLevel;
+    const modelValue = role === "filter" && !resolved.enabled ? "off" : resolved.primaryModel;
+    if (modelSel && modelValue) modelSel.value = modelValue;
+    if (depthSel && resolved.thinkingLevel) depthSel.value = resolved.thinkingLevel;
   }
   const relayInput = domEl("tutorEdgeRelayInput") as HTMLInputElement | null;
   const relayStatus = domEl("tutorEdgeRelayStatus");

@@ -227,13 +227,13 @@
 
 .pg-mini-btn.active {
   background: var(--accent-soft);
-  color: #93c5fd;
-  border-color: rgba(59, 130, 246, 0.4);
+  color: var(--accent-text);
+  border-color: var(--accent-border);
 }
 
 .pg-mini-btn-danger {
-  color: #fca5a5;
-  border-color: rgba(239, 68, 68, 0.4);
+  color: var(--err-text);
+  border-color: var(--err-border);
   background: rgba(239, 68, 68, 0.12);
 }
 
@@ -276,8 +276,8 @@
 
 .pg-seg-btn.active {
   background: var(--accent-soft);
-  color: #93c5fd;
-  border-color: rgba(59, 130, 246, 0.35);
+  color: var(--accent-text);
+  border-color: var(--accent-border);
 }
 
 .pg-branches {
@@ -363,8 +363,8 @@
 
 .pg-tab-btn.active {
   background: var(--accent-soft);
-  color: #93c5fd;
-  border-color: rgba(59, 130, 246, 0.35);
+  color: var(--accent-text);
+  border-color: var(--accent-border);
 }
 
 .pg-mono,

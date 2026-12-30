@@ -157,20 +157,28 @@ export function refreshLiveCoachVisibility(): void {
   const keyCount = loadBrowserKeyPool().length;
   const serverOk = Boolean(appState.serverProjectHealth?.serverAiAvailable);
   if (statusMsg) {
+    const modeNote =
+      liveOn && (mode === "gemini4-live" || mode === "phonic-11")
+        ? " Real-time voice call buttons are unavailable in this build — use Rapid-Fire recording or 4G Lite text replies."
+        : liveOn && mode === "lite-4g"
+          ? " Use the text reply box below for 4G Lite turns (voice turn streaming is unavailable)."
+          : "";
     statusMsg.textContent = serverOk
-      ? `Server AI Ready (${keyCount} browser key(s) also loaded for direct fallback).`
+      ? `Server AI Ready (${keyCount} browser key(s) also loaded for direct fallback).${modeNote}`
       : keyCount
-        ? `${keyCount} browser key(s) ready in Keys tab.`
-        : "No keys saved yet — click Manage Keys or use Rapid-Fire Local Deck (0 ms).";
+        ? `${keyCount} browser key(s) ready in Keys tab.${modeNote}`
+        : `No keys saved yet — click Manage Keys or use Rapid-Fire Local Deck (0 ms).${modeNote}`;
   }
 
   domEl("aiAnalyzeBtn")?.classList.toggle("hidden", !liveOn || !recordedBlob);
   domEl("decisionScoreBtn")?.classList.toggle("hidden", !liveOn || !recordedBlob);
   domEl("lite4gStartBtn")?.classList.toggle("hidden", !liveOn || mode !== "lite-4g");
-  domEl("lite4gTurnBtn")?.classList.toggle("hidden", !liveOn || mode !== "lite-4g");
+  domEl("lite4gTurnBtn")?.classList.add("hidden");
   domEl("lite4gStopBtn")?.classList.toggle("hidden", !liveOn || mode !== "lite-4g");
   domEl("lite4gFallbackRow")?.classList.toggle("hidden", !liveOn || mode !== "lite-4g");
-  domEl("liveConnectBtn")?.classList.toggle("hidden", !liveOn || (mode !== "gemini4-live" && mode !== "phonic-11"));
+  domEl("liveConnectBtn")?.classList.add("hidden");
+  domEl("livePttBtn")?.classList.add("hidden");
+  domEl("liveDisconnectBtn")?.classList.add("hidden");
 }
 
 async function startRecordingDrill(): Promise<void> {

@@ -524,7 +524,7 @@ export function formatCompactModelName(modelId) {
     const meta = ROUTABLE_MODEL_MAP.get(m);
     if (meta)
         return meta.shortLabel;
-    return m.replace(/^gemini-/i, '').slice(0, 14) || 'H4';
+    return m.replace(/^gemini-/i, '').slice(0, 14) || 'Helium';
 }
 export function formatRoleRoutingSummary(roleRouting) {
     const r = normalizeRoleRouting(roleRouting);

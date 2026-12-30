@@ -636,13 +636,14 @@ test("Phase 3b: executeServerKbTool supports SiftMax b1 vector scoring, borderli
 test("Phase 4: normalizeRoleRouting, presets, XHIGH clamping, and fallback cascades behave deterministically", () => {
   assert.deepEqual(ROLE_ROUTING_ROLES, ["coordinator", "worker", "side", "filter"]);
   assert.ok(ROUTABLE_TEXT_MODELS.every(m => !m.paid));
+  assert.ok(ROUTABLE_TEXT_MODELS.some(m => m.id === "gemini-helium" && m.supportsXHigh));
   assert.ok(ROUTABLE_TEXT_MODELS.some(m => m.id === "gemini-4-hydrogen" && m.supportsXHigh));
   assert.ok(!ROUTABLE_TEXT_MODELS.some(m => /neon|carbon|argon|claude/i.test(m.id)));
 
   const defaults = normalizeRoleRouting(null);
   assert.deepEqual(defaults, DEFAULT_ROLE_ROUTING);
 
-  // Gemini 3.x does not support XHIGH -> clamp to HIGH; reject deprecated, paid, or Claude IDs -> fallback to free Hydrogen
+  // Gemini 3.x does not support XHIGH -> clamp to HIGH; reject deprecated, paid, or Claude IDs -> fallback to free Helium
   const sanitized = normalizeRoleRouting({
     coordinator: { model: "gemini-1.5-pro", thinkingLevel: "XHIGH" },
     worker: { model: "gemini-3.5-flash-lite", thinkingLevel: "XHIGH" },
@@ -650,18 +651,22 @@ test("Phase 4: normalizeRoleRouting, presets, XHIGH clamping, and fallback casca
     filter: { model: "off", thinkingLevel: "XHIGH" },
     coder: { model: "claude-opus-5.5", thinkingLevel: "XHIGH" },
   });
-  assert.equal(sanitized.coordinator.model, "gemini-4-hydrogen");
+  assert.equal(sanitized.coordinator.model, "gemini-helium");
   assert.equal(sanitized.coordinator.thinkingLevel, "XHIGH");
   assert.equal(sanitized.worker.model, "gemini-3.5-flash-lite");
   assert.equal(sanitized.worker.thinkingLevel, "HIGH");
   assert.equal(sanitized.side.model, "gemini-3.5-flash-lite");
   assert.equal(sanitized.side.thinkingLevel, "HIGH");
-  assert.equal(sanitized.coder.model, "gemini-4-hydrogen");
+  assert.equal(sanitized.coder.model, "gemini-helium");
   assert.equal(sanitized.coder.thinkingLevel, "XHIGH");
   assert.equal(sanitized.filter.enabled, false);
   assert.equal(sanitized.filter.thinkingLevel, "HIGH");
 
-  // Browser & Server thinking level helpers agree on Hydrogen-4 vs Flash-Lite 3.5 / Flash 3.8
+  // Browser & Server thinking level helpers agree on Helium / Hydrogen-4 vs Flash-Lite 3.5 / Flash 3.8
+  assert.equal(resolveThinkingLevelForModel("MINIMAL", "gemini-helium"), "MINIMAL");
+  assert.equal(resolveServerThinkingLevel("MINIMAL", "gemini-helium"), "MINIMAL");
+  assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-helium"), "XHIGH");
+  assert.equal(resolveServerThinkingLevel("XHIGH", "gemini-helium"), "XHIGH");
   assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-4-hydrogen"), "XHIGH");
   assert.equal(resolveServerThinkingLevel("XHIGH", "gemini-4-hydrogen"), "XHIGH");
   assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-3.5-flash-lite"), "HIGH");
@@ -676,7 +681,8 @@ test("Phase 4: normalizeRoleRouting, presets, XHIGH clamping, and fallback casca
   assert.equal(workerRoute.thinkingLevel, "MEDIUM");
   assert.equal(workerRoute.isPaidModel, false);
   assert.equal(workerRoute.fallbackModels.includes("gemini-3.5-flash-lite"), false);
-  assert.equal(workerRoute.fallbackModels[0], "gemini-4-hydrogen");
+  assert.equal(workerRoute.fallbackModels[0], "gemini-helium");
+  assert.equal(workerRoute.fallbackModels[1], "gemini-4-hydrogen");
 
   // Header override on role clamps if XHIGH not supported on selected model
   const overridden = resolveRoleExecutionRoute(quotaPreset, "worker", { thinkingLevel: "XHIGH" });
@@ -686,7 +692,7 @@ test("Phase 4: normalizeRoleRouting, presets, XHIGH clamping, and fallback casca
   assert.deepEqual(buildRoleFallbackModels("gemini-3.5-flash-lite", "filter"), []);
   assert.deepEqual(buildRoleFallbackModels("gemini-3.8-flash", "filter"), ["gemini-3.5-flash-lite"]);
   const summary = formatRoleRoutingSummary(quotaPreset);
-  assert.match(summary, /Coord H4@MEDIUM/);
+  assert.match(summary, /Coord Helium@MEDIUM/);
   assert.match(summary, /Workers 3\.5-Lite@MEDIUM/);
   assert.match(summary, /Filter 3\.5-Lite@LOW/);
 });

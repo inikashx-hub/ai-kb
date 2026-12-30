@@ -4,6 +4,7 @@ import { WORKSPACE_OAUTH_SCOPES, WORKSPACE_SLOTS } from '../../../web/lib/worksp
 import { DEPLOY_TARGET_PLATFORMS, buildDeploymentTemplates } from '../../../web/lib/deploy-core.mjs';
 import { DEFAULT_PERSONAL_WORKSPACE_ID } from '../../../web/lib/tenancy-core.mjs';
 import { getOAuthAppUrl } from '../../../server-oauth-mcp.mjs';
+import { DEFAULT_PRIMARY_TEXT_MODEL } from '../../../server-keys.mjs';
 import { readPublicFirebaseConfig } from '../config/env.js';
 import type { ServerRuntimeContext } from '../types.js';
 
@@ -135,7 +136,7 @@ export function registerHealthDeployRoutes(app: Express, ctx: ServerRuntimeConte
       workspaceSlots: packSlots.map((s: any) => ({ id: s.id, label: s.label, shortLabel: s.shortLabel })),
       workspaceVaultConnectedCount: isAuthenticated ? vaultStatuses.filter((s: any) => s.connected).length : 0,
       workspaceScopes: WORKSPACE_OAUTH_SCOPES,
-      model: 'gemini-4-hydrogen',
+      model: DEFAULT_PRIMARY_TEXT_MODEL,
       postgresEnabled,
     };
     if (!isAuthenticated) {

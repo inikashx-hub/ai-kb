@@ -32,6 +32,13 @@ import {
   buildSearchRelevanceDecisionsPayload,
   fuseSearchRelevanceDecisionsVerdicts,
 } from '../../research/data/search/rerank-filter.js';
+import { computeQuotaPressureSnapshot } from '../../research/agents/quota-pressure.js';
+import {
+  COMPACTION_FALLBACK_MODEL,
+  FREE_COMPACTION_MODELS,
+} from '../../research/agents/loop-compaction.js';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const BASE_VERDICT: AutoModePolicyVerdict = {
   decision: 'require_hitl',
@@ -263,4 +270,41 @@ test('search Decision 2 borderline relevance scores independently and refuses em
   assert.equal(fused.dropped, 1);
   assert.equal(fused.candidates.length, 1);
   assert.equal(fused.candidates[0].it.doc_id, 'd1');
+});
+
+test('gemini-helium is tracked in quota pressure, compaction fallback, and all routing dropdowns', () => {
+  const heliumCounts = computeQuotaPressureSnapshot({
+    quotaToday: {
+      key_count: 1,
+      counts: { 'gemini-helium': 16 },
+    },
+  });
+  assert.equal(heliumCounts.todayPressure, 1);
+  assert.equal(heliumCounts.isCritical, true);
+
+  const heliumExhausted = computeQuotaPressureSnapshot({
+    quotaToday: {
+      key_count: 1,
+      exhausted: { 'gemini-helium': true },
+    },
+  });
+  assert.ok(heliumExhausted.todayPressure >= 0.92);
+
+  assert.equal(COMPACTION_FALLBACK_MODEL, 'gemini-helium');
+  const heliumIdx = FREE_COMPACTION_MODELS.indexOf('gemini-helium');
+  const hydrogenIdx = FREE_COMPACTION_MODELS.indexOf('gemini-4-hydrogen');
+  assert.ok(heliumIdx >= 0 && heliumIdx < hydrogenIdx);
+
+  const roles = ['coordinator', 'worker', 'side', 'filter', 'quant', 'reasoning', 'english', 'synthesizer', 'critic', 'coder'];
+  for (const rel of ['web/template.html', 'index.html']) {
+    const html = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    for (const role of roles) {
+      const m = html.match(new RegExp(`<select id="tutorRouteModel_${role}"[\\s\\S]*?<\\/select>`));
+      assert.ok(m, `${rel} missing tutorRouteModel_${role}`);
+      assert.ok(m[0].includes('value="gemini-helium"'), `${rel} tutorRouteModel_${role} missing gemini-helium option`);
+      const d = html.match(new RegExp(`<select id="tutorRouteDepth_${role}"[\\s\\S]*?<\\/select>`));
+      assert.ok(d, `${rel} missing tutorRouteDepth_${role}`);
+      assert.ok(d[0].includes('value="MINIMAL"'), `${rel} tutorRouteDepth_${role} missing MINIMAL option`);
+    }
+  }
 });

@@ -3,7 +3,7 @@
   position: fixed;
   inset: 0;
   z-index: 90;
-  background: rgba(5, 10, 20, 0.78);
+  background: var(--backdrop-bg);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
@@ -268,9 +268,9 @@
 }
 
 .domain-pack-error-box {
-  background: rgba(239, 68, 68, 0.14);
-  border: 1px solid rgba(239, 68, 68, 0.4);
-  color: #fecaca;
+  background: var(--err-soft);
+  border: 1px solid var(--err-border);
+  color: var(--err-text);
   border-radius: var(--radius-sm);
   padding: 8px 10px;
 }

@@ -277,7 +277,7 @@ export function computeQuotaPressureSnapshot({ quotaSummary = null, quotaToday =
         for (const [m, rawCnt] of Object.entries(counts)) {
             const cnt = Math.max(0, Number(rawCnt) || 0);
             totalCalls += cnt;
-            if (/hydrogen|pro|ultra|frontier/i.test(m)) {
+            if (/helium|hydrogen|pro|ultra|frontier/i.test(m)) {
                 frontierCalls += cnt;
             }
         }
@@ -707,7 +707,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
                 : stepRoleInfo?.forceEscalate
                     ? 'router_r1_error_escalation'
                     : roleRequiresFrontier
-                        ? `router_r1_${stepRoleInfo.stepRole}`
+                        ? `router_r1_${stepRoleInfo?.stepRole || 'step'}`
                         : 'reserve_frontier_high_hardness';
         }
         else if (roleProactiveSubtaskDelegation && cscrDecision?.selectedModel && !primaryDegraded) {
@@ -719,7 +719,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
                     ...scored.filter(s => s.model !== cscrTop).sort((a, b) => b.scalarizedScore - a.scalarizedScore),
                 ];
             }
-            decisionReason = `router_r1_cscr_${stepRoleInfo.stepRole}`;
+            decisionReason = `router_r1_cscr_${stepRoleInfo?.stepRole || 'step'}`;
         }
         else if (primaryHealthy && !primaryDegraded && !quotaSnap.isTight && qP < 0.35 && effectiveDual < 0.35) {
             ordered = [
@@ -780,7 +780,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
      * and the online primal-dual budget multiplier.
      */
     const recordOutcome = ({ model, ok = true, status = 200, err = null, latencyMs = 0, round = 0, isFinalSynthesis = false, hasToolResults = false, promptChars = 0, taskQuery = '', qbatFeatures = null, routingContext = null, contextVector = null, quotaSummary = null, quotaToday = null, unitCost = null, qualityScore = null, } = {}) => {
-        const arm = getOrCreateArm(model);
+        const arm = getOrCreateArm(model || '');
         if (!arm)
             return null;
         const now = nowFn();
@@ -803,8 +803,9 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
                     quotaToday,
                 });
         const x = ctx.vector;
-        const statusCode = Number(status || err?.status || err?.statusCode || (ok ? 200 : 500));
-        const is429OrOverload = !ok && (statusCode === 429 || statusCode === 503 || statusCode === 504 || /429|resource_exhausted|quota|overload|timeout/i.test(String(err?.message || '')));
+        const errObj = err && typeof err === 'object' ? err : null;
+        const statusCode = Number(status || errObj?.status || errObj?.statusCode || (ok ? 200 : 500));
+        const is429OrOverload = !ok && (statusCode === 429 || statusCode === 503 || statusCode === 504 || /429|resource_exhausted|quota|overload|timeout/i.test(String(errObj?.message || '')));
         const latMs = Math.max(50, Number(latencyMs) || arm.ewmaLatencyMs || arm.latencyPriorMs);
         const latTerm = clamp(1 - latMs / Math.max(1000, cfg.latencyScaleMs), 0.1, 1.0, 0.7);
         let reward;

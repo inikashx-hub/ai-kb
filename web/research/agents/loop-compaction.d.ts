@@ -11,7 +11,7 @@ export declare const DEFAULT_COMPACTION_TURN_THRESHOLD = 28;
 export declare const DEFAULT_COMPACTION_BYTE_THRESHOLD = 96000;
 export declare const DEFAULT_COMPACTION_RECENT_TURNS = 10;
 export declare const DEFAULT_COMPACTION_MODEL = "gemini-3.5-flash-lite";
-export declare const COMPACTION_FALLBACK_MODEL = "gemini-4-hydrogen";
+export declare const COMPACTION_FALLBACK_MODEL = "gemini-helium";
 export declare const FREE_COMPACTION_MODELS: string[];
 export declare const DEFAULT_COMPACTION_TIMEOUT_MS = 50000;
 export declare const DEFAULT_MAX_CONTEXT_INPUT_TOKENS = 48000;

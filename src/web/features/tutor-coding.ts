@@ -649,11 +649,13 @@ export function renderTutorSidebar(): void {
   }
 
   const filterMode = String(appState.tutorOverviewFilter || "all");
-  const filtered = threads.filter((t: any) => {
-    if (filterMode === "active") return !t.resolved;
-    if (filterMode === "resolved") return Boolean(t.resolved);
-    return true;
-  });
+  const filtered = threads
+    .filter((t: any) => {
+      if (filterMode === "active") return !t.resolved;
+      if (filterMode === "resolved") return Boolean(t.resolved);
+      return true;
+    })
+    .sort((a: { pinned?: boolean }, b: { pinned?: boolean }) => Number(Boolean(b?.pinned)) - Number(Boolean(a?.pinned)));
 
   if (listEl) {
     const rows = filtered.map((t: any) => {
@@ -662,7 +664,7 @@ export function renderTutorSidebar(): void {
       const isSel = t.id === activeId;
       const isThreadCoord = Boolean(t.role === "coordinator" || t.isCoordinator);
       const labelTitle = String(t.title || t.id);
-      const statusPrefix = t.temporary ? "Temporary · " : "";
+      const statusPrefix = `${t.pinned ? "Pinned · " : ""}${t.temporary ? "Temporary · " : ""}`;
       const badge = isRunning
         ? `${statusPrefix}Running...`
         : t.resolved

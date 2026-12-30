@@ -141,7 +141,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     const filterEnabled = body.filterEnabled !== false;
     const workspaceTokens =
       extra?.workspaceTokens && typeof extra.workspaceTokens === 'object' ? extra.workspaceTokens : {};
-    const isBackground = Boolean(extra?.isBackground || body.isBackground);
+    const isBackground = Boolean(extra?.isBackground || body.isBackground || body.background);
     const sandboxMode =
       isAutonomous || isBackground
         ? 'cloud_vm'

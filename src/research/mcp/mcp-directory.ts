@@ -581,6 +581,9 @@ export function normalizeCuratedTokenInput(providerId = '', body: any = {}) {
   const enabledRoles = Array.isArray(raw.enabledRoles)
     ? raw.enabledRoles.filter((r: any) => r === 'coordinator' || r === 'worker')
     : ['coordinator', 'worker'];
+  if (Array.isArray(raw.enabledRoles) && enabledRoles.length === 0) {
+    return { ok: false, error: 'Select at least one enabled role (coordinator or worker).' };
+  }
 
   return {
     ok: true,
@@ -589,7 +592,7 @@ export function normalizeCuratedTokenInput(providerId = '', body: any = {}) {
     executionMode,
     customEndpoint,
     writePolicy,
-    enabledRoles: enabledRoles.length ? enabledRoles : ['coordinator', 'worker'],
+    enabledRoles,
   };
 }
 

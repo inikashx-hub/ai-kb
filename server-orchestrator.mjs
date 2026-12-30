@@ -46,6 +46,7 @@ import {
   computeNextScheduledWakeMs,
   parseSinceTimestampMs,
 } from './web/lib/phone-off-cloud-core.mjs';
+import { resolveSchedulerConfig } from './web/lib/deploy-core.mjs';
 import { logSwallowed } from './lib/error-log.mjs';
 
 export function createOrchestrationService({
@@ -830,7 +831,7 @@ export function createOrchestrationService({
       sinceMs,
       nowMs,
       uptimeSec: Math.round(process.uptime()),
-      schedulerActive: process.env.ENABLE_WORKER_SCHEDULER !== '0',
+      schedulerActive: resolveSchedulerConfig(process.env).enabled,
       retentionMs: retentionCfg.ttlMs,
       maxJobs: retentionCfg.maxJobs,
       lastBootAtMs: bootedAtMs,

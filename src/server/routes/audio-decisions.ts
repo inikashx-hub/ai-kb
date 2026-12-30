@@ -26,6 +26,22 @@ import { handleDecisionApiError } from '../config/env.js';
 import { THINKING_LEVEL_MAP, iterateStreamWithAbort, sleepWithAbort } from '../services/ai-runtime.js';
 import type { ServerRuntimeContext } from '../types.js';
 
+type ContentPart = { text: string } | { inlineData: { mimeType: string; data: string } };
+
+interface StreamingGeminiClientLike {
+  models: {
+    generateContentStream: (args: {
+      model: string;
+      contents: Array<{ role: string; parts: ContentPart[] }>;
+      config: {
+        systemInstruction: string;
+        thinkingConfig: { thinkingLevel: ThinkingLevel };
+        abortSignal: AbortSignal;
+      };
+    }) => Promise<AsyncIterable<{ text?: string }>>;
+  };
+}
+
 const DECISIONS_REQUEST_TIMEOUT_MS = 15_000;
 
 interface DecisionsClientLike {
@@ -80,7 +96,7 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
     const wsCtx = ctx.localEdge?.getWorkspaceContext?.(tenant.workspaceId) || ctx.localEdge;
 
     const orderedKeys = ctx.getOrderedKeyEntries(keys, 0, tracker);
-    let lastErr: any = null;
+    let lastErr: unknown = null;
     for (let pos = 0; pos < orderedKeys.length; pos++) {
       const { idx, apiKey } = orderedKeys[pos];
       const decisionsAi = await ctx.getServerAiClient({ slotIndex: idx, apiKey, apiVersion: DECISIONS_API_VERSION });
@@ -135,7 +151,7 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
     const wsCtx = ctx.localEdge?.getWorkspaceContext?.(tenant.workspaceId) || ctx.localEdge;
 
     const orderedKeys = ctx.getOrderedKeyEntries(keys, 0, tracker);
-    let lastErr: any = null;
+    let lastErr: unknown = null;
     for (let pos = 0; pos < orderedKeys.length; pos++) {
       const { idx, apiKey } = orderedKeys[pos];
       const decisionsAi = await ctx.getServerAiClient({ slotIndex: idx, apiKey, apiVersion: DECISIONS_API_VERSION });
@@ -270,7 +286,7 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
     const audioPack = await ctx.resolveRequestDomainPackAsync(req, req.body || {}, tenant.workspaceId);
     const audioPrefix = audioPack?.capabilities?.audioPromptPrefix || `${audioPack?.name || 'Workspace'} Panelist`;
 
-    const parts: any[] = [
+    const parts: ContentPart[] = [
       {
         text:
           `You are a ${audioPrefix} auditing a Rapid-Fire Q&A Blitz. For each numbered question + audio clip, score Fluency/Onset, Domain/Logical sharpness, and give 1 sharper 2-sentence model reply:\n` +
@@ -331,11 +347,11 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
     }
 
     const rawHistory = Array.isArray(body.history) ? body.history.slice(-8) : [];
-    const contents: Array<{ role: string; parts: any[] }> = [];
+    const contents: Array<{ role: string; parts: ContentPart[] }> = [];
     for (const turn of rawHistory) {
       const role = turn?.role === 'model' ? 'model' : 'user';
       const rawParts = Array.isArray(turn?.parts) ? turn.parts.slice(0, 4) : [];
-      const safeParts: any[] = [];
+      const safeParts: ContentPart[] = [];
       for (const p of rawParts) {
         if (typeof p?.text === 'string' && p.text.trim()) {
           safeParts.push({ text: p.text.slice(0, 8000) });
@@ -396,9 +412,9 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
       skippedModels: tracker.getSkippedModels(),
       cooldownPairs: tracker.getCooldownPairs(),
       disabledKeys: tracker.getDisabledKeySet(keys),
-    } as any);
+    } as Parameters<typeof buildTextModelAttemptSequence>[0]);
     const requestDisabledKeys = new Set<number>();
-    let lastErr: any = null;
+    let lastErr: unknown = null;
     let completed = false;
     let usedModel = primaryModel;
     let usedThinkingLevel = 'MINIMAL';
@@ -416,8 +432,8 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
         const ai = await ctx.getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey });
         if (!ai) continue;
 
-        const effectiveLevelKey = resolveThinkingLevelForModel('MINIMAL', step.model);
-        const effectiveThinkingLevel = (THINKING_LEVEL_MAP as any)[effectiveLevelKey] || ThinkingLevel.MINIMAL;
+        const effectiveLevelKey = resolveThinkingLevelForModel('MINIMAL', step.model) as keyof typeof THINKING_LEVEL_MAP;
+        const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.MINIMAL;
         const attemptController = new AbortController();
         activeAttemptController = attemptController;
         let timedOut = false;
@@ -435,7 +451,7 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
         };
 
         let sentAnyChunk = false;
-        const runStreamWithClient = async (client: any) => {
+        const runStreamWithClient = async (client: StreamingGeminiClientLike) => {
           const stream = await client.models.generateContentStream({
             model: step.model,
             contents,

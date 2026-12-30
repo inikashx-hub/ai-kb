@@ -129,7 +129,7 @@
   padding: 10px 12px;
   font-size: 12.5px;
   line-height: 1.45;
-  color: #fde68a;
+  color: var(--warn-text);
 }
 
 .key-vault-textarea {

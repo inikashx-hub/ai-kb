@@ -50,7 +50,7 @@ export function computeQuotaPressureSnapshot({ quotaSummary = null, quotaToday =
         for (const [m, rawCnt] of Object.entries(counts)) {
             const cnt = Math.max(0, Number(rawCnt) || 0);
             totalCalls += cnt;
-            if (/hydrogen|pro|ultra|frontier/i.test(m)) {
+            if (/helium|hydrogen|pro|ultra|frontier/i.test(m)) {
                 frontierCalls += cnt;
             }
         }
@@ -72,7 +72,7 @@ export function computeQuotaPressureSnapshot({ quotaSummary = null, quotaToday =
             }
         }
         for (const m of exhaustedModels) {
-            if (/hydrogen|neon|pro|ultra|frontier/i.test(m)) {
+            if (/helium|hydrogen|neon|pro|ultra|frontier/i.test(m)) {
                 todayPressure = Math.max(todayPressure, 0.92);
                 break;
             }

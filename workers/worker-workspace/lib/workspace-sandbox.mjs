@@ -29,27 +29,25 @@ export function createWorkerWorkspaceSandbox({ WORKSPACE_SNAPSHOT_VAULT_KEY, WOR
   }
 
   async function gzipBytes(u8) {
-    if (typeof CompressionStream === "function") {
-      const cs = new CompressionStream("gzip");
-      const writer = cs.writable.getWriter();
-      await writer.write(u8);
-      await writer.close();
-      return new Uint8Array(await new Response(cs.readable).arrayBuffer());
+    if (typeof CompressionStream !== "function") {
+      throw new Error("CompressionStream('gzip') is unavailable in this runtime.");
     }
-    const { gzipSync } = await import("node:zlib");
-    return new Uint8Array(gzipSync(u8));
+    const cs = new CompressionStream("gzip");
+    const writer = cs.writable.getWriter();
+    await writer.write(u8);
+    await writer.close();
+    return new Uint8Array(await new Response(cs.readable).arrayBuffer());
   }
 
   async function gunzipBytes(gzU8) {
-    if (typeof DecompressionStream === "function") {
-      const ds = new DecompressionStream("gzip");
-      const writer = ds.writable.getWriter();
-      await writer.write(gzU8);
-      await writer.close();
-      return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+    if (typeof DecompressionStream !== "function") {
+      throw new Error("DecompressionStream('gzip') is unavailable in this runtime.");
     }
-    const { gunzipSync } = await import("node:zlib");
-    return new Uint8Array(gunzipSync(gzU8));
+    const ds = new DecompressionStream("gzip");
+    const writer = ds.writable.getWriter();
+    await writer.write(gzU8);
+    await writer.close();
+    return new Uint8Array(await new Response(ds.readable).arrayBuffer());
   }
 
   function bytesToBase64(u8) {

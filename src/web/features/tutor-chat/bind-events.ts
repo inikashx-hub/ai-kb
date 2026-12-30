@@ -5,6 +5,7 @@ import {
   DEFAULT_PROJECT_INST,
   HOME_BRIEF_EXPANDED_KEY,
   PROJECT_BG_MODE_KEY,
+  PROJECT_BTW_MODE_KEY,
   PROJECT_VISUAL_ARTIFACTS_KEY,
   getActiveDomainPack,
   safeGet,
@@ -1301,6 +1302,76 @@ export function initTutorBindings(): void {
     domEl("tutorSideDrawer")?.classList.add("hidden");
     domEl("tutorToggleSideBtn")?.setAttribute("aria-expanded", "false");
   });
+  const btwToggleWrap = domEl("tutorBtwModeToggle");
+  if (btwToggleWrap && !btwToggleWrap.dataset.bound) {
+    btwToggleWrap.dataset.bound = "1";
+    const syncBtwModeUi = (ephemeral: boolean) => {
+      appState.tutorBtwEphemeral = ephemeral;
+      btwToggleWrap.querySelectorAll("button[data-btw-mode]").forEach((el: Element) => {
+        const btn = el as HTMLButtonElement;
+        const isActive = (btn.dataset.btwMode === "ephemeral") === ephemeral;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-selected", String(isActive));
+      });
+      const hintEl = domEl("tutorBtwModeHint");
+      if (hintEl) hintEl.textContent = ephemeral ? "Ephemeral · Cleared on reload" : "Saved on this thread";
+    };
+    syncBtwModeUi(Boolean(appState.tutorBtwEphemeral));
+    btwToggleWrap.querySelectorAll("button[data-btw-mode]").forEach((el: Element) => {
+      const btn = el as HTMLButtonElement;
+      btn.addEventListener("click", () => {
+        const ephemeral = btn.dataset.btwMode === "ephemeral";
+        safeSet(PROJECT_BTW_MODE_KEY, ephemeral ? "1" : "0");
+        syncBtwModeUi(ephemeral);
+      });
+    });
+  }
+  const deployToggleBtn = domEl("tutorDeployToggleBtn");
+  const deployBody = domEl("tutorDeployBody");
+  const deployTabs = domEl("tutorDeployTabs");
+  const renderDeployTemplate = (platformId: string) => {
+    const templates = (appState.deployTemplates || {}) as Record<
+      string,
+      { summary?: string; quickCommand?: string; content?: string }
+    >;
+    const tpl = templates[platformId] || templates.docker_compose;
+    if (!tpl) return;
+    appState.deployPlatformId = platformId;
+    const sumEl = domEl("tutorDeployPlatformSummary");
+    const cmdEl = domEl("tutorDeployQuickCmd");
+    const codeEl = domEl("tutorDeployCodeBlock");
+    if (sumEl) sumEl.textContent = tpl.summary || "";
+    if (cmdEl) cmdEl.textContent = tpl.quickCommand || "";
+    if (codeEl) codeEl.textContent = tpl.content || "";
+    deployTabs?.querySelectorAll("button[data-deploy-platform]").forEach((el: Element) => {
+      const btn = el as HTMLButtonElement;
+      const isActive = btn.dataset.deployPlatform === platformId;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-selected", String(isActive));
+    });
+  };
+  if (deployToggleBtn && deployBody && !deployToggleBtn.dataset.bound) {
+    deployToggleBtn.dataset.bound = "1";
+    const summaryEl = domEl("tutorDeploySummary");
+    const tplCount = Object.keys((appState.deployTemplates || {}) as Record<string, unknown>).length;
+    if (summaryEl && tplCount > 0) summaryEl.textContent = `${tplCount} deployment templates ready`;
+    deployToggleBtn.addEventListener("click", () => {
+      appState.deployOpen = !appState.deployOpen;
+      deployBody.classList.toggle("hidden", !appState.deployOpen);
+      deployToggleBtn.setAttribute("aria-expanded", String(appState.deployOpen));
+      deployToggleBtn.textContent = appState.deployOpen ? "Hide Templates" : "Show Templates";
+      if (appState.deployOpen) renderDeployTemplate(String(appState.deployPlatformId || "docker_compose"));
+    });
+  }
+  if (deployTabs && !deployTabs.dataset.bound) {
+    deployTabs.dataset.bound = "1";
+    deployTabs.querySelectorAll("button[data-deploy-platform]").forEach((el: Element) => {
+      const btn = el as HTMLButtonElement;
+      btn.addEventListener("click", () => {
+        renderDeployTemplate(String(btn.dataset.deployPlatform || "docker_compose"));
+      });
+    });
+  }
   const bgCheck = domEl("tutorBgModeCheck") as HTMLInputElement | null;
   if (bgCheck && !bgCheck.dataset.bound) {
     bgCheck.dataset.bound = "1";
@@ -1355,7 +1426,7 @@ export function initTutorBindings(): void {
     }
     try {
       voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      syncVoiceUi(true, "Listening · Mic live");
+      syncVoiceUi(true, "Mic active (preview only — no live voice transport attached)");
     } catch {
       syncVoiceUi(true, "Microphone access blocked — text input active");
     }
@@ -1367,7 +1438,11 @@ export function initTutorBindings(): void {
     });
     syncVoiceUi(
       Boolean(appState.tutorVoiceActive),
-      voiceMuted ? "Microphone muted" : voiceStream ? "Listening · Mic live" : "Voice ready (mic muted)"
+      voiceMuted
+        ? "Microphone muted"
+        : voiceStream
+          ? "Mic active (preview only — no live voice transport attached)"
+          : "Voice ready (mic muted)"
     );
   });
   domEl("tutorVoiceStopBtn")?.addEventListener("click", () => {

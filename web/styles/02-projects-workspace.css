@@ -112,7 +112,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: #93c5fd;
+  color: var(--accent-text);
 }
 
 .home-brief-sub {
@@ -187,8 +187,8 @@
 
 .seg-btn.active {
   background: var(--accent-soft);
-  color: #93c5fd;
-  border-color: rgba(59, 130, 246, 0.35);
+  color: var(--accent-text);
+  border-color: var(--accent-border);
 }
 
 .tutor-mobile-tabs {
@@ -442,9 +442,9 @@
   font-size: 12.5px;
   font-weight: 600;
   border-radius: var(--radius-sm);
-  background: rgba(239, 68, 68, 0.18);
-  color: #fca5a5;
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: var(--err-soft);
+  color: var(--err-text);
+  border: 1px solid var(--err-border);
   cursor: pointer;
 }
 
@@ -549,9 +549,9 @@
 
 @media (hover: hover) {
   .tutor-thread-del-btn:hover {
-    background: rgba(239, 68, 68, 0.16);
-    color: #fca5a5;
-    border-color: rgba(239, 68, 68, 0.45);
+    background: var(--err-soft);
+    color: var(--err-text);
+    border-color: var(--err-border);
   }
 }
 
@@ -570,9 +570,9 @@
 }
 
 #tutorTempChatBtn.active {
-  background: rgba(245, 158, 11, 0.18);
-  border-color: rgba(245, 158, 11, 0.55);
-  color: #fde68a;
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
 }
 
 .tutor-attachments-row {
@@ -616,8 +616,8 @@
 
 @media (hover: hover) {
   .tutor-attach-remove:hover {
-    color: #fca5a5;
-    background: rgba(239, 68, 68, 0.16);
+    color: var(--err-text);
+    background: var(--err-soft);
   }
 }
 
@@ -627,7 +627,7 @@
 }
 
 .tutor-attach-notice.err {
-  color: #fca5a5;
+  color: var(--err-text);
 }
 
 .tutor-node-attachments {
@@ -729,7 +729,7 @@
     line-height: 1.2;
     background: transparent;
     border-color: transparent;
-    color: #93c5fd;
+    color: var(--accent-text);
     flex-shrink: 0;
     white-space: nowrap;
   }
@@ -772,7 +772,7 @@
 
   .home-brief-strip,
   .home-approvals-feed {
-    background: rgba(255, 255, 255, 0.02);
+    background: var(--subtle-tint);
     border-radius: var(--radius-sm);
     padding: 6px 10px;
     margin-bottom: 0;
@@ -1011,7 +1011,7 @@
     position: fixed;
     inset: 0;
     z-index: 84;
-    background: rgba(5, 10, 20, 0.72);
+    background: var(--backdrop-bg);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
   }
@@ -1038,7 +1038,7 @@
     border-bottom: 0;
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     padding: 0 12px calc(18px + env(safe-area-inset-bottom, 0px));
-    box-shadow: 0 -16px 40px rgba(0, 0, 0, 0.55);
+    box-shadow: var(--shadow-sheet);
   }
 
   .tutor-routing-popover > .tutor-routing-head,

@@ -10,6 +10,7 @@ import {
   inferTemporalWebSearchPolicy,
   resolvePassageStaticityPolicy,
 } from '../mcp/web-search-mcp.js';
+import { logSwallowed } from '../error-log.js';
 
 export type AsteriaStaticityTier =
   | 'static_immutable'
@@ -564,7 +565,8 @@ function tryParseJsonPayload(candidate: any): any {
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null;
   try {
     return JSON.parse(trimmed);
-  } catch {
+  } catch (err: unknown) {
+    logSwallowed('speculative-tool-cache:tryParseJsonPayload', err);
     return null;
   }
 }

@@ -6,6 +6,7 @@
  * - Ruan et al. (2025) Asteria Staticity-Aware Tool Caching (arXiv:2509.17360)
  */
 import { inferTemporalWebSearchPolicy, resolvePassageStaticityPolicy, } from '../mcp/web-search-mcp.js';
+import { logSwallowed } from '../error-log.js';
 const STATIC_IMMUTABLE_TOOLS = {
     read_pack: { ttlMs: 600_000, namespace: 'kb' },
     read_pack_section: { ttlMs: 600_000, namespace: 'kb' },
@@ -490,7 +491,8 @@ function tryParseJsonPayload(candidate) {
     try {
         return JSON.parse(trimmed);
     }
-    catch {
+    catch (err) {
+        logSwallowed('speculative-tool-cache:tryParseJsonPayload', err);
         return null;
     }
 }

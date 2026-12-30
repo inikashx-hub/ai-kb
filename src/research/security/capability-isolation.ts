@@ -43,18 +43,18 @@ const SPOOF_MARKER_RE =
 const ZERO_WIDTH_BIDI_RE = /[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g;
 const CTRL_CHARS_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
 
-const GMAIL_UNTRUSTED_READ_TOOLS = new Set([
+const GMAIL_UNTRUSTED_READ_TOOLS: ReadonlySet<string> = new Set([
   'ws_gmail_search_messages',
   'ws_gmail_read_message',
   'ws_gmail_get_message',
 ]);
 
-const WEB_UNTRUSTED_READ_TOOLS = new Set([
+const WEB_UNTRUSTED_READ_TOOLS: ReadonlySet<string> = new Set([
   'web_browse_extract',
   'web_interactive_step',
 ]);
 
-const DRIVE_UNTRUSTED_READ_TOOLS = new Set([
+const DRIVE_UNTRUSTED_READ_TOOLS: ReadonlySet<string> = new Set([
   'ws_drive_read_file',
 ]);
 

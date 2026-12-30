@@ -563,7 +563,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
         };
         const inferLegoTier = (mName: unknown) => {
             const low = String(mName || '').toLowerCase();
-            if (low.includes('hydrogen') || low.includes('pro') || low.includes('opus'))
+            if (low.includes('helium') || low.includes('hydrogen') || low.includes('pro') || low.includes('opus'))
                 return 'frontier';
             if (low.includes('lite') || low.includes('mini') || low.includes('haiku'))
                 return 'flash_lite';

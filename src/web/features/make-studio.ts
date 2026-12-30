@@ -378,6 +378,7 @@ async function runMakePrompt(promptObj: { prompt: string; title?: string; format
           topicScope: (domEl("makeCreateScopeSelect") as HTMLSelectElement | null)?.value || "",
           enableTools,
           background,
+          isBackground: background,
         }),
       });
       if (resp.ok && resp.body) {
@@ -495,7 +496,10 @@ export function renderTasksRoutinesList(): void {
       (domEl("makeRoutineValueInput") as HTMLInputElement).value = target.scheduleValue || "07:30";
       (domEl("makeRoutineRoleSelect") as HTMLSelectElement).value = target.targetRole || "coordinator";
       (domEl("makeRoutinePromptInput") as HTMLTextAreaElement).value = target.goalPrompt || "";
-      const allowed = new Set<string>(Array.isArray(target.allowedConnectors) ? target.allowedConnectors.map((c: any) => String(c || "").toLowerCase()) : []);
+      const rawAllowed = Array.isArray(target.allowedConnectors) ? target.allowedConnectors.map((c: any) => String(c || "").toLowerCase()) : [];
+      const editorEl = domEl("makeRoutineEditor");
+      if (editorEl) editorEl.dataset.preserveDenyAll = rawAllowed.includes("__deny_all__") ? "1" : "";
+      const allowed = new Set<string>(rawAllowed.filter((c: string) => c !== "__deny_all__"));
       document.querySelectorAll<HTMLInputElement>('input[name="makeRoutineConnector"]').forEach(chk => {
         chk.checked = allowed.has(String(chk.value || "").toLowerCase());
       });
@@ -528,6 +532,7 @@ export function initRoutineControls(): void {
     newBtn.dataset.bound = "1";
     newBtn.addEventListener("click", () => {
       editingRoutineId = "";
+      if (editor) editor.dataset.preserveDenyAll = "";
       document.querySelectorAll<HTMLInputElement>('input[name="makeRoutineConnector"]').forEach(chk => {
         chk.checked = false;
       });
@@ -538,6 +543,7 @@ export function initRoutineControls(): void {
     cancelBtn.dataset.bound = "1";
     cancelBtn.addEventListener("click", () => {
       editingRoutineId = "";
+      if (editor) editor.dataset.preserveDenyAll = "";
       editor?.classList.add("hidden");
     });
   }
@@ -558,9 +564,13 @@ export function initRoutineControls(): void {
     }
   });
   domEl("makeRoutineSaveBtn")?.addEventListener("click", async () => {
-    const allowedConnectors = Array.from(
+    const selectedConnectors = Array.from(
       document.querySelectorAll<HTMLInputElement>('input[name="makeRoutineConnector"]:checked')
     ).map(chk => String(chk.value || "").trim()).filter(Boolean);
+    const allowedConnectors =
+      selectedConnectors.length === 0 && editor?.dataset.preserveDenyAll === "1"
+        ? ["__deny_all__"]
+        : selectedConnectors;
     const rec = normalizeRoutineRecord({
       id: editingRoutineId || makeThreadUid("routine"),
       title: (domEl("makeRoutineTitleInput") as HTMLInputElement | null)?.value || "Scheduled Routine",
@@ -577,6 +587,7 @@ export function initRoutineControls(): void {
     if (idx >= 0) list[idx] = rec;
     else list.unshift(rec);
     appState.edgeRoutines = list;
+    if (editor) editor.dataset.preserveDenyAll = "";
     editor?.classList.add("hidden");
     renderTasksRoutinesList();
     if (appState.edgeWorkspaceUnlocked) {

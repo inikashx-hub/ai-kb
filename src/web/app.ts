@@ -1,6 +1,7 @@
 import { appState, getActiveDomainPack } from "./core/state.js";
 import { domEl } from "./core/helpers.js";
 import { registerFeatureHooks } from "./core/feature-hooks.js";
+import { initThemeToggle } from "./core/theme.js";
 import { getPackFunctionScope } from "../research/studio/domain-packs.js";
 import { initAudioAndSpeakingUI, refreshLiveCoachVisibility } from "./features/audio-companion.js";
 import { renderJourney, renderSemantic } from "./features/clusters.js";
@@ -105,6 +106,8 @@ export function bootstrapApp(): void {
   if (typeof document === "undefined") return;
   if (window.__aiKbBooted) return;
   window.__aiKbBooted = true;
+
+  initThemeToggle();
 
   registerFeatureHooks({
     refreshLiveCoachVisibility,
