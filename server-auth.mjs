@@ -496,16 +496,21 @@ export function createTenantAuthService({
     const cleanEmail = String(email || '').trim().toLowerCase().slice(0, 160);
     const cleanName = String(displayName || (cleanEmail ? cleanEmail.split('@')[0] : 'Workspace Owner')).trim().slice(0, 120);
 
-    await qExec(
+    const claimResult = await qExec(
       `INSERT INTO users (user_id, email, display_name, password_hash, role, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (user_id) DO UPDATE SET
          email = CASE WHEN excluded.email <> '' THEN excluded.email ELSE users.email END,
          display_name = excluded.display_name,
          password_hash = excluded.password_hash,
-         updated_at = excluded.updated_at`,
+         updated_at = excluded.updated_at
+       WHERE COALESCE(users.password_hash, '') = ''
+         AND NOT EXISTS (SELECT 1 FROM user_identities)`,
       [DEFAULT_OWNER_USER_ID, cleanEmail, cleanName, passHash, 'owner', nowIso, nowIso]
     );
+    if (!claimResult || Number(claimResult.changes || 0) === 0) {
+      return { ok: false, status: 409, error: 'Workspace owner is already configured. Please sign in.' };
+    }
 
     const user = await getUserById(DEFAULT_OWNER_USER_ID);
     const session = await issueUserSession({
@@ -515,6 +520,148 @@ export function createTenantAuthService({
       activeWorkspaceId: DEFAULT_PERSONAL_WORKSPACE_ID,
     });
     return { ok: true, status: 201, session };
+  };
+
+  const bootstrapInitialOwnerWithPasskey = async ({
+    userHandle = 'owner',
+    email = '',
+    displayName = '',
+    label = 'This Device Fingerprint',
+    challenge = '',
+    response = {},
+    expectedOrigins = [],
+    expectedRpIds = [],
+    attachment = 'platform',
+    requireUserVerification = true,
+  } = {}) => {
+    await ensureTenantSchema();
+    const needs = await needsInitialBootstrap();
+    if (!needs) {
+      return { ok: false, status: 409, error: 'Workspace owner is already configured. Please sign in.' };
+    }
+    const ver = await verifyPasskeyRegistrationResponse({
+      clientDataJSONB64U: response?.clientDataJSON,
+      attestationObjectB64U: response?.attestationObject,
+      expectedChallenge: challenge,
+      expectedOrigins,
+      expectedRpIds,
+      requireUserVerification: Boolean(requireUserVerification),
+    });
+    if (!ver.ok) {
+      return { ok: false, status: 400, error: ver.error || 'Fingerprint registration verification failed.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const cleanEmail = String(email || '').trim().toLowerCase().slice(0, 160);
+    const cleanName = String(displayName || (cleanEmail ? cleanEmail.split('@')[0] : 'Workspace Owner')).trim().slice(0, 120);
+    const cleanAttachment = attachment === 'any' ? 'any' : 'platform';
+    const transports = Array.isArray(response?.transports) ? response.transports : [];
+    const cleanLabel = String(label || (cleanAttachment === 'platform' ? 'This Device Fingerprint' : 'Security Passkey')).slice(0, 64);
+    const credPayload = {
+      publicKeySpki: ver.publicKeySpki,
+      algorithm: ver.algorithm || -7,
+      signCount: Number(ver.signCount || 0),
+      transports,
+      userHandle,
+      attachment: cleanAttachment,
+      userVerified: Boolean(ver.userVerified),
+      requireUserVerification: Boolean(requireUserVerification),
+      label: cleanLabel,
+    };
+    const identityId = `pk_${randomTokenBase64Url(10)}`;
+    const credJson = JSON.stringify(credPayload);
+
+    if (!isPg && sqliteDb) {
+      sqliteDb.exec('BEGIN IMMEDIATE');
+      try {
+        const hasPass = sqliteDb.prepare("SELECT COUNT(*) AS cnt FROM users WHERE COALESCE(password_hash, '') <> ''").get();
+        const hasIdents = sqliteDb.prepare('SELECT COUNT(*) AS cnt FROM user_identities').get();
+        let hasLegacyPk = 0;
+        try {
+          hasLegacyPk = Number(sqliteDb.prepare('SELECT COUNT(*) AS cnt FROM passkeys').get()?.cnt || 0);
+        } catch (_err) { logSwallowed('server-auth:bootstrapPasskeyLegacyCount', _err); }
+        if (Number(hasPass?.cnt || 0) > 0 || Number(hasIdents?.cnt || 0) > 0 || hasLegacyPk > 0) {
+          sqliteDb.exec('ROLLBACK');
+          return { ok: false, status: 409, error: 'Workspace owner is already configured. Please sign in.' };
+        }
+        sqliteDb
+          .prepare(
+            `UPDATE users SET
+               email = CASE WHEN ? <> '' THEN ? ELSE email END,
+               display_name = CASE WHEN ? <> '' THEN ? ELSE display_name END,
+               updated_at = ?
+             WHERE user_id = ?`
+          )
+          .run(cleanEmail, cleanEmail, cleanName, cleanName, nowIso, DEFAULT_OWNER_USER_ID);
+        sqliteDb
+          .prepare(
+            `INSERT INTO user_identities (identity_id, user_id, provider, subject, email, credential_json, created_at)
+             VALUES (?, ?, 'passkey', ?, '', ?, ?)`
+          )
+          .run(identityId, DEFAULT_OWNER_USER_ID, ver.credentialId, credJson, nowIso);
+        try {
+          sqliteDb
+            .prepare(
+              `INSERT OR REPLACE INTO passkeys (credential_id, user_handle, label, public_key_spki, algorithm, sign_count, transports_json, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .run(
+              ver.credentialId,
+              userHandle,
+              cleanLabel,
+              ver.publicKeySpki,
+              ver.algorithm || -7,
+              Number(ver.signCount || 0),
+              JSON.stringify(transports),
+              nowIso
+            );
+        } catch (_err) { logSwallowed('server-auth:bootstrapPasskeyLegacyInsert', _err); }
+        sqliteDb.exec('COMMIT');
+      } catch (err) {
+        try { sqliteDb.exec('ROLLBACK'); } catch (_rbErr) { logSwallowed('server-auth:bootstrapPasskeyRollback', _rbErr); }
+        throw err;
+      }
+    } else {
+      const insRes = await qExec(
+        `INSERT INTO user_identities (identity_id, user_id, provider, subject, email, credential_json, created_at)
+         SELECT ?, ?, 'passkey', ?, '', ?, ?
+         WHERE NOT EXISTS (SELECT 1 FROM users WHERE COALESCE(password_hash, '') <> '')
+           AND NOT EXISTS (SELECT 1 FROM user_identities)`,
+        [identityId, DEFAULT_OWNER_USER_ID, ver.credentialId, credJson, nowIso]
+      );
+      if (!insRes || Number(insRes.changes || 0) === 0) {
+        return { ok: false, status: 409, error: 'Workspace owner is already configured. Please sign in.' };
+      }
+      await qExec(
+        `UPDATE users SET
+           email = CASE WHEN ? <> '' THEN ? ELSE email END,
+           display_name = CASE WHEN ? <> '' THEN ? ELSE display_name END,
+           updated_at = ?
+         WHERE user_id = ?`,
+        [cleanEmail, cleanEmail, cleanName, cleanName, nowIso, DEFAULT_OWNER_USER_ID]
+      );
+    }
+
+    const user = await getUserById(DEFAULT_OWNER_USER_ID);
+    const session = await issueUserSession({
+      user,
+      method: 'passkey',
+      label: cleanLabel,
+      activeWorkspaceId: DEFAULT_PERSONAL_WORKSPACE_ID,
+    });
+    return {
+      ok: true,
+      status: 201,
+      session,
+      passkey: {
+        id: ver.credentialId,
+        label: cleanLabel,
+        attachment: cleanAttachment,
+        userVerified: Boolean(ver.userVerified),
+        transports,
+        createdAt: nowIso,
+      },
+    };
   };
 
   const authenticateWithPasscode = async ({ passcode = '', email = '', label = 'Browser Session' } = {}) => {
@@ -708,11 +855,16 @@ export function createTenantAuthService({
     const out = rows.map(r => {
       let cred = {};
       try { cred = typeof r.credential_json === 'object' ? r.credential_json : JSON.parse(r.credential_json || '{}'); } catch (_err) { logSwallowed('server-auth:L713', _err); }
+      const transports = Array.isArray(cred.transports) ? cred.transports : [];
+      const attachment = cred.attachment || (transports.includes('internal') ? 'platform' : 'any');
       return {
         id: r.subject,
         identityId: r.identity_id,
         label: cred.label || 'Passkey Device',
-        transports: Array.isArray(cred.transports) ? cred.transports : [],
+        transports,
+        attachment,
+        userVerified: Boolean(cred.userVerified || cred.requireUserVerification),
+        requireUserVerification: Boolean(cred.requireUserVerification || attachment === 'platform'),
         createdAt: r.created_at,
       };
     });
@@ -726,6 +878,9 @@ export function createTenantAuthService({
             id: l.credential_id,
             label: l.label || 'Passkey Device',
             transports,
+            attachment: transports.includes('internal') ? 'platform' : 'any',
+            userVerified: false,
+            requireUserVerification: false,
             createdAt: l.created_at,
           });
         }
@@ -769,6 +924,8 @@ export function createTenantAuthService({
     response = {},
     expectedOrigins = [],
     expectedRpIds = [],
+    attachment = 'any',
+    requireUserVerification = false,
   } = {}) => {
     await ensureTenantSchema();
     const ver = await verifyPasskeyRegistrationResponse({
@@ -777,19 +934,24 @@ export function createTenantAuthService({
       expectedChallenge: challenge,
       expectedOrigins,
       expectedRpIds,
+      requireUserVerification: Boolean(requireUserVerification),
     });
     if (!ver.ok) {
       return { ok: false, status: 400, error: ver.error || 'Passkey registration verification failed.' };
     }
     const nowIso = new Date().toISOString();
     const transports = Array.isArray(response?.transports) ? response.transports : [];
+    const cleanAttachment = attachment === 'platform' || transports.includes('internal') ? 'platform' : 'any';
     const credPayload = {
       publicKeySpki: ver.publicKeySpki,
       algorithm: ver.algorithm || -7,
       signCount: Number(ver.signCount || 0),
       transports,
       userHandle,
-      label: String(label || 'Passkey Device').slice(0, 64),
+      attachment: cleanAttachment,
+      userVerified: Boolean(ver.userVerified),
+      requireUserVerification: Boolean(requireUserVerification),
+      label: String(label || (cleanAttachment === 'platform' ? 'This Device Fingerprint' : 'Passkey Device')).slice(0, 64),
     };
     await qExec(
       `INSERT INTO user_identities (identity_id, user_id, provider, subject, email, credential_json, created_at)
@@ -820,6 +982,9 @@ export function createTenantAuthService({
         id: ver.credentialId,
         label: credPayload.label,
         transports,
+        attachment: cleanAttachment,
+        userVerified: Boolean(ver.userVerified),
+        requireUserVerification: Boolean(requireUserVerification),
         createdAt: nowIso,
       },
     };
@@ -844,6 +1009,7 @@ export function createTenantAuthService({
     response = {},
     expectedOrigins = [],
     expectedRpIds = [],
+    requireUserVerification = false,
   } = {}) => {
     await ensureTenantSchema();
     const cleanCred = String(credentialId || '').trim();
@@ -852,9 +1018,31 @@ export function createTenantAuthService({
       "SELECT identity_id, user_id, credential_json FROM user_identities WHERE provider = 'passkey' AND subject = ?",
       [cleanCred]
     );
-    if (!ident) return { ok: false, status: 401, error: 'Passkey credential not recognized.' };
+    let legacyPk = null;
+    if (!ident && !isPg && sqliteDb) {
+      try {
+        legacyPk = sqliteDb.prepare('SELECT * FROM passkeys WHERE credential_id = ?').get(cleanCred) || null;
+      } catch (_err) { logSwallowed('server-auth:verifyLoginLegacyLookup', _err); }
+    }
+    if (!ident && !legacyPk) return { ok: false, status: 401, error: 'Passkey credential not recognized.' };
+
     let cred = {};
-    try { cred = typeof ident.credential_json === 'object' ? ident.credential_json : JSON.parse(ident.credential_json || '{}'); } catch (_err) { logSwallowed('server-auth:L860', _err); }
+    if (ident) {
+      try { cred = typeof ident.credential_json === 'object' ? ident.credential_json : JSON.parse(ident.credential_json || '{}'); } catch (_err) { logSwallowed('server-auth:L860', _err); }
+    } else if (legacyPk) {
+      let legacyTransports = [];
+      try { legacyTransports = JSON.parse(legacyPk.transports_json || '[]'); } catch (_err) { logSwallowed('server-auth:verifyLoginLegacyTransports', _err); }
+      cred = {
+        publicKeySpki: legacyPk.public_key_spki,
+        algorithm: Number(legacyPk.algorithm || -7),
+        signCount: Number(legacyPk.sign_count || 0),
+        transports: legacyTransports,
+        label: legacyPk.label || 'Passkey',
+      };
+    }
+    const mustVerifyUser = Boolean(
+      requireUserVerification || cred.requireUserVerification || cred.attachment === 'platform'
+    );
     const ver = await verifyPasskeyAssertionResponse({
       clientDataJSONB64U: response?.clientDataJSON,
       authenticatorDataB64U: response?.authenticatorData,
@@ -865,12 +1053,20 @@ export function createTenantAuthService({
       publicKeySpki: cred.publicKeySpki || '',
       algorithm: Number(cred.algorithm || -7),
       previousSignCount: Number(cred.signCount || 0),
+      requireUserVerification: mustVerifyUser,
     });
     if (!ver.ok) return { ok: false, status: 401, error: ver.error || 'Passkey assertion invalid.' };
 
     cred.signCount = ver.signCount;
-    await qExec('UPDATE user_identities SET credential_json = ? WHERE identity_id = ?', [JSON.stringify(cred), ident.identity_id]);
-    const user = await getUserById(ident.user_id);
+    cred.userVerified = Boolean(ver.userVerified);
+    if (ident) {
+      await qExec('UPDATE user_identities SET credential_json = ? WHERE identity_id = ?', [JSON.stringify(cred), ident.identity_id]);
+    }
+    if (!isPg && sqliteDb) {
+      try { sqliteDb.prepare('UPDATE passkeys SET sign_count = ? WHERE credential_id = ?').run(ver.signCount, cleanCred); } catch (_err) { logSwallowed('server-auth:updateLegacySignCount', _err); }
+    }
+    const targetUserId = ident ? ident.user_id : DEFAULT_OWNER_USER_ID;
+    const user = await getUserById(targetUserId);
     if (!user) return { ok: false, status: 401, error: 'User not found.' };
     const session = await issueUserSession({ user, method: 'passkey', label: cred.label || 'Passkey' });
     return { ok: true, session };
@@ -1098,6 +1294,7 @@ export function createTenantAuthService({
     needsInitialBootstrap,
     countAllPasskeys,
     bootstrapInitialOwner,
+    bootstrapInitialOwnerWithPasskey,
     authenticateWithPasscode,
     authenticateWithFirebase,
     resolveCookieSession,

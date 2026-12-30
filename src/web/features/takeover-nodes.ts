@@ -36,6 +36,11 @@ function setAuthModalNotice(msg: string, tone = "info"): void {
   setBannerNotice("authModalNotice", msg, tone);
 }
 
+function setBootstrapNotice(msg: string, tone = "info"): void {
+  setBannerNotice("authBootstrapNotice", msg, tone);
+  if (msg) setAuthModalNotice(msg, tone);
+}
+
 function setPasskeyLoginNotice(msg: string, tone = "info"): void {
   setBannerNotice("authPasskeyLoginNotice", msg, tone);
   if (msg) setAuthModalNotice(msg, tone);
@@ -44,6 +49,59 @@ function setPasskeyLoginNotice(msg: string, tone = "info"): void {
 function setPasskeyRegisterNotice(msg: string, tone = "info"): void {
   setBannerNotice("authPasskeyRegisterNotice", msg, tone);
   if (msg) setAuthModalNotice(msg, tone);
+}
+
+function setBackupPasscodeNotice(msg: string, tone = "info"): void {
+  setBannerNotice("authSetPasscodeNotice", msg, tone);
+  if (msg) setAuthModalNotice(msg, tone);
+}
+
+function resolveSafeWebAuthnRpId(serverRpId: unknown): string {
+  const host = typeof window !== "undefined" ? String(window.location.hostname || "localhost").toLowerCase() : "localhost";
+  const candidate = String(serverRpId || "").trim().toLowerCase();
+  if (!candidate) return host;
+  if (candidate === host || host.endsWith(`.${candidate}`)) return candidate;
+  return host;
+}
+
+async function updateBiometricAvailabilityUi(): Promise<void> {
+  const barEl = domEl("authBiometricStatusBar");
+  const textEl = domEl("authBiometricStatusText");
+  const linkEl = domEl("authOpenTabLink");
+  if (!barEl || !textEl) return;
+
+  const inFrame = isEmbeddedBrowserFrame();
+  if (linkEl) linkEl.classList.toggle("hidden", !inFrame);
+
+  if (typeof window === "undefined" || !window.isSecureContext || typeof PublicKeyCredential === "undefined") {
+    barEl.classList.remove("hidden");
+    barEl.classList.add("is-warn");
+    textEl.textContent = inFrame
+      ? "Embedded preview blocks fingerprint prompts. Open in a browser tab for Touch ID / Windows Hello."
+      : "Fingerprint and passkeys require HTTPS or localhost in a supported browser.";
+    return;
+  }
+
+  let platformReady = false;
+  if (typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === "function") {
+    try {
+      platformReady = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+    } catch {
+      platformReady = false;
+    }
+  }
+
+  barEl.classList.remove("hidden");
+  if (inFrame) {
+    barEl.classList.add("is-warn");
+    textEl.textContent = "Embedded preview may restrict fingerprint prompts. Open in a dedicated browser tab if biometric unlock is blocked.";
+  } else if (platformReady) {
+    barEl.classList.remove("is-warn");
+    textEl.textContent = "Device fingerprint / biometric passkey sensor is ready on this browser.";
+  } else {
+    barEl.classList.remove("is-warn");
+    textEl.textContent = "No built-in fingerprint sensor detected here—you can use a passcode or an external security key.";
+  }
 }
 
 function getWebAuthnAvailabilityError(mode: "login" | "register"): string {
@@ -89,6 +147,15 @@ function createPasskeyEmptyRow(text: string): HTMLDivElement {
   return empty;
 }
 
+interface AuthPasskeyRecord {
+  id?: string;
+  label?: string;
+  createdAt?: string;
+  attachment?: string;
+  userVerified?: boolean;
+  transports?: string[];
+}
+
 export async function loadAndRenderAuthPasskeys(): Promise<void> {
   const listEl = domEl("authPasskeysList");
   if (!listEl) return;
@@ -101,8 +168,8 @@ export async function loadAndRenderAuthPasskeys(): Promise<void> {
       listEl.replaceChildren(createPasskeyEmptyRow("Could not load passkeys."));
       return;
     }
-    const data = await resp.json().catch(() => ({}));
-    const passkeys: any[] = Array.isArray(data?.passkeys) ? data.passkeys : [];
+    const data = (await resp.json().catch(() => ({}))) as { passkeys?: AuthPasskeyRecord[] };
+    const passkeys = Array.isArray(data?.passkeys) ? data.passkeys : [];
     appState.edgeAuthState = {
       ...(appState.edgeAuthState || {}),
       passkeyCount: passkeys.length,
@@ -110,7 +177,7 @@ export async function loadAndRenderAuthPasskeys(): Promise<void> {
     renderPasskeyCountDetail();
     if (!passkeys.length) {
       listEl.replaceChildren(
-        createPasskeyEmptyRow("No passkeys added yet. Add this device below to sign in with your fingerprint or screen lock.")
+        createPasskeyEmptyRow("No fingerprints or passkeys enrolled yet. Add this device below for one-tap biometric unlock.")
       );
       return;
     }
@@ -118,6 +185,8 @@ export async function loadAndRenderAuthPasskeys(): Promise<void> {
       const id = String(pk?.id || "");
       const label = String(pk?.label || "Passkey Device");
       const created = formatPasskeyCreatedDate(pk?.createdAt);
+      const transports = Array.isArray(pk?.transports) ? pk.transports : [];
+      const isFingerprint = pk?.attachment === "platform" || transports.includes("internal");
 
       const row = document.createElement("div");
       row.className = "auth-passkey-row";
@@ -125,20 +194,30 @@ export async function loadAndRenderAuthPasskeys(): Promise<void> {
       const meta = document.createElement("div");
       meta.className = "auth-passkey-meta";
 
+      const nameRow = document.createElement("div");
+      nameRow.className = "auth-passkey-name-row";
+
       const nameEl = document.createElement("span");
       nameEl.className = "auth-passkey-name";
       nameEl.textContent = label;
 
+      const typeBadge = document.createElement("span");
+      typeBadge.className = `auth-passkey-type${isFingerprint ? " is-fingerprint" : ""}`;
+      typeBadge.textContent = isFingerprint ? "Fingerprint" : "Passkey";
+
+      nameRow.append(nameEl, typeBadge);
+
       const dateEl = document.createElement("span");
       dateEl.className = "auth-passkey-date";
-      dateEl.textContent = created;
+      dateEl.textContent = `${created}${pk?.userVerified ? " · Verified" : ""}`;
 
-      meta.append(nameEl, dateEl);
+      meta.append(nameRow, dateEl);
 
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
       removeBtn.className = "rec-btn auth-passkey-remove";
       removeBtn.setAttribute("data-pk-remove", id);
+      removeBtn.setAttribute("aria-label", `Remove ${label}`);
       removeBtn.textContent = "Remove";
 
       row.append(meta, removeBtn);
@@ -157,10 +236,10 @@ async function handlePasskeySignIn(): Promise<void> {
     setPasskeyLoginNotice(supportErr, "err");
     return;
   }
-  const origLabel = btn?.textContent || "Sign in with Passkey";
+  const origLabel = btn?.textContent || "Sign in with Fingerprint / Passkey";
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "Waiting for passkey...";
+    btn.textContent = "Waiting for fingerprint...";
   }
   setPasskeyLoginNotice("", "info");
   try {
@@ -168,31 +247,34 @@ async function handlePasskeySignIn(): Promise<void> {
     const optsResp = await edgeRelayAwareFetch(endpoints.passkeyLoginOptsUrl, {
       method: "POST",
       headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({}),
+      body: JSON.stringify({ userVerification: "preferred" }),
     }).catch(() => null);
-    const optsData = await optsResp?.json().catch(() => ({}));
+    const optsData = (await optsResp?.json().catch(() => ({}))) as Record<string, unknown>;
     if (!optsResp?.ok || !optsData?.challenge) {
-      setPasskeyLoginNotice(optsData?.error || "Could not start passkey sign-in.", "err");
+      setPasskeyLoginNotice(String(optsData?.error || "Could not start fingerprint/passkey sign-in."), "err");
       return;
     }
 
-    const allowCredentials: PublicKeyCredentialDescriptor[] = Array.isArray(optsData.allowCredentials)
-      ? optsData.allowCredentials
-          .map((c: any) => {
-            const idBytes = base64UrlToUint8Array(c?.id || c?.credentialId || "");
-            const transports = Array.isArray(c?.transports) ? c.transports.filter(Boolean) : [];
-            return {
-              type: "public-key" as const,
-              id: idBytes as BufferSource,
-              ...(transports.length > 0 ? { transports } : {}),
-            };
-          })
-          .filter((c: any) => (c.id as Uint8Array).length > 0)
+    const rawAllow = Array.isArray(optsData.allowCredentials)
+      ? (optsData.allowCredentials as Array<Record<string, unknown>>)
       : [];
+    const allowCredentials: PublicKeyCredentialDescriptor[] = rawAllow
+      .map((c) => {
+        const idBytes = base64UrlToUint8Array(String(c?.id || c?.credentialId || ""));
+        const transports = Array.isArray(c?.transports)
+          ? (c.transports.filter(Boolean) as AuthenticatorTransport[])
+          : [];
+        return {
+          type: "public-key" as const,
+          id: idBytes as BufferSource,
+          ...(transports.length > 0 ? { transports } : {}),
+        };
+      })
+      .filter((c) => (c.id as Uint8Array).length > 0);
 
     if (!allowCredentials.length) {
       setPasskeyLoginNotice(
-        "No passkey is registered on this workspace yet. Sign in with your passcode first, then add your fingerprint under Passkeys.",
+        "No fingerprint or passkey is registered yet. Sign in with your passcode first, then enroll this device.",
         "info"
       );
       return;
@@ -200,16 +282,16 @@ async function handlePasskeySignIn(): Promise<void> {
 
     const cred = (await navigator.credentials.get({
       publicKey: {
-        challenge: base64UrlToUint8Array(optsData.challenge) as BufferSource,
-        rpId: optsData.rpId || window.location.hostname,
+        challenge: base64UrlToUint8Array(String(optsData.challenge)) as BufferSource,
+        rpId: resolveSafeWebAuthnRpId(optsData.rpId),
         allowCredentials,
-        userVerification: optsData.userVerification || "preferred",
+        userVerification: (String(optsData.userVerification || "preferred") as UserVerificationRequirement),
         timeout: Number(optsData.timeout || 60000),
       },
     })) as PublicKeyCredential | null;
 
     if (!cred) {
-      setPasskeyLoginNotice("Passkey sign-in was cancelled.", "info");
+      setPasskeyLoginNotice("Fingerprint sign-in was cancelled.", "info");
       return;
     }
     const assertResp = cred.response as AuthenticatorAssertionResponse;
@@ -228,23 +310,31 @@ async function handlePasskeySignIn(): Promise<void> {
         },
       }),
     }).catch(() => null);
-    const verifyData = await verifyResp?.json().catch(() => ({}));
+    const verifyData = (await verifyResp?.json().catch(() => ({}))) as Record<string, unknown>;
     if (!verifyResp?.ok) {
-      setPasskeyLoginNotice(verifyData?.error || "Passkey verification failed.", "err");
+      setPasskeyLoginNotice(String(verifyData?.error || "Fingerprint verification failed."), "err");
       return;
     }
 
     appState.edgeWorkspaceUnlocked = true;
     appState.mcpLoadError = "";
+    const refreshed = await refreshEdgeAuthStatus();
+    if (!refreshed?.authenticated) {
+      setPasskeyLoginNotice(
+        "Fingerprint verified, but your browser did not keep the session cookie. Open this app in its own tab and try again.",
+        "err"
+      );
+      renderAuthModalSections();
+      return;
+    }
     setPasskeyLoginNotice("", "info");
-    setAuthModalNotice("Signed in with passkey.", "ok");
-    await refreshEdgeAuthStatus();
+    setAuthModalNotice("Signed in with fingerprint / passkey.", "ok");
     await getFeatureHooks().loadMcpConnectors({ quiet: true });
     renderAuthModalSections();
     await loadAndRenderAuthPasskeys();
     void syncEdgeWorkspaceState({ pullOnly: true, quiet: true });
     connectEdgeWs();
-  } catch (err: any) {
+  } catch (err: unknown) {
     setPasskeyLoginNotice(formatWebAuthnError(err, "login"), "err");
   } finally {
     if (btn) {
@@ -254,53 +344,78 @@ async function handlePasskeySignIn(): Promise<void> {
   }
 }
 
-async function handlePasskeyRegister(): Promise<void> {
-  const btn = domEl("authPasskeyRegisterBtn") as HTMLButtonElement | null;
+async function handlePasskeyRegister(attachment: "platform" | "any" = "platform"): Promise<boolean> {
+  const fpBtn = domEl("authFingerprintRegisterBtn") as HTMLButtonElement | null;
+  const pkBtn = domEl("authPasskeyRegisterBtn") as HTMLButtonElement | null;
+  const activeBtn = attachment === "platform" ? fpBtn || pkBtn : pkBtn || fpBtn;
   const labelInp = domEl("authPasskeyLabelInput") as HTMLInputElement | null;
   const supportErr = getWebAuthnAvailabilityError("register");
   if (supportErr) {
     setPasskeyRegisterNotice(supportErr, "err");
-    return;
+    return false;
   }
-  const origLabel = btn?.textContent || "Add Passkey";
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "Waiting for device...";
+  const fpOrig = fpBtn?.textContent || "Add Fingerprint (This Device)";
+  const pkOrig = pkBtn?.textContent || "Add External Passkey";
+  if (fpBtn) fpBtn.disabled = true;
+  if (pkBtn) pkBtn.disabled = true;
+  if (activeBtn) {
+    activeBtn.textContent = attachment === "platform" ? "Waiting for fingerprint..." : "Waiting for device...";
   }
   setPasskeyRegisterNotice("", "info");
   try {
-    const label = String(labelInp?.value || "").trim().slice(0, 48) || "Device Passkey";
+    const defaultLabel = attachment === "platform" ? "This Device Fingerprint" : "External Passkey";
+    const label = String(labelInp?.value || "").trim().slice(0, 48) || defaultLabel;
     const endpoints = getUnifiedEdgeEndpoints();
     const optsResp = await edgeRelayAwareFetch(endpoints.passkeyRegOptsUrl, {
       method: "POST",
       headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({}),
+      body: JSON.stringify({
+        attachment,
+        userVerification: attachment === "platform" ? "required" : "preferred",
+      }),
     }).catch(() => null);
-    const optsData = await optsResp?.json().catch(() => ({}));
+    const optsData = (await optsResp?.json().catch(() => ({}))) as {
+      error?: string;
+      challenge?: string;
+      timeout?: number;
+      rp?: { id?: string; name?: string };
+      user?: { id?: string; name?: string; displayName?: string };
+      pubKeyCredParams?: PublicKeyCredentialParameters[];
+      authenticatorSelection?: AuthenticatorSelectionCriteria;
+      excludeCredentials?: Array<Record<string, unknown>>;
+    };
     if (!optsResp?.ok || !optsData?.challenge || !optsData?.user?.id) {
       setPasskeyRegisterNotice(optsData?.error || "Could not start passkey setup.", "err");
-      return;
+      return false;
     }
 
     const excludeCredentials: PublicKeyCredentialDescriptor[] = Array.isArray(optsData.excludeCredentials)
       ? optsData.excludeCredentials
-          .map((c: any) => {
-            const idBytes = base64UrlToUint8Array(c?.id || c?.credentialId || "");
-            const transports = Array.isArray(c?.transports) ? c.transports.filter(Boolean) : [];
+          .map((c) => {
+            const idBytes = base64UrlToUint8Array(String(c?.id || c?.credentialId || ""));
+            const transports = Array.isArray(c?.transports)
+              ? (c.transports.filter(Boolean) as AuthenticatorTransport[])
+              : [];
             return {
               type: "public-key" as const,
               id: idBytes as BufferSource,
               ...(transports.length > 0 ? { transports } : {}),
             };
           })
-          .filter((c: any) => (c.id as Uint8Array).length > 0)
+          .filter((c) => (c.id as Uint8Array).length > 0)
       : [];
+
+    const fallbackSelection: AuthenticatorSelectionCriteria = {
+      ...(attachment === "platform" ? { authenticatorAttachment: "platform" } : {}),
+      residentKey: "preferred",
+      userVerification: attachment === "platform" ? "required" : "preferred",
+    };
 
     const cred = (await navigator.credentials.create({
       publicKey: {
         challenge: base64UrlToUint8Array(optsData.challenge) as BufferSource,
         rp: {
-          id: optsData.rp?.id || window.location.hostname,
+          id: resolveSafeWebAuthnRpId(optsData.rp?.id),
           name: optsData.rp?.name || "AI KB Workspace",
         },
         user: {
@@ -308,24 +423,22 @@ async function handlePasskeyRegister(): Promise<void> {
           name: String(optsData.user.name || "member@ai-kb"),
           displayName: String(optsData.user.displayName || "Workspace Member"),
         },
-        pubKeyCredParams: Array.isArray(optsData.pubKeyCredParams) && optsData.pubKeyCredParams.length
-          ? optsData.pubKeyCredParams
-          : [
-              { type: "public-key", alg: -7 },
-              { type: "public-key", alg: -257 },
-            ],
-        authenticatorSelection: optsData.authenticatorSelection || {
-          residentKey: "preferred",
-          userVerification: "preferred",
-        },
+        pubKeyCredParams:
+          Array.isArray(optsData.pubKeyCredParams) && optsData.pubKeyCredParams.length
+            ? optsData.pubKeyCredParams
+            : [
+                { type: "public-key", alg: -7 },
+                { type: "public-key", alg: -257 },
+              ],
+        authenticatorSelection: optsData.authenticatorSelection || fallbackSelection,
         excludeCredentials,
         timeout: Number(optsData.timeout || 60000),
       },
     })) as PublicKeyCredential | null;
 
     if (!cred) {
-      setPasskeyRegisterNotice("Passkey setup was cancelled.", "info");
-      return;
+      setPasskeyRegisterNotice("Fingerprint enrollment was cancelled.", "info");
+      return false;
     }
     const attResp = cred.response as AuthenticatorAttestationResponse;
     const transports = typeof attResp.getTransports === "function" ? attResp.getTransports() : [];
@@ -338,6 +451,7 @@ async function handlePasskeyRegister(): Promise<void> {
         rawId: bufferToBase64Url(cred.rawId),
         challenge: optsData.challenge,
         label,
+        attachment,
         response: {
           clientDataJSON: bufferToBase64Url(attResp.clientDataJSON),
           attestationObject: bufferToBase64Url(attResp.attestationObject),
@@ -345,21 +459,32 @@ async function handlePasskeyRegister(): Promise<void> {
         },
       }),
     }).catch(() => null);
-    const verifyData = await verifyResp?.json().catch(() => ({}));
+    const verifyData = (await verifyResp?.json().catch(() => ({}))) as Record<string, unknown>;
     if (!verifyResp?.ok) {
-      setPasskeyRegisterNotice(verifyData?.error || "Could not save passkey.", "err");
-      return;
+      setPasskeyRegisterNotice(String(verifyData?.error || "Could not save passkey."), "err");
+      return false;
     }
 
     if (labelInp) labelInp.value = "";
     await loadAndRenderAuthPasskeys();
-    setPasskeyRegisterNotice("Passkey added. You can now use your fingerprint or screen lock to sign in.", "ok");
-  } catch (err: any) {
+    setPasskeyRegisterNotice(
+      attachment === "platform"
+        ? "Fingerprint enrolled. You can now sign in with your fingerprint or screen lock."
+        : "External passkey added.",
+      "ok"
+    );
+    return true;
+  } catch (err: unknown) {
     setPasskeyRegisterNotice(formatWebAuthnError(err, "register"), "err");
+    return false;
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = origLabel;
+    if (fpBtn) {
+      fpBtn.disabled = false;
+      fpBtn.textContent = fpOrig;
+    }
+    if (pkBtn) {
+      pkBtn.disabled = false;
+      pkBtn.textContent = pkOrig;
     }
   }
 }
@@ -409,8 +534,8 @@ export function renderAuthModalSections(): void {
     statusLine.textContent = authed
       ? `Unlocked (${st.runtime || "express"}) · Rev ${appState.edgeRevision || 0}`
       : needsBoot
-        ? "First-time setup · Claim workspace passcode"
-        : "Workspace locked · Enter passcode or passkey";
+        ? "First-time setup · Set passcode or fingerprint"
+        : "Workspace locked · Enter passcode or fingerprint";
   }
   if (sesDetail) {
     sesDetail.textContent = `Method: ${st.method || "cookie"} · Passkeys: ${st.passkeyCount || 0}`;
@@ -431,15 +556,20 @@ export function renderAuthModalSections(): void {
   renderWorkspaceAccountsPanel();
   if (authed) {
     void refreshCredentialVaultPanel({ quiet: true });
+  } else {
+    domEl("authCredentialVaultPanel")?.classList.add("hidden");
   }
 }
 
 export async function openAuthWorkspaceModal(): Promise<void> {
   appState.authModalOpen = true;
+  setBootstrapNotice("", "info");
   setPasskeyLoginNotice("", "info");
   setPasskeyRegisterNotice("", "info");
+  setBackupPasscodeNotice("", "info");
   domEl("authWorkspaceModal")?.classList.remove("hidden");
   domEl("topbarAuthBtn")?.setAttribute("aria-expanded", "true");
+  void updateBiometricAvailabilityUi();
   const authSt = await refreshEdgeAuthStatus();
   if (authSt?.authenticated || authSt?.needsBootstrap || appState.edgeWorkspaceUnlocked) {
     await refreshWorkspaceOauthStatus();
@@ -529,36 +659,249 @@ export function initAuthWorkspaceModalListeners(): void {
   domEl("tutorOpenAuthModalBtn")?.addEventListener("click", () => void openAuthWorkspaceModal());
   domEl("authModalCloseBtn")?.addEventListener("click", closeAuthWorkspaceModal);
 
-  domEl("authBootSubmitBtn")?.addEventListener("click", async () => {
-    const p1 = String((domEl("authBootPasscodeInput") as HTMLInputElement | null)?.value || "");
-    const p2 = String((domEl("authBootConfirmInput") as HTMLInputElement | null)?.value || "");
+  let authBootInFlight = false;
+  const submitAuthBootstrap = async (): Promise<void> => {
+    if (authBootInFlight) return;
+    const p1Inp = domEl("authBootPasscodeInput") as HTMLInputElement | null;
+    const p2Inp = domEl("authBootConfirmInput") as HTMLInputElement | null;
+    const enrollFpChk = domEl("authBootAddFingerprintChk") as HTMLInputElement | null;
+    const btn = domEl("authBootSubmitBtn") as HTMLButtonElement | null;
+    const fpBootBtn = domEl("authBootFingerprintBtn") as HTMLButtonElement | null;
+    const p1 = String(p1Inp?.value || "");
+    const p2 = String(p2Inp?.value || "");
     if (p1.length < 6 || p1 !== p2) {
-      setAuthModalNotice("Passcode must be at least 6 characters and match.", "err");
+      setBootstrapNotice("Passcode must be at least 6 characters and match.", "err");
       return;
     }
-    const endpoints = getUnifiedEdgeEndpoints();
-    const resp = await edgeRelayAwareFetch(endpoints.authBootstrapUrl, {
-      method: "POST",
-      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ passcode: p1, label: "Browser" }),
-    }).catch(() => null);
-    const data = await resp?.json().catch(() => ({}));
-    if (!resp?.ok) {
-      setAuthModalNotice(data?.error || "Passcode bootstrap failed.", "err");
-      return;
+    authBootInFlight = true;
+    const origLabel = btn?.textContent || "Create Passcode & Sign In";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Creating...";
     }
-    appState.edgeWorkspaceUnlocked = true;
-    appState.mcpLoadError = "";
-    setAuthModalNotice("Passcode created & signed in.", "ok");
-    await refreshEdgeAuthStatus();
-    await getFeatureHooks().loadMcpConnectors({ quiet: true });
-    renderAuthModalSections();
-    void loadAndRenderAuthPasskeys();
-    connectEdgeWs();
-  });
+    if (fpBootBtn) fpBootBtn.disabled = true;
+    setBootstrapNotice("", "info");
+    try {
+      const endpoints = getUnifiedEdgeEndpoints();
+      let resp: Response;
+      try {
+        resp = await edgeRelayAwareFetch(endpoints.authBootstrapUrl, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ passcode: p1, label: "Browser" }),
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error && err.message ? ` (${err.message})` : "";
+        setBootstrapNotice(`Could not reach the server to create your passcode${msg}. Please try again.`, "err");
+        return;
+      }
+      const rawText = await resp.text().catch(() => "");
+      let data: Record<string, unknown> = {};
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          data = {};
+        }
+      }
+      if (!resp.ok) {
+        if (!endpoints.isLocalExpress && resp.status === 401) {
+          setBootstrapNotice(
+            "A remote Cloudflare Edge Worker URL is configured. Clear it under Optional: Remote Cloudflare Edge Worker URL to set up this workspace locally.",
+            "err"
+          );
+          return;
+        }
+        if (resp.status === 409) {
+          await refreshEdgeAuthStatus();
+          renderAuthModalSections();
+          setBootstrapNotice(String(data?.error || "Workspace owner is already configured. Please sign in."), "err");
+          return;
+        }
+        setBootstrapNotice(String(data?.error || `Passcode bootstrap failed (HTTP ${resp.status}).`), "err");
+        return;
+      }
+      if (p1Inp) p1Inp.value = "";
+      if (p2Inp) p2Inp.value = "";
+      appState.edgeWorkspaceUnlocked = true;
+      appState.mcpLoadError = "";
+      const refreshed = await refreshEdgeAuthStatus();
+      if (!refreshed?.authenticated) {
+        setBootstrapNotice(
+          "Passcode created, but your browser did not keep the session cookie. Open the app in its own tab or sign in again.",
+          "err"
+        );
+        renderAuthModalSections();
+        return;
+      }
+      const wantFp = Boolean(enrollFpChk?.checked);
+      setBootstrapNotice("", "info");
+      setAuthModalNotice("Passcode created & signed in.", "ok");
+      await getFeatureHooks().loadMcpConnectors({ quiet: true });
+      renderAuthModalSections();
+      await loadAndRenderAuthPasskeys();
+      connectEdgeWs();
+      if (wantFp) {
+        const enrolled = await handlePasskeyRegister("platform");
+        if (enrolled) {
+          setAuthModalNotice("Passcode created & device fingerprint registered.", "ok");
+        }
+      }
+    } finally {
+      authBootInFlight = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origLabel;
+      }
+      if (fpBootBtn) fpBootBtn.disabled = false;
+    }
+  };
 
-  domEl("authLoginSubmitBtn")?.addEventListener("click", async () => {
-    const p = String((domEl("authLoginPasscodeInput") as HTMLInputElement | null)?.value || "");
+  const handleFingerprintBootstrap = async (): Promise<void> => {
+    if (authBootInFlight) return;
+    const supportErr = getWebAuthnAvailabilityError("register");
+    if (supportErr) {
+      setBootstrapNotice(supportErr, "err");
+      return;
+    }
+    const fpBootBtn = domEl("authBootFingerprintBtn") as HTMLButtonElement | null;
+    const passBootBtn = domEl("authBootSubmitBtn") as HTMLButtonElement | null;
+    const origLabel = fpBootBtn?.textContent || "Setup with Fingerprint (This Device)";
+    authBootInFlight = true;
+    if (fpBootBtn) {
+      fpBootBtn.disabled = true;
+      fpBootBtn.textContent = "Waiting for fingerprint...";
+    }
+    if (passBootBtn) passBootBtn.disabled = true;
+    setBootstrapNotice("", "info");
+    try {
+      const endpoints = getUnifiedEdgeEndpoints();
+      const optsResp = await edgeRelayAwareFetch(endpoints.passkeyBootOptsUrl, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ attachment: "platform", userVerification: "required" }),
+      }).catch(() => null);
+      const optsData = (await optsResp?.json().catch(() => ({}))) as {
+        error?: string;
+        challenge?: string;
+        timeout?: number;
+        rp?: { id?: string; name?: string };
+        user?: { id?: string; name?: string; displayName?: string };
+        pubKeyCredParams?: PublicKeyCredentialParameters[];
+        authenticatorSelection?: AuthenticatorSelectionCriteria;
+      };
+      if (optsResp?.status === 409) {
+        await refreshEdgeAuthStatus();
+        renderAuthModalSections();
+        setAuthModalNotice(optsData?.error || "Workspace owner is already configured. Please sign in.", "err");
+        return;
+      }
+      if (!optsResp?.ok || !optsData?.challenge || !optsData?.user?.id) {
+        setBootstrapNotice(optsData?.error || "Could not start fingerprint setup.", "err");
+        return;
+      }
+
+      const cred = (await navigator.credentials.create({
+        publicKey: {
+          challenge: base64UrlToUint8Array(optsData.challenge) as BufferSource,
+          rp: {
+            id: resolveSafeWebAuthnRpId(optsData.rp?.id),
+            name: optsData.rp?.name || "AI KB Workspace",
+          },
+          user: {
+            id: base64UrlToUint8Array(optsData.user.id) as BufferSource,
+            name: String(optsData.user.name || "owner@ai-kb"),
+            displayName: String(optsData.user.displayName || "Workspace Owner"),
+          },
+          pubKeyCredParams:
+            Array.isArray(optsData.pubKeyCredParams) && optsData.pubKeyCredParams.length
+              ? optsData.pubKeyCredParams
+              : [
+                  { type: "public-key", alg: -7 },
+                  { type: "public-key", alg: -257 },
+                ],
+          authenticatorSelection: optsData.authenticatorSelection || {
+            authenticatorAttachment: "platform",
+            residentKey: "preferred",
+            userVerification: "required",
+          },
+          excludeCredentials: [],
+          timeout: Number(optsData.timeout || 60000),
+        },
+      })) as PublicKeyCredential | null;
+
+      if (!cred) {
+        setBootstrapNotice("Fingerprint setup was cancelled.", "info");
+        return;
+      }
+
+      const attResp = cred.response as AuthenticatorAttestationResponse;
+      const transports = typeof attResp.getTransports === "function" ? attResp.getTransports() : [];
+
+      const verifyResp = await edgeRelayAwareFetch(endpoints.passkeyBootVerifyUrl, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          id: cred.id || bufferToBase64Url(cred.rawId),
+          rawId: bufferToBase64Url(cred.rawId),
+          challenge: optsData.challenge,
+          label: "This Device Fingerprint",
+          response: {
+            clientDataJSON: bufferToBase64Url(attResp.clientDataJSON),
+            attestationObject: bufferToBase64Url(attResp.attestationObject),
+            transports,
+          },
+        }),
+      }).catch(() => null);
+      const verifyData = (await verifyResp?.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!verifyResp?.ok) {
+        setBootstrapNotice(String(verifyData?.error || "Fingerprint setup verification failed."), "err");
+        return;
+      }
+
+      appState.edgeWorkspaceUnlocked = true;
+      appState.mcpLoadError = "";
+      const refreshed = await refreshEdgeAuthStatus();
+      if (!refreshed?.authenticated) {
+        setBootstrapNotice(
+          "Fingerprint registered, but your browser did not keep the session cookie. Open the app in its own tab and sign in with Fingerprint.",
+          "err"
+        );
+        renderAuthModalSections();
+        return;
+      }
+      setBootstrapNotice("", "info");
+      setAuthModalNotice("Workspace secured with your fingerprint & signed in.", "ok");
+      await getFeatureHooks().loadMcpConnectors({ quiet: true });
+      renderAuthModalSections();
+      await loadAndRenderAuthPasskeys();
+      connectEdgeWs();
+    } catch (err: unknown) {
+      setBootstrapNotice(formatWebAuthnError(err, "register"), "err");
+    } finally {
+      authBootInFlight = false;
+      if (fpBootBtn) {
+        fpBootBtn.disabled = false;
+        fpBootBtn.textContent = origLabel;
+      }
+      if (passBootBtn) passBootBtn.disabled = false;
+    }
+  };
+
+  domEl("authBootSubmitBtn")?.addEventListener("click", () => void submitAuthBootstrap());
+  domEl("authBootFingerprintBtn")?.addEventListener("click", () => void handleFingerprintBootstrap());
+  for (const inpId of ["authBootPasscodeInput", "authBootConfirmInput"]) {
+    domEl(inpId)?.addEventListener("keydown", (e: Event) => {
+      if ((e as KeyboardEvent).key === "Enter") {
+        e.preventDefault();
+        void submitAuthBootstrap();
+      }
+    });
+  }
+
+  const submitPasscodeLogin = async (): Promise<void> => {
+    const loginInp = domEl("authLoginPasscodeInput") as HTMLInputElement | null;
+    const p = String(loginInp?.value || "");
     if (!p) return;
     const endpoints = getUnifiedEdgeEndpoints();
     const resp = await edgeRelayAwareFetch(endpoints.authLoginUrl, {
@@ -566,27 +909,83 @@ export function initAuthWorkspaceModalListeners(): void {
       headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ passcode: p }),
     }).catch(() => null);
-    const data = await resp?.json().catch(() => ({}));
+    const data = (await resp?.json().catch(() => ({}))) as Record<string, unknown>;
     if (!resp?.ok) {
-      setAuthModalNotice(data?.error || "Invalid passcode.", "err");
+      setPasskeyLoginNotice(String(data?.error || "Invalid passcode."), "err");
       return;
     }
+    if (loginInp) loginInp.value = "";
     appState.edgeWorkspaceUnlocked = true;
     appState.mcpLoadError = "";
+    setPasskeyLoginNotice("", "info");
     setAuthModalNotice("Signed in.", "ok");
     await refreshEdgeAuthStatus();
     await getFeatureHooks().loadMcpConnectors({ quiet: true });
     renderAuthModalSections();
     void loadAndRenderAuthPasskeys();
     void syncEdgeWorkspaceState({ pullOnly: true, quiet: true });
+  };
+  domEl("authLoginSubmitBtn")?.addEventListener("click", () => void submitPasscodeLogin());
+  domEl("authLoginPasscodeInput")?.addEventListener("keydown", (e: Event) => {
+    if ((e as KeyboardEvent).key === "Enter") {
+      e.preventDefault();
+      void submitPasscodeLogin();
+    }
+  });
+
+  const submitBackupPasscodeSave = async (): Promise<void> => {
+    const inp = domEl("authSetPasscodeInput") as HTMLInputElement | null;
+    const btn = domEl("authSetPasscodeBtn") as HTMLButtonElement | null;
+    const passcode = String(inp?.value || "");
+    if (passcode.length < 6) {
+      setBackupPasscodeNotice("Backup passcode must be at least 6 characters.", "err");
+      return;
+    }
+    const orig = btn?.textContent || "Save Passcode";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+    }
+    setBackupPasscodeNotice("", "info");
+    try {
+      const endpoints = getUnifiedEdgeEndpoints();
+      const resp = await edgeRelayAwareFetch(endpoints.authPasscodeUrl, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ passcode }),
+      }).catch(() => null);
+      const data = (await resp?.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!resp?.ok) {
+        setBackupPasscodeNotice(String(data?.error || "Could not save passcode."), "err");
+        return;
+      }
+      if (inp) inp.value = "";
+      setBackupPasscodeNotice("Backup passcode saved.", "ok");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    }
+  };
+  domEl("authSetPasscodeBtn")?.addEventListener("click", () => void submitBackupPasscodeSave());
+  domEl("authSetPasscodeInput")?.addEventListener("keydown", (e: Event) => {
+    if ((e as KeyboardEvent).key === "Enter") {
+      e.preventDefault();
+      void submitBackupPasscodeSave();
+    }
   });
 
   domEl("authPasskeyLoginBtn")?.addEventListener("click", () => {
     void handlePasskeySignIn();
   });
 
+  domEl("authFingerprintRegisterBtn")?.addEventListener("click", () => {
+    void handlePasskeyRegister("platform");
+  });
+
   domEl("authPasskeyRegisterBtn")?.addEventListener("click", () => {
-    void handlePasskeyRegister();
+    void handlePasskeyRegister("any");
   });
 
   domEl("authPasskeysList")?.addEventListener("click", (e: Event) => {
@@ -598,8 +997,10 @@ export function initAuthWorkspaceModalListeners(): void {
 
   domEl("authSignOutBtn")?.addEventListener("click", async () => {
     await lockEdgeWorkspaceSession();
+    setBootstrapNotice("", "info");
     setPasskeyLoginNotice("", "info");
     setPasskeyRegisterNotice("", "info");
+    setBackupPasscodeNotice("", "info");
     renderAuthModalSections();
     setAuthModalNotice("Signed out.", "info");
   });

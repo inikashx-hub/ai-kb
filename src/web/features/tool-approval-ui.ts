@@ -986,10 +986,13 @@ export async function signApprovalPasskeyChallenge(desc: NormalizedApprovalDescr
     : [];
 
   try {
+    const locHost = typeof window !== "undefined" ? String(window.location.hostname || "localhost").toLowerCase() : "localhost";
+    const srvRp = String(chData.rpId || "").trim().toLowerCase();
+    const safeRpId = srvRp && (srvRp === locHost || locHost.endsWith(`.${srvRp}`)) ? srvRp : locHost;
     const cred = (await navigator.credentials.get({
       publicKey: {
         challenge: base64UrlToUint8Array(chData.challenge) as BufferSource,
-        rpId: chData.rpId || (typeof window !== "undefined" ? window.location.hostname : "localhost"),
+        rpId: safeRpId,
         allowCredentials: allowCreds as PublicKeyCredentialDescriptor[],
         userVerification: "preferred",
         timeout: 60000,

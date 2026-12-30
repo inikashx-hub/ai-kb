@@ -3232,24 +3232,58 @@ export function createLocalEdgeRouter({
     return '';
   };
 
+  const aisPreviewRe = /^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.(?:[a-z0-9-]+\.)?run\.app$/i;
+
+  const extractValidatedPreviewOrigin = req => {
+    const originHdr = String(reqGetHeader(req, 'origin') || '').trim();
+    if (originHdr && originHdr !== 'null') {
+      return aisPreviewRe.test(originHdr) ? originHdr : '';
+    }
+    const refererHdr = String(reqGetHeader(req, 'referer') || '').trim();
+    if (!refererHdr) return '';
+    try {
+      const refOrigin = new URL(refererHdr).origin;
+      return aisPreviewRe.test(refOrigin) ? refOrigin : '';
+    } catch (_err) {
+      logSwallowed('server-edge:extractValidatedPreviewOrigin', _err);
+      return '';
+    }
+  };
+
   const getAllowedOriginsForReq = req => {
     const host = String(reqGetHeader(req, 'x-forwarded-host') || reqGetHeader(req, 'host') || 'localhost:3000').split(',')[0].trim();
     const rawProto = String(reqGetHeader(req, 'x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
     const proto = req?.secure || rawProto === 'https' ? 'https' : 'http';
     const origins = [`${proto}://${host}`, 'http://localhost:3000', 'http://127.0.0.1:3000'];
-    const originHdr = String(reqGetHeader(req, 'origin') || '').trim();
-    if (/^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9.-]+$/i.test(originHdr)) {
-      origins.push(originHdr);
+    const previewOrigin = extractValidatedPreviewOrigin(req);
+    if (previewOrigin && !origins.includes(previewOrigin)) {
+      origins.push(previewOrigin);
     }
     return origins;
   };
 
   const getRequestOriginInfo = req => {
-    const rawHost = String(reqGetHeader(req, 'x-forwarded-host') || reqGetHeader(req, 'host') || 'localhost:3000').split(',')[0].trim();
+    let rawHost = String(reqGetHeader(req, 'x-forwarded-host') || reqGetHeader(req, 'host') || 'localhost:3000').split(',')[0].trim();
     const rawProto = String(reqGetHeader(req, 'x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
-    const hostname = rawHost.split(':')[0] || 'localhost';
-    const isSecure = Boolean(req?.secure || rawProto === 'https' || hostname === 'localhost' || hostname === '127.0.0.1');
-    return { rawHost, hostname, isSecure };
+    let hostname = rawHost.split(':')[0] || 'localhost';
+    let originHostname = '';
+    const previewOrigin = extractValidatedPreviewOrigin(req);
+    if (previewOrigin) {
+      try {
+        originHostname = new URL(previewOrigin).hostname;
+      } catch (_err) {
+        logSwallowed('server-edge:getRequestOriginInfo', _err);
+      }
+    }
+    const isLoopback = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0';
+    if (isLoopback && originHostname) {
+      hostname = originHostname;
+      rawHost = originHostname;
+    }
+    const isSecure = Boolean(
+      req?.secure || rawProto === 'https' || originHostname || hostname === 'localhost' || hostname === '127.0.0.1'
+    );
+    return { rawHost, hostname, originHostname, isSecure };
   };
 
   const resolveExplicitRequestedWorkspace = req => {
@@ -4071,6 +4105,7 @@ export function createLocalEdgeRouter({
       : db
           .prepare("SELECT identity_id, user_id, credential_json FROM user_identities WHERE provider = 'passkey' AND subject = ?")
           .get(credentialId);
+    let requireUvForApproval = false;
     if (identRow) {
       let cred = {};
       try {
@@ -4082,6 +4117,7 @@ export function createLocalEdgeRouter({
       publicKeySpki = cred.publicKeySpki || '';
       algorithm = Number(cred.algorithm || -7);
       previousSignCount = Number(cred.signCount || 0);
+      requireUvForApproval = Boolean(cred.requireUserVerification || cred.attachment === 'platform');
       identId = identRow.identity_id;
     } else {
       const pk = db.prepare('SELECT * FROM passkeys WHERE credential_id = ?').get(credentialId);
@@ -4094,17 +4130,18 @@ export function createLocalEdgeRouter({
     }
 
     const resp = body.response || {};
-    const { hostname } = getRequestOriginInfo(req);
+    const { hostname, originHostname } = getRequestOriginInfo(req);
     const ver = await verifyPasskeyAssertionResponse({
       clientDataJSONB64U: resp.clientDataJSON,
       authenticatorDataB64U: resp.authenticatorData,
       signatureB64U: resp.signature,
       expectedChallenge: challenge,
       expectedOrigins: getAllowedOriginsForReq(req),
-      expectedRpIds: [hostname, 'localhost', '127.0.0.1'],
+      expectedRpIds: Array.from(new Set([hostname, originHostname, 'localhost', '127.0.0.1'].filter(Boolean))),
       publicKeySpki,
       algorithm,
       previousSignCount,
+      requireUserVerification: requireUvForApproval,
     });
     if (!ver.ok) {
       return { ok: false, status: 401, code: 'passkey_invalid', error: ver.error || 'Passkey verification failed.' };

@@ -3749,14 +3749,25 @@
         <button type="button" class="batch-btn" id="authModalCloseBtn">Done</button>
       </div>
 
+      <div class="auth-biometric-status hidden" id="authBiometricStatusBar" role="status" aria-live="polite">
+        <span class="meta" id="authBiometricStatusText">Checking fingerprint &amp; passkey availability...</span>
+        <a href="./" target="_blank" rel="noopener noreferrer" class="batch-btn hidden" id="authOpenTabLink">Open in Browser Tab</a>
+      </div>
+
       <div id="authBootstrapSection" class="auth-modal-section hidden">
-        <div class="title" style="font-size:0.9rem;">Claim Workspace Passcode</div>
-        <div class="meta" style="margin-bottom:8px;">First-time setup: create a passcode (6+ chars) to protect multi-device sync, passkeys, and routines. Sessions stay signed in via encrypted HttpOnly cookies.</div>
+        <div class="title" style="font-size:0.9rem;">Claim Workspace Access</div>
+        <div class="meta" style="margin-bottom:8px;">First-time setup: create a passcode (6+ chars) or enroll your device fingerprint right away to protect multi-device sync, passkeys, and routines.</div>
         <input type="password" id="authBootPasscodeInput" autocomplete="new-password" placeholder="Create passcode (6+ characters)" aria-label="Create workspace passcode" />
         <input type="password" id="authBootConfirmInput" autocomplete="new-password" placeholder="Confirm passcode" aria-label="Confirm workspace passcode" />
+        <label class="auth-boot-check" for="authBootAddFingerprintChk">
+          <input type="checkbox" id="authBootAddFingerprintChk" />
+          <span>Also enroll device fingerprint right after creating passcode</span>
+        </label>
         <div class="btns">
           <button type="button" class="good-btn" id="authBootSubmitBtn">Create Passcode &amp; Sign In</button>
+          <button type="button" class="primary-btn" id="authBootFingerprintBtn">Setup with Fingerprint (This Device)</button>
         </div>
+        <div class="meta hidden" id="authBootstrapNotice" role="status" aria-live="polite" style="margin-top:8px;"></div>
       </div>
 
       <div id="authLoginSection" class="auth-modal-section hidden">
@@ -3765,7 +3776,7 @@
         <input type="password" id="authLoginPasscodeInput" autocomplete="current-password" placeholder="Enter workspace passcode" aria-label="Workspace passcode" />
         <div class="btns">
           <button type="button" class="primary-btn" id="authLoginSubmitBtn">Sign In with Passcode</button>
-          <button type="button" class="good-btn" id="authPasskeyLoginBtn">Sign in with Passkey</button>
+          <button type="button" class="good-btn" id="authPasskeyLoginBtn">Sign in with Fingerprint / Passkey</button>
         </div>
         <div class="meta hidden" id="authPasskeyLoginNotice" role="status" aria-live="polite" style="margin-top:8px;"></div>
       </div>
@@ -3784,15 +3795,28 @@
 
         <div class="auth-subpanel">
           <div class="tutor-panel-head">
-            <strong>Passkeys (Fingerprint / Face ID / Touch ID)</strong>
+            <strong>Fingerprint &amp; Passkeys (Touch ID / Windows Hello / Face ID)</strong>
           </div>
-          <div class="meta" style="margin-bottom:6px;">Register passkeys on your devices for fingerprint or passwordless unlock.</div>
+          <div class="meta" style="margin-bottom:6px;">Enroll this device's fingerprint or add an external security passkey for fast, biometric unlock.</div>
           <div id="authPasskeysList" class="auth-passkey-list"></div>
-          <div class="tutor-input-row" style="margin-top:8px;">
-            <input type="text" id="authPasskeyLabelInput" maxlength="48" placeholder="Device label (e.g. Pixel / MacBook)" aria-label="Passkey device label" style="margin-bottom:0;" />
-            <button type="button" class="batch-btn" id="authPasskeyRegisterBtn">Add Passkey</button>
+          <div class="auth-passkey-actions-row">
+            <input type="text" id="authPasskeyLabelInput" maxlength="48" placeholder="Device label (e.g. Pixel / MacBook)" aria-label="Passkey device label" />
+            <button type="button" class="good-btn" id="authFingerprintRegisterBtn">Add Fingerprint (This Device)</button>
+            <button type="button" class="batch-btn" id="authPasskeyRegisterBtn">Add External Passkey</button>
           </div>
           <div class="meta hidden" id="authPasskeyRegisterNotice" role="status" aria-live="polite" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="auth-subpanel" id="authBackupPasscodePanel">
+          <div class="tutor-panel-head">
+            <strong>Backup Workspace Passcode</strong>
+          </div>
+          <div class="meta" style="margin-bottom:6px;">Set or update a 6+ character fallback passcode for browsers or preview frames where fingerprint unlock is unavailable.</div>
+          <div class="tutor-input-row">
+            <input type="password" id="authSetPasscodeInput" autocomplete="new-password" placeholder="New passcode (6+ characters)" aria-label="New backup workspace passcode" style="margin-bottom:0;" />
+            <button type="button" class="batch-btn" id="authSetPasscodeBtn">Save Passcode</button>
+          </div>
+          <div class="meta hidden" id="authSetPasscodeNotice" role="status" aria-live="polite" style="margin-top:6px;"></div>
         </div>
 
         <div class="auth-subpanel">

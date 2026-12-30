@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import express from "express";
 import { createLocalEdgeRouter } from "../server-edge.mjs";
+import { bytesToBase64Url, concatBytes, sha256Bytes, utf8ToBytes } from "../web/lib/duet-core.mjs";
 
 async function startTestApp(opts = {}) {
   const edge = createLocalEdgeRouter({
@@ -1921,6 +1922,403 @@ test("server-edge: ProAct Idle-Time Pre-Warming gates on user activity & quota, 
     await ctx.close();
   }
 });
+
+test("server-edge: bootstrap is atomic under concurrency and enforces strict preview Referer origins", async () => {
+  const ctx = await startTestApp();
+  try {
+    // Evil lookalike origin must be rejected 403
+    const evilOrigin = await fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://ais-dev-evil.example.com",
+      },
+      body: JSON.stringify({ passcode: "secret-123456" }),
+    });
+    assert.equal(evilOrigin.status, 403);
+
+    // Concurrent bootstrap attempts: exactly one succeeds (201) and the other fails (409)
+    const previewReferer = "https://ais-dev-53n7iszdnuls4nvcnmtame-696787397717.asia-northeast1.run.app/";
+    const [r1, r2] = await Promise.all([
+      fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Referer: previewReferer },
+        body: JSON.stringify({ passcode: "first-secret-1", label: "Tab A" }),
+      }),
+      fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Referer: previewReferer },
+        body: JSON.stringify({ passcode: "second-secret-2", label: "Tab B" }),
+      }),
+    ]);
+    const statuses = [r1.status, r2.status].sort();
+    assert.deepEqual(statuses, [201, 409]);
+
+    // Cleanly verify response payload from winner
+    const winBody = await (r1.status === 201 ? r1 : r2).json();
+    assert.equal(winBody.authenticated, true);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("server-edge: unexpected error inside async auth bootstrap returns 500 JSON instead of hanging", async () => {
+  const ctx = await startTestApp();
+  try {
+    const orig = ctx.edge.authService.bootstrapInitialOwner;
+    ctx.edge.authService.bootstrapInitialOwner = async () => {
+      throw new Error("Simulated SQLite write failure");
+    };
+    try {
+      const res = await fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: ctx.origin },
+        body: JSON.stringify({ passcode: "valid-secret-99" }),
+      });
+      assert.equal(res.status, 500);
+      const data = await res.json();
+      assert.match(String(data?.error || ""), /Passcode bootstrap failed on the server/i);
+    } finally {
+      ctx.edge.authService.bootstrapInitialOwner = orig;
+    }
+  } finally {
+    await ctx.close();
+  }
+});
+
+function encodeTestCbor(val) {
+  if (typeof val === "number" && val >= 0) {
+    if (val < 24) return Uint8Array.of(val);
+    if (val < 256) return Uint8Array.of(24, val);
+    return Uint8Array.of(25, val >> 8, val & 0xff);
+  }
+  if (typeof val === "number" && val < 0) {
+    const enc = -1 - val;
+    if (enc < 24) return Uint8Array.of(0x20 | enc);
+    return Uint8Array.of(0x20 | 24, enc);
+  }
+  if (val instanceof Uint8Array) {
+    const hdr =
+      val.length < 24
+        ? Uint8Array.of(0x40 | val.length)
+        : val.length < 256
+          ? Uint8Array.of(0x40 | 24, val.length)
+          : Uint8Array.of(0x40 | 25, val.length >> 8, val.length & 0xff);
+    return concatBytes(hdr, val);
+  }
+  if (typeof val === "string") {
+    const bytes = utf8ToBytes(val);
+    const hdr = bytes.length < 24 ? Uint8Array.of(0x60 | bytes.length) : Uint8Array.of(0x60 | 24, bytes.length);
+    return concatBytes(hdr, bytes);
+  }
+  if (val && typeof val === "object") {
+    const entries = val instanceof Map ? Array.from(val.entries()) : Object.entries(val);
+    const hdr = entries.length < 24 ? Uint8Array.of(0xa0 | entries.length) : Uint8Array.of(0xa0 | 24, entries.length);
+    const chunks = [hdr];
+    for (const [k, v] of entries) {
+      chunks.push(encodeTestCbor(k));
+      chunks.push(encodeTestCbor(v));
+    }
+    return concatBytes(...chunks);
+  }
+  throw new Error("Unsupported test CBOR value");
+}
+
+function testP1363ToDer(sigBytes) {
+  const r = sigBytes.slice(0, 32);
+  const s = sigBytes.slice(32, 64);
+  const encInt = b => {
+    let i = 0;
+    while (i < b.length - 1 && b[i] === 0) i++;
+    const t = b.slice(i);
+    const body = t[0] >= 0x80 ? concatBytes(Uint8Array.of(0), t) : t;
+    return concatBytes(Uint8Array.of(0x02, body.length), body);
+  };
+  const rDer = encInt(r);
+  const sDer = encInt(s);
+  return concatBytes(Uint8Array.of(0x30, rDer.length + sDer.length), rDer, sDer);
+}
+
+async function createTestPasskeyAttestation({
+  rpId,
+  origin,
+  challenge,
+  userVerified = true,
+  credId = Uint8Array.from([10, 20, 30, 40, 50, 60, 70, 80]),
+}) {
+  const kp = await globalThis.crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey("raw", kp.publicKey));
+  const coseBytes = encodeTestCbor(
+    new Map([
+      [1, 2],
+      [3, -7],
+      [-1, 1],
+      [-2, rawPub.slice(1, 33)],
+      [-3, rawPub.slice(33, 65)],
+    ])
+  );
+  const rpIdHash = await sha256Bytes(rpId);
+  const flags = userVerified ? 0x45 : 0x41;
+  const authData = concatBytes(
+    rpIdHash,
+    Uint8Array.of(flags),
+    Uint8Array.of(0, 0, 0, 1),
+    new Uint8Array(16),
+    Uint8Array.of(0, credId.length),
+    credId,
+    coseBytes
+  );
+  const attObj = encodeTestCbor({ fmt: "none", attStmt: {}, authData });
+  const clientDataJSON = bytesToBase64Url(
+    utf8ToBytes(JSON.stringify({ type: "webauthn.create", challenge, origin }))
+  );
+  return {
+    kp,
+    credIdB64U: bytesToBase64Url(credId),
+    rpIdHash,
+    response: {
+      clientDataJSON,
+      attestationObject: bytesToBase64Url(attObj),
+      transports: ["internal"],
+    },
+  };
+}
+
+async function createTestPasskeyAssertion({ kp, rpIdHash, origin, challenge, signCount = 2, userVerified = true }) {
+  const clientDataBytes = utf8ToBytes(JSON.stringify({ type: "webauthn.get", challenge, origin }));
+  const flags = userVerified ? 0x05 : 0x01;
+  const authData = concatBytes(
+    rpIdHash,
+    Uint8Array.of(flags),
+    Uint8Array.of((signCount >>> 24) & 0xff, (signCount >>> 16) & 0xff, (signCount >>> 8) & 0xff, signCount & 0xff)
+  );
+  const signedBytes = concatBytes(authData, await sha256Bytes(clientDataBytes));
+  const rawSig = new Uint8Array(
+    await globalThis.crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, kp.privateKey, signedBytes)
+  );
+  return {
+    clientDataJSON: bytesToBase64Url(clientDataBytes),
+    authenticatorData: bytesToBase64Url(authData),
+    signature: bytesToBase64Url(testP1363ToDer(rawSig)),
+  };
+}
+
+test("server-edge: fingerprint bootstrap enforces UV, issues session cookie, allows biometric sign-in and backup passcode", async () => {
+  const ctx = await startTestApp();
+  try {
+    // 1. Bootstrap options default to platform + required user verification
+    const opt1Resp = await fetch(`${ctx.baseUrl}/auth/passkey/bootstrap-options`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({ attachment: "platform" }),
+    });
+    assert.equal(opt1Resp.status, 200);
+    const opt1 = await opt1Resp.json();
+    assert.equal(opt1.authenticatorSelection.authenticatorAttachment, "platform");
+    assert.equal(opt1.authenticatorSelection.userVerification, "required");
+
+    // 2. Reject bootstrap registration if UV flag is 0
+    const attNoUv = await createTestPasskeyAttestation({
+      rpId: opt1.rp.id,
+      origin: ctx.origin,
+      challenge: opt1.challenge,
+      userVerified: false,
+    });
+    const verNoUv = await fetch(`${ctx.baseUrl}/auth/passkey/bootstrap-verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({
+        challenge: opt1.challenge,
+        id: attNoUv.credIdB64U,
+        rawId: attNoUv.credIdB64U,
+        response: attNoUv.response,
+      }),
+    });
+    assert.equal(verNoUv.status, 400);
+
+    // 3. Valid fingerprint registration (UV = true) succeeds 201 and emits session cookie
+    const opt2 = await (
+      await fetch(`${ctx.baseUrl}/auth/passkey/bootstrap-options`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: ctx.origin },
+        body: JSON.stringify({ attachment: "platform" }),
+      })
+    ).json();
+    const attUv = await createTestPasskeyAttestation({
+      rpId: opt2.rp.id,
+      origin: ctx.origin,
+      challenge: opt2.challenge,
+      userVerified: true,
+    });
+    const bootOk = await fetch(`${ctx.baseUrl}/auth/passkey/bootstrap-verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({
+        challenge: opt2.challenge,
+        id: attUv.credIdB64U,
+        rawId: attUv.credIdB64U,
+        label: "Laptop Fingerprint",
+        response: attUv.response,
+      }),
+    });
+    assert.equal(bootOk.status, 201);
+    const bootJson = await bootOk.json();
+    assert.equal(bootJson.authenticated, true);
+    assert.equal(bootJson.method, "passkey");
+    assert.equal(bootJson.passkey.attachment, "platform");
+    assert.equal(bootJson.passkey.userVerified, true);
+    const cookie = extractCookieValue(bootOk.headers.get("set-cookie"));
+    assert.match(cookie, /ai_kb_session=/);
+
+    // 4. Subsequent bootstrap options or passcode bootstrap rejected 409
+    const repeatBoot = await fetch(`${ctx.baseUrl}/auth/passkey/bootstrap-options`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({}),
+    });
+    assert.equal(repeatBoot.status, 409);
+
+    // 5. Save backup passcode while signed in with fingerprint
+    const setPass = await fetch(`${ctx.baseUrl}/auth/passcode`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin, Cookie: cookie },
+      body: JSON.stringify({ passcode: "backup-secret-123" }),
+    });
+    assert.equal(setPass.status, 200);
+
+    // 6. Sign out and verify fingerprint login enforces UV
+    await fetch(`${ctx.baseUrl}/auth/logout`, {
+      method: "POST",
+      headers: { Origin: ctx.origin, Cookie: cookie },
+    });
+
+    const loginOpt1 = await (
+      await fetch(`${ctx.baseUrl}/auth/passkey/login-options`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: ctx.origin },
+        body: JSON.stringify({}),
+      })
+    ).json();
+    assert.equal(loginOpt1.allowCredentials.length, 1);
+    const assertNoUv = await createTestPasskeyAssertion({
+      kp: attUv.kp,
+      rpIdHash: attUv.rpIdHash,
+      origin: ctx.origin,
+      challenge: loginOpt1.challenge,
+      signCount: 2,
+      userVerified: false,
+    });
+    const loginFail = await fetch(`${ctx.baseUrl}/auth/passkey/login-verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({
+        id: attUv.credIdB64U,
+        rawId: attUv.credIdB64U,
+        challenge: loginOpt1.challenge,
+        response: assertNoUv,
+      }),
+    });
+    assert.equal(loginFail.status, 401);
+
+    // 7. Fingerprint assertion with UV = true succeeds 200
+    const loginOpt2 = await (
+      await fetch(`${ctx.baseUrl}/auth/passkey/login-options`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: ctx.origin },
+        body: JSON.stringify({ userVerification: "required" }),
+      })
+    ).json();
+    const assertUv = await createTestPasskeyAssertion({
+      kp: attUv.kp,
+      rpIdHash: attUv.rpIdHash,
+      origin: ctx.origin,
+      challenge: loginOpt2.challenge,
+      signCount: 3,
+      userVerified: true,
+    });
+    const loginOk = await fetch(`${ctx.baseUrl}/auth/passkey/login-verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({
+        id: attUv.credIdB64U,
+        rawId: attUv.credIdB64U,
+        challenge: loginOpt2.challenge,
+        response: assertUv,
+      }),
+    });
+    assert.equal(loginOk.status, 200);
+    const loginCookie = extractCookieValue(loginOk.headers.get("set-cookie"));
+    assert.match(loginCookie, /ai_kb_session=/);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("server-edge: preview proxy Origin resolves RP ID for fingerprint registration and removal", async () => {
+  const ctx = await startTestApp();
+  try {
+    const previewOrigin = "https://ais-dev-fp987test-696787397717.asia-northeast1.run.app";
+    const previewHost = "ais-dev-fp987test-696787397717.asia-northeast1.run.app";
+    const boot = await fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: previewOrigin },
+      body: JSON.stringify({ passcode: "preview-secret-1", label: "Preview" }),
+    });
+    assert.equal(boot.status, 201);
+    const cookie = extractCookieValue(boot.headers.get("set-cookie"));
+
+    const regOptsResp = await fetch(`${ctx.baseUrl}/auth/passkey/register-options`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: previewOrigin, Cookie: cookie },
+      body: JSON.stringify({ attachment: "platform" }),
+    });
+    assert.equal(regOptsResp.status, 200);
+    const regOpts = await regOptsResp.json();
+    assert.equal(regOpts.rp.id, previewHost);
+    assert.equal(regOpts.authenticatorSelection.authenticatorAttachment, "platform");
+    assert.equal(regOpts.authenticatorSelection.userVerification, "required");
+
+    const att = await createTestPasskeyAttestation({
+      rpId: previewHost,
+      origin: previewOrigin,
+      challenge: regOpts.challenge,
+      userVerified: true,
+    });
+    const regVerResp = await fetch(`${ctx.baseUrl}/auth/passkey/register-verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: previewOrigin, Cookie: cookie },
+      body: JSON.stringify({
+        id: att.credIdB64U,
+        rawId: att.credIdB64U,
+        challenge: regOpts.challenge,
+        label: "Phone Fingerprint",
+        attachment: "platform",
+        response: att.response,
+      }),
+    });
+    assert.equal(regVerResp.status, 201);
+    const regVer = await regVerResp.json();
+    assert.equal(regVer.passkey.attachment, "platform");
+    assert.equal(regVer.passkey.userVerified, true);
+
+    const listResp = await fetch(`${ctx.baseUrl}/auth/passkeys`, { headers: { Cookie: cookie } });
+    assert.equal(listResp.status, 200);
+    const listJson = await listResp.json();
+    assert.equal(listJson.passkeys.length, 1);
+    assert.equal(listJson.passkeys[0].attachment, "platform");
+
+    const delResp = await fetch(`${ctx.baseUrl}/auth/passkeys/${encodeURIComponent(att.credIdB64U)}`, {
+      method: "DELETE",
+      headers: { Origin: previewOrigin, Cookie: cookie },
+    });
+    assert.equal(delResp.status, 200);
+    const delJson = await delResp.json();
+    assert.equal(delJson.deleted, true);
+  } finally {
+    await ctx.close();
+  }
+});
+
 
 
 
