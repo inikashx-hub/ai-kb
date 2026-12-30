@@ -434,7 +434,29 @@ export function parseRavVlmCriticResponse(rawText, modelName = 'gemini-helium') 
             .replace(/^```json\s*/i, '')
             .replace(/^```\s*/i, '')
             .replace(/\s*```$/i, '');
-        const parsed = JSON.parse(clean);
+        const parsedRaw = JSON.parse(clean);
+        if (!parsedRaw || typeof parsedRaw !== 'object' || Array.isArray(parsedRaw)) {
+            return {
+                used: false,
+                model: modelName,
+                verdict: 'revise',
+                visualScore: 0,
+                summary: 'VLM output was not a JSON object; relied on deterministic DOM & bounding-box critic.',
+                findings: [],
+            };
+        }
+        const parsed = parsedRaw;
+        const rawVerdict = typeof parsed.verdict === 'string' ? parsed.verdict.trim().toLowerCase() : '';
+        if (rawVerdict !== 'pass' && rawVerdict !== 'revise' && rawVerdict !== 'fail' && rawVerdict !== 'reject') {
+            return {
+                used: false,
+                model: modelName,
+                verdict: 'revise',
+                visualScore: 0,
+                summary: 'VLM output omitted or returned an unrecognized verdict; relied on deterministic DOM & bounding-box critic.',
+                findings: [],
+            };
+        }
         const rawFindings = Array.isArray(parsed.findings) ? parsed.findings : [];
         const findings = [];
         const validChecklist = new Set([
@@ -457,7 +479,7 @@ export function parseRavVlmCriticResponse(rawText, modelName = 'gemini-helium') 
                 fixSuggestion: cleanRavString(obj.fixSuggestion || 'Adjust layout spacing', 140),
             });
         }
-        const verdict = parsed.verdict === 'revise' ? 'revise' : 'pass';
+        const verdict = rawVerdict === 'pass' ? 'pass' : 'revise';
         const visualScore = Math.round(clampRavNumber(parsed.visualScore, 0, 100, verdict === 'pass' ? 92 : 68));
         return {
             used: true,

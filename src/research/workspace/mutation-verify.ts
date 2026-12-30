@@ -419,7 +419,8 @@ export function computeMutationKillReport(
     testsPassed?: boolean;
   } = {}
 ): MutationKillReport {
-  const minKillScore = Math.max(0, Math.min(1, opts.minKillScore ?? DEFAULT_MIN_MUTATION_KILL_SCORE));
+  const rawMin = Number(opts.minKillScore ?? DEFAULT_MIN_MUTATION_KILL_SCORE);
+  const minKillScore = Math.max(0, Math.min(1, Number.isFinite(rawMin) ? rawMin : DEFAULT_MIN_MUTATION_KILL_SCORE));
   if (opts.skipped) {
     return {
       ok: true,
@@ -503,8 +504,10 @@ export function computeMutationKillReport(
  */
 export function evaluateJointValidation(input: JointValidationInput = {}): JointValidationReport {
   const cmd = String(input.reproTestCommand || '').trim();
-  const baseRed: boolean | null = input.baseRedRan ? Number(input.baseExitCode ?? 1) !== 0 : null;
-  const patchGreen: boolean | null = input.patchGreenRan ? Number(input.patchExitCode ?? 1) === 0 : null;
+  const baseCode = Number(input.baseExitCode ?? 1);
+  const patchCode = Number(input.patchExitCode ?? 1);
+  const baseRed: boolean | null = input.baseRedRan ? (Number.isFinite(baseCode) && baseCode !== 0) : null;
+  const patchGreen: boolean | null = input.patchGreenRan ? (Number.isFinite(patchCode) && patchCode === 0) : null;
   const mut = input.mutationReport && !input.mutationReport.skipped ? input.mutationReport : null;
   const mutantsKilled: boolean | null = mut ? mut.passed : null;
   const mutationKillScore: number | null = mut ? mut.killScore : null;

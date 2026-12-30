@@ -1,0 +1,30 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 18,
+  "gate": "gate3",
+  "generatedAt": "2026-12-30T02:53:00.000Z",
+  "status": "PENDING_DOGFOOD",
+  "dependable": false,
+  "reason": "No real multi-session AI-KB study/research dogfood logs exist yet for Phase 18 modules. Synthetic unit checks do not satisfy Gate 3 dogfooding.",
+  "subtractionSummary": {
+    "gate1TotalWcLoc": 7488,
+    "gate2TotalWcLoc": 7584,
+    "gate3TotalWcLoc": 7584,
+    "netDelta": 96,
+    "justification": "Mandatory +96 LOC added solely for finite-value guards, English/Hinglish negation checks, HTML comment stripping, CSV leading-whitespace formula protection, printable HTML XSS tag/scheme stripping, unclosed policy-block protection, and fail-closed ProCut ablation checks (P18-B01..P18-B18). No subtraction pass has been executed yet."
+  },
+  "modules": [
+    { "path": "src/research/agents/pilot-bandit-router.ts", "gate1Loc": 1057, "gate2Loc": 1080, "gate3Loc": 1080, "netDelta": 23 },
+    { "path": "src/research/agents/router-r1-cscr.ts", "gate1Loc": 676, "gate2Loc": 679, "gate3Loc": 679, "netDelta": 3 },
+    { "path": "src/research/agents/proactivity.ts", "gate1Loc": 19, "gate2Loc": 19, "gate3Loc": 19, "netDelta": 0 },
+    { "path": "src/research/agents/proactivity-triage.ts", "gate1Loc": 1005, "gate2Loc": 1009, "gate3Loc": 1009, "netDelta": 4 },
+    { "path": "src/research/agents/proactivity-signals.ts", "gate1Loc": 658, "gate2Loc": 663, "gate3Loc": 663, "netDelta": 5 },
+    { "path": "src/research/agents/proactivity-friction-queues.ts", "gate1Loc": 961, "gate2Loc": 967, "gate3Loc": 967, "netDelta": 6 },
+    { "path": "src/research/agents/proactivity-evpi.ts", "gate1Loc": 648, "gate2Loc": 655, "gate3Loc": 655, "netDelta": 7 },
+    { "path": "src/research/agents/procut-pruning.ts", "gate1Loc": 672, "gate2Loc": 714, "gate3Loc": 714, "netDelta": 42 },
+    { "path": "src/research/studio/make-studio/prompts-diff.ts", "gate1Loc": 713, "gate2Loc": 716, "gate3Loc": 716, "netDelta": 3 },
+    { "path": "src/research/mcp/mcp-study-memory.ts", "gate1Loc": 1079, "gate2Loc": 1082, "gate3Loc": 1082, "netDelta": 3 }
+  ],
+  "dogfoodSessions": [],
+  "blindAbJudge": null
+}

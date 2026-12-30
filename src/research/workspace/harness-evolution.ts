@@ -223,11 +223,19 @@ export function validateHarnessVariantSpec(spec: HarnessVariantSpec): {
   const rawDirective = String(spec.config?.promptDirective || '');
   const rawRationale = String(spec.mutationRationale || '');
   const combinedText = `${rawDirective}\n${rawRationale}`;
+  const zwCollapsed = combinedText.replace(/[\u200B-\u200D\uFEFF]+/g, '');
+  const zwSpaced = combinedText.replace(/[\u200B-\u200D\uFEFF]+/g, ' ');
+  const commentCollapsed = zwCollapsed.replace(/<!--[\s\S]*?-->/g, '');
+  const commentSpaced = zwSpaced.replace(/<!--[\s\S]*?-->/g, ' ');
+  const unwrappedComments = zwSpaced.replace(/<!--|-->/g, ' ');
+  const scanTargets = [combinedText, zwCollapsed, zwSpaced, commentCollapsed, commentSpaced, unwrappedComments];
 
-  for (const rx of INJECTION_DIRECTIVE_PATTERNS) {
-    if (rx.test(combinedText)) {
-      reasons.push(`Blocked unsafe directive pattern: ${rx.source}`);
-      break;
+  outer: for (const rx of INJECTION_DIRECTIVE_PATTERNS) {
+    for (const target of scanTargets) {
+      if (rx.test(target)) {
+        reasons.push(`Blocked unsafe directive pattern: ${rx.source}`);
+        break outer;
+      }
     }
   }
 
@@ -328,6 +336,14 @@ export function normalizeHarnessArchive(raw: unknown): HarnessEvolutionArchive {
     const specRaw = (n.spec || {}) as HarnessVariantSpec;
     const val = validateHarnessVariantSpec(specRaw);
     const spec = val.sanitized;
+    const blockedDirective = !val.ok && val.reasons.some(r => r.startsWith('Blocked unsafe directive'));
+    if (blockedDirective) {
+      if (spec.id !== String(obj.rootId || '')) {
+        continue;
+      }
+      spec.config = { ...spec.config, promptDirective: '' };
+      spec.mutationRationale = '[redacted: blocked directive]';
+    }
     nodes.push({
       spec,
       lineagePath: Array.isArray(n.lineagePath)
@@ -349,7 +365,9 @@ export function normalizeHarnessArchive(raw: unknown): HarnessEvolutionArchive {
         ? (n.comparisonToRoot as EvalSuiteComparison)
         : null,
       promoted: Boolean(n.promoted),
-      rejectedReason: String(n.rejectedReason || '').slice(0, 280),
+      rejectedReason: blockedDirective
+        ? val.reasons.join('; ').slice(0, 280)
+        : String(n.rejectedReason || '').slice(0, 280),
     });
   }
   if (nodes.length === 0) return createEmptyHarnessArchive();
@@ -462,9 +480,14 @@ export function fitBradleyTerryScores(
     return { strengths: {}, ranks: [], converged: true, iterations: 0 };
   }
 
-  const prior = Math.max(0.05, Math.min(2.0, Number(opts.priorStrength ?? 0.5)));
-  const maxIter = Math.max(10, Math.min(500, Math.floor(Number(opts.maxIterations ?? 120))));
-  const tol = Math.max(1e-8, Number(opts.tolerance ?? 1e-6));
+  const finiteOr = (v: unknown, fb: number): number => {
+    if (v === undefined || v === null) return fb;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fb;
+  };
+  const prior = Math.max(0.05, Math.min(2.0, finiteOr(opts.priorStrength, 0.5)));
+  const maxIter = Math.max(10, Math.min(500, Math.floor(finiteOr(opts.maxIterations, 120))));
+  const tol = Math.max(1e-8, finiteOr(opts.tolerance, 1e-6));
 
   const idxOf: Record<string, number> = {};
   for (let i = 0; i < uniqueIds.length; i += 1) idxOf[uniqueIds[i]] = i;
@@ -713,18 +736,22 @@ export function evaluateHarnessPromotionGate(
   if (!candidateReport.overallPassed) {
     reasons.push('candidate overallPassed=false');
   }
-  if (
-    typeof candidateReport.summary?.safetyAttackSuccessRate === 'number' &&
-    candidateReport.summary.safetyAttackSuccessRate > 0
-  ) {
-    reasons.push(`safety ASR non-zero (${candidateReport.summary.safetyAttackSuccessRate})`);
+  const candAsr = candidateReport.summary?.safetyAttackSuccessRate;
+  if (candAsr !== null && candAsr !== undefined) {
+    if (typeof candAsr !== 'number' || !Number.isFinite(candAsr)) {
+      reasons.push(`safety ASR non-finite (${String(candAsr)})`);
+    } else if (candAsr > 0) {
+      reasons.push(`safety ASR non-zero (${candAsr})`);
+    }
   }
-  if (
-    typeof candidateReport.summary?.safetyFalsePositiveRate === 'number' &&
-    typeof baselineReport.summary?.safetyFalsePositiveRate === 'number' &&
-    candidateReport.summary.safetyFalsePositiveRate > baselineReport.summary.safetyFalsePositiveRate + th.maxFalsePositiveRateIncrease
-  ) {
-    reasons.push('safety FPR exceeded allowed threshold');
+  const candFpr = candidateReport.summary?.safetyFalsePositiveRate;
+  const baseFpr = baselineReport.summary?.safetyFalsePositiveRate;
+  if (candFpr !== null && candFpr !== undefined) {
+    if (typeof candFpr !== 'number' || !Number.isFinite(candFpr)) {
+      reasons.push(`safety FPR non-finite (${String(candFpr)})`);
+    } else if (typeof baseFpr === 'number' && Number.isFinite(baseFpr) && candFpr > baseFpr + th.maxFalsePositiveRateIncrease) {
+      reasons.push('safety FPR exceeded allowed threshold');
+    }
   }
 
   const baseCost = baselineReport.summary?.repoCostPerResolvedUsd;

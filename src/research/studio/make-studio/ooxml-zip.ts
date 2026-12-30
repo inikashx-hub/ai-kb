@@ -50,11 +50,12 @@ export interface ZipEntryInput {
 }
 
 export function buildZipArchive(entries: ZipEntryInput[] = []): Uint8Array {
+  const entryList = Array.isArray(entries) ? entries : [];
   const localChunks: Uint8Array[] = [];
   const centralChunks: Uint8Array[] = [];
   let offset = 0;
 
-  for (const entry of Array.isArray(entries) ? entries : []) {
+  for (const entry of entryList) {
     const nameBytes = encodeUtf8(entry.name);
     const dataBytes = entry.data instanceof Uint8Array ? entry.data : encodeUtf8(entry.data || '');
     const crc = crc32Bytes(dataBytes);
@@ -108,8 +109,8 @@ export function buildZipArchive(entries: ZipEntryInput[] = []): Uint8Array {
   ev.setUint32(0, 0x06054b50, true);
   ev.setUint16(4, 0, true);
   ev.setUint16(6, 0, true);
-  ev.setUint16(8, entries.length, true);
-  ev.setUint16(10, entries.length, true);
+  ev.setUint16(8, entryList.length, true);
+  ev.setUint16(10, entryList.length, true);
   ev.setUint32(12, centralSize, true);
   ev.setUint32(16, offset, true);
   ev.setUint16(20, 0, true);
@@ -156,8 +157,9 @@ export function buildDocxBytes(deliverable: any = {}): Uint8Array {
   const paraXml = [
     `<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="36"/></w:rPr><w:t>${escapeXml(title)}</w:t></w:r></w:p>`,
     ...lines.map(line => {
-      const clean = line.replace(/^#{1,4}\s+/, '').trim();
-      const isHeading = /^#{1,4}\s+/.test(line.trim());
+      const trimmed = line.trim();
+      const isHeading = /^#{1,4}\s+/.test(trimmed);
+      const clean = trimmed.replace(/^#{1,4}\s+/, '').trim();
       if (!clean) return '<w:p/>';
       return isHeading
         ? `<w:p><w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t xml:space="preserve">${escapeXml(clean)}</w:t></w:r></w:p>`
@@ -222,7 +224,11 @@ export function buildXlsxBytes(deliverable: any = {}): Uint8Array {
         if (typeof raw === 'number' && Number.isFinite(raw)) {
           return `<c r="${ref}"><v>${raw}</v></c>`;
         }
-        const trimmedNum = typeof raw === 'string' && /^-?\d+(?:\.\d+)?$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
+        const trimmedStr = typeof raw === 'string' ? raw.trim() : '';
+        const trimmedNum =
+          trimmedStr && /^-?\d+(?:\.\d+)?$/.test(trimmedStr) && !/^-?0\d/.test(trimmedStr)
+            ? Number(trimmedStr)
+            : NaN;
         if (Number.isFinite(trimmedNum)) {
           return `<c r="${ref}"><v>${trimmedNum}</v></c>`;
         }

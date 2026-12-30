@@ -1,0 +1,32 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 17,
+  "gate": "gate3",
+  "generatedAt": "2026-12-30T02:39:15.000Z",
+  "status": "PENDING_DOGFOOD",
+  "dependable": false,
+  "dogfoodSessionsLogged": 0,
+  "locLedger": [
+    { "module": "coding-eval-suite.ts", "gate1Loc": 1593, "gate2Loc": 1606, "gate3Loc": 1606, "netDelta": 13 },
+    { "module": "code-intelligence.ts", "gate1Loc": 583, "gate2Loc": 617, "gate3Loc": 617, "netDelta": 34 },
+    { "module": "code-pack-connectors.ts", "gate1Loc": 353, "gate2Loc": 0, "gate3Loc": 0, "netDelta": -353, "status": "DELETED" },
+    { "module": "repo-localization.ts", "gate1Loc": 1248, "gate2Loc": 1256, "gate3Loc": 1256, "netDelta": 8 },
+    { "module": "harness-evolution.ts", "gate1Loc": 940, "gate2Loc": 966, "gate3Loc": 966, "netDelta": 26 },
+    { "module": "lego-rl-trajectory.ts", "gate1Loc": 1107, "gate2Loc": 1112, "gate3Loc": 1112, "netDelta": 5 },
+    { "module": "ultracode-scaling.ts", "gate1Loc": 1170, "gate2Loc": 1218, "gate3Loc": 1218, "netDelta": 48 },
+    { "module": "workspace/index.ts", "gate1Loc": 30, "gate2Loc": 29, "gate3Loc": 29, "netDelta": -1 },
+    { "module": "catalog.ts", "gate1Loc": 427, "gate2Loc": 426, "gate3Loc": 426, "netDelta": -1 },
+    { "module": "ooxml-zip.ts", "gate1Loc": 415, "gate2Loc": 420, "gate3Loc": 420, "netDelta": 5 }
+  ],
+  "totals": {
+    "gate1Loc": 7866,
+    "gate2Loc": 7650,
+    "gate3Loc": 7650,
+    "netDelta": -216,
+    "note": "Exact wc -l baseline before turn was 7,856 newline-terminated lines (net -206 LOC); table uses per-module Gate-1 report counts summing to 7,866 (net -216 LOC)."
+  },
+  "openSubtractionTargets": [
+    "Collapse or trim 6 >600 LOC modules (especially lego-rl-trajectory at 62% unused exports and repo-localization at 0 runtime callers).",
+    "Evaluate trimming SIFT judge (-26.2% token bloat) and RTV vote (-28.9% token bloat) prompts, both saturated 4/4 vs 4/4 against ~30-LOC baselines."
+  ]
+}

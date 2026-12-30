@@ -105,7 +105,7 @@ export function normalizeDeliverableType(rawType = '') {
     return 'markdown';
 }
 export function classifyDeliverableCategory(item = {}) {
-    if (item.origin === 'outbox' && item.isRoutineOutput && !item.typeOverride) {
+    if (item.origin === 'outbox' && item.isRoutineOutput !== false && !item.typeOverride) {
         return 'routine';
     }
     const type = normalizeDeliverableType(item.type || item.format || '');

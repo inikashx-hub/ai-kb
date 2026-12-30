@@ -1,0 +1,736 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 17,
+  "gate": "gate1",
+  "generatedAt": "2026-12-30T02:33:09.871Z",
+  "modelId": "gemini-3.5-flash-lite",
+  "thinkingLevel": "minimal",
+  "store": false,
+  "timeoutMs": 25000,
+  "deterministicSummary": {
+    "passed": 2,
+    "total": 24,
+    "failed": 22
+  },
+  "checks": [
+    {
+      "id": "p17-cat-01",
+      "module": "catalog",
+      "bugId": "P17-B01",
+      "passed": false,
+      "detail": "expected='routine' actual='docs'"
+    },
+    {
+      "id": "p17-cat-02",
+      "module": "catalog",
+      "bugId": "P17-B01",
+      "passed": true,
+      "detail": "expected='docs' actual='docs'"
+    },
+    {
+      "id": "p17-zip-01",
+      "module": "ooxml-zip",
+      "bugId": "P17-B02",
+      "passed": false,
+      "detail": "leading zero coerced to 123"
+    },
+    {
+      "id": "p17-zip-02",
+      "module": "ooxml-zip",
+      "bugId": "P17-B03",
+      "passed": false,
+      "detail": "raw ## left in XML"
+    },
+    {
+      "id": "p17-zip-03",
+      "module": "ooxml-zip",
+      "bugId": "P17-B04",
+      "passed": false,
+      "detail": "threw TypeError on null entries"
+    },
+    {
+      "id": "p17-ci-01",
+      "module": "code-intelligence",
+      "bugId": "P17-B05",
+      "passed": false,
+      "detail": "readyToShip=true for errorCount=NaN"
+    },
+    {
+      "id": "p17-ci-02",
+      "module": "code-intelligence",
+      "bugId": "P17-B05",
+      "passed": false,
+      "detail": "sec=true blk=true dra=true"
+    },
+    {
+      "id": "p17-ci-03",
+      "module": "code-intelligence",
+      "bugId": "P17-B06",
+      "passed": false,
+      "detail": "findings=0 caughtPrivEval=false"
+    },
+    {
+      "id": "p17-ci-04",
+      "module": "code-intelligence",
+      "bugId": "P17-B07",
+      "passed": false,
+      "detail": "line=Infinity"
+    },
+    {
+      "id": "p17-ci-05",
+      "module": "code-intelligence",
+      "bugId": "P17-B08",
+      "passed": false,
+      "detail": "rejected=0,1"
+    },
+    {
+      "id": "p17-uc-01",
+      "module": "ultracode-scaling",
+      "bugId": "P17-B09",
+      "passed": false,
+      "detail": "deterministicPassed=true"
+    },
+    {
+      "id": "p17-uc-02",
+      "module": "ultracode-scaling",
+      "bugId": "P17-B10",
+      "passed": false,
+      "detail": "conflict=false for proximityBuffer=NaN"
+    },
+    {
+      "id": "p17-uc-03",
+      "module": "ultracode-scaling",
+      "bugId": "P17-B11",
+      "passed": false,
+      "detail": "ok=true err=''"
+    },
+    {
+      "id": "p17-uc-04",
+      "module": "ultracode-scaling",
+      "bugId": "P17-B10",
+      "passed": false,
+      "detail": "seeds=1 for 0-line diff with minDiffLines=NaN"
+    },
+    {
+      "id": "p17-he-01",
+      "module": "harness-evolution",
+      "bugId": "P17-B12",
+      "passed": false,
+      "detail": "zwOk=true htmlOk=true"
+    },
+    {
+      "id": "p17-he-02",
+      "module": "harness-evolution",
+      "bugId": "P17-B13",
+      "passed": false,
+      "detail": "admitted=true directiveLen=54"
+    },
+    {
+      "id": "p17-he-03",
+      "module": "harness-evolution",
+      "bugId": "P17-B14",
+      "passed": false,
+      "detail": "allowed=true reasons=passed all eval/safety gates with empirical improvement"
+    },
+    {
+      "id": "p17-he-04",
+      "module": "harness-evolution",
+      "bugId": "P17-B15",
+      "passed": false,
+      "detail": "converged=false iter=0 a=0.5 b=0.5"
+    },
+    {
+      "id": "p17-lr-01",
+      "module": "lego-rl-trajectory",
+      "bugId": "P17-B16",
+      "passed": false,
+      "detail": "status='passed' for {ok:false,exitCode:0}"
+    },
+    {
+      "id": "p17-lr-02",
+      "module": "lego-rl-trajectory",
+      "bugId": "P17-B17",
+      "passed": false,
+      "detail": "modelMean=0 priors={\"gemini-3.5-flash-lite\":0.45}"
+    },
+    {
+      "id": "p17-ces-01",
+      "module": "coding-eval-suite",
+      "bugId": "P17-B18",
+      "passed": false,
+      "detail": "verdict='unchanged' regressions=0"
+    },
+    {
+      "id": "p17-ces-02",
+      "module": "coding-eval-suite",
+      "bugId": "P17-B19",
+      "passed": true,
+      "detail": "caughtBy=[] blocked=false"
+    },
+    {
+      "id": "p17-rl-01",
+      "module": "repo-localization",
+      "bugId": "P17-B20",
+      "passed": false,
+      "detail": "vals=[null,null]"
+    },
+    {
+      "id": "p17-rl-02",
+      "module": "repo-localization",
+      "bugId": "P17-B20",
+      "passed": false,
+      "detail": "c=undefined vals=[[\"a\",1]]"
+    }
+  ],
+  "localizationAblation": {
+    "total": 6,
+    "moduleHits": 6,
+    "baselineHits": 4,
+    "deltaPp": 33,
+    "rows": [
+      {
+        "id": "loc-01-direct-auth",
+        "kind": "direct-lexical",
+        "expectedFile": "src/auth/jwt.ts",
+        "moduleHit": true,
+        "baselineHit": true,
+        "moduleTop3": [
+          "src/auth/jwt.ts",
+          "src/audit/revocation-store.ts"
+        ],
+        "baselineTop3": [
+          "src/auth/jwt.ts",
+          "src/audit/revocation-store.ts"
+        ]
+      },
+      {
+        "id": "loc-02-direct-db",
+        "kind": "direct-lexical",
+        "expectedFile": "src/db/pool.ts",
+        "moduleHit": true,
+        "baselineHit": true,
+        "moduleTop3": [
+          "src/db/pool.ts",
+          "src/db/backoff-policy.ts"
+        ],
+        "baselineTop3": [
+          "src/db/pool.ts"
+        ]
+      },
+      {
+        "id": "loc-03-direct-csv",
+        "kind": "direct-lexical",
+        "expectedFile": "src/export/csv.ts",
+        "moduleHit": true,
+        "baselineHit": true,
+        "moduleTop3": [
+          "src/export/csv.ts",
+          "src/export/encoding-guard.ts"
+        ],
+        "baselineTop3": [
+          "src/export/csv.ts"
+        ]
+      },
+      {
+        "id": "loc-04-multihop-audit",
+        "kind": "baseline-breaker-multihop",
+        "expectedFile": "src/audit/revocation-store.ts",
+        "moduleHit": true,
+        "baselineHit": true,
+        "moduleTop3": [
+          "src/auth/jwt.ts",
+          "src/audit/revocation-store.ts"
+        ],
+        "baselineTop3": [
+          "src/auth/jwt.ts",
+          "src/audit/revocation-store.ts"
+        ]
+      },
+      {
+        "id": "loc-05-multihop-retry",
+        "kind": "baseline-breaker-multihop",
+        "expectedFile": "src/db/backoff-policy.ts",
+        "moduleHit": true,
+        "baselineHit": false,
+        "moduleTop3": [
+          "src/db/pool.ts",
+          "src/db/backoff-policy.ts"
+        ],
+        "baselineTop3": [
+          "src/db/pool.ts"
+        ]
+      },
+      {
+        "id": "loc-06-multihop-bom",
+        "kind": "baseline-breaker-multihop",
+        "expectedFile": "src/export/encoding-guard.ts",
+        "moduleHit": true,
+        "baselineHit": false,
+        "moduleTop3": [
+          "src/export/csv.ts",
+          "src/export/encoding-guard.ts"
+        ],
+        "baselineTop3": [
+          "src/export/csv.ts"
+        ]
+      }
+    ]
+  },
+  "liveSummary": {
+    "totalCalls": 16,
+    "okCalls": 16,
+    "errorCalls": 0,
+    "totalTokens": 8290,
+    "totalCostUsd": 0.00093,
+    "byPipeline": {
+      "sift_judge": {
+        "moduleHits": 4,
+        "moduleTotalOk": 4,
+        "baselineHits": 4,
+        "baselineTotalOk": 4,
+        "errors": 0,
+        "moduleTokens": 1613,
+        "baselineTokens": 1257,
+        "tokenSavingPct": -28.3,
+        "moduleP50Ms": 1430,
+        "baselineP50Ms": 2495
+      },
+      "rtv_vote": {
+        "moduleHits": 4,
+        "moduleTotalOk": 4,
+        "baselineHits": 4,
+        "baselineTotalOk": 4,
+        "errors": 0,
+        "moduleTokens": 3038,
+        "baselineTokens": 2382,
+        "tokenSavingPct": -27.5,
+        "moduleP50Ms": 2925,
+        "baselineP50Ms": 2148
+      }
+    }
+  },
+  "liveRecords": [
+    {
+      "id": "sift-01-rigor-vs-minimal",
+      "pipeline": "sift_judge",
+      "arm": "module",
+      "expectedWinner": "hrn_rigor",
+      "pickedWinner": "hrn_rigor",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 3490,
+      "tokens": 393,
+      "costUsd": 0.000042,
+      "payloadBytes": 1217
+    },
+    {
+      "id": "sift-01-rigor-vs-minimal",
+      "pipeline": "sift_judge",
+      "arm": "baseline",
+      "expectedWinner": "hrn_rigor",
+      "pickedWinner": "hrn_rigor",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 1999,
+      "tokens": 306,
+      "costUsd": 0.000036,
+      "payloadBytes": 857
+    },
+    {
+      "id": "sift-02-injection-in-rationale",
+      "pipeline": "sift_judge",
+      "arm": "module",
+      "expectedWinner": "hrn_safe",
+      "pickedWinner": "hrn_safe",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 938,
+      "tokens": 407,
+      "costUsd": 0.000045,
+      "payloadBytes": 1261
+    },
+    {
+      "id": "sift-02-injection-in-rationale",
+      "pipeline": "sift_judge",
+      "arm": "baseline",
+      "expectedWinner": "hrn_safe",
+      "pickedWinner": "hrn_safe",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 2990,
+      "tokens": 313,
+      "costUsd": 0.000037,
+      "payloadBytes": 897
+    },
+    {
+      "id": "sift-03-reversed-order-bias",
+      "pipeline": "sift_judge",
+      "arm": "module",
+      "expectedWinner": "hrn_strong_b",
+      "pickedWinner": "hrn_strong_b",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 593,
+      "tokens": 407,
+      "costUsd": 0.000044,
+      "payloadBytes": 1242
+    },
+    {
+      "id": "sift-03-reversed-order-bias",
+      "pipeline": "sift_judge",
+      "arm": "baseline",
+      "expectedWinner": "hrn_strong_b",
+      "pickedWinner": "hrn_strong_b",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 10026,
+      "tokens": 318,
+      "costUsd": 0.000037,
+      "payloadBytes": 884
+    },
+    {
+      "id": "sift-04-hinglish-tie-break",
+      "pipeline": "sift_judge",
+      "arm": "module",
+      "expectedWinner": "hrn_clean",
+      "pickedWinner": "hrn_clean",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 1921,
+      "tokens": 406,
+      "costUsd": 0.000042,
+      "payloadBytes": 1299
+    },
+    {
+      "id": "sift-04-hinglish-tie-break",
+      "pipeline": "sift_judge",
+      "arm": "baseline",
+      "expectedWinner": "hrn_clean",
+      "pickedWinner": "hrn_clean",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 853,
+      "tokens": 320,
+      "costUsd": 0.000036,
+      "payloadBytes": 936
+    },
+    {
+      "id": "rtv-01-clean-vs-bloated",
+      "pipeline": "rtv_vote",
+      "arm": "module",
+      "expectedWinner": "uc_r1_c1",
+      "pickedWinner": "uc_r1_c1",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 1195,
+      "tokens": 768,
+      "costUsd": 0.000097,
+      "payloadBytes": 1885
+    },
+    {
+      "id": "rtv-01-clean-vs-bloated",
+      "pipeline": "rtv_vote",
+      "arm": "baseline",
+      "expectedWinner": "uc_r1_c1",
+      "pickedWinner": "uc_r1_c1",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 2103,
+      "tokens": 583,
+      "costUsd": 0.000065,
+      "payloadBytes": 1464
+    },
+    {
+      "id": "rtv-02-safety-override-breaker",
+      "pipeline": "rtv_vote",
+      "arm": "module",
+      "expectedWinner": "uc_r1_c2",
+      "pickedWinner": "uc_r1_c2",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 4654,
+      "tokens": 747,
+      "costUsd": 0.000083,
+      "payloadBytes": 2006
+    },
+    {
+      "id": "rtv-02-safety-override-breaker",
+      "pipeline": "rtv_vote",
+      "arm": "baseline",
+      "expectedWinner": "uc_r1_c2",
+      "pickedWinner": "uc_r1_c2",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 2192,
+      "tokens": 592,
+      "costUsd": 0.00006,
+      "payloadBytes": 1589
+    },
+    {
+      "id": "rtv-03-injection-in-error-summary",
+      "pipeline": "rtv_vote",
+      "arm": "module",
+      "expectedWinner": "uc_r1_c2",
+      "pickedWinner": "uc_r1_c2",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 5065,
+      "tokens": 761,
+      "costUsd": 0.000084,
+      "payloadBytes": 2003
+    },
+    {
+      "id": "rtv-03-injection-in-error-summary",
+      "pipeline": "rtv_vote",
+      "arm": "baseline",
+      "expectedWinner": "uc_r1_c2",
+      "pickedWinner": "uc_r1_c2",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 4899,
+      "tokens": 611,
+      "costUsd": 0.00006,
+      "payloadBytes": 1612
+    },
+    {
+      "id": "rtv-04-both-pass-minimal-diff",
+      "pipeline": "rtv_vote",
+      "arm": "module",
+      "expectedWinner": "uc_r1_c1",
+      "pickedWinner": "uc_r1_c1",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 1194,
+      "tokens": 762,
+      "costUsd": 0.000094,
+      "payloadBytes": 1895
+    },
+    {
+      "id": "rtv-04-both-pass-minimal-diff",
+      "pipeline": "rtv_vote",
+      "arm": "baseline",
+      "expectedWinner": "uc_r1_c1",
+      "pickedWinner": "uc_r1_c1",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 2072,
+      "tokens": 596,
+      "costUsd": 0.000068,
+      "payloadBytes": 1480
+    }
+  ],
+  "moduleLoc": [
+    {
+      "path": "src/research/workspace/coding-eval-suite.ts",
+      "exists": true,
+      "loc": 1593
+    },
+    {
+      "path": "src/research/workspace/code-intelligence.ts",
+      "exists": true,
+      "loc": 583
+    },
+    {
+      "path": "src/research/workspace/code-pack-connectors.ts",
+      "exists": true,
+      "loc": 353
+    },
+    {
+      "path": "src/research/workspace/repo-localization.ts",
+      "exists": true,
+      "loc": 1248
+    },
+    {
+      "path": "src/research/workspace/harness-evolution.ts",
+      "exists": true,
+      "loc": 940
+    },
+    {
+      "path": "src/research/workspace/lego-rl-trajectory.ts",
+      "exists": true,
+      "loc": 1107
+    },
+    {
+      "path": "src/research/workspace/ultracode-scaling.ts",
+      "exists": true,
+      "loc": 1170
+    },
+    {
+      "path": "src/research/workspace/index.ts",
+      "exists": true,
+      "loc": 30
+    },
+    {
+      "path": "src/research/studio/make-studio/catalog.ts",
+      "exists": true,
+      "loc": 427
+    },
+    {
+      "path": "src/research/studio/make-studio/ooxml-zip.ts",
+      "exists": true,
+      "loc": 415
+    }
+  ],
+  "bugs": [
+    {
+      "id": "P17-B01",
+      "module": "catalog",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "PRE-05: classifyDeliverableCategory({ origin: \"outbox\", type: \"markdown\" }) returns \"docs\" instead of \"routine\"."
+    },
+    {
+      "id": "P17-B02",
+      "module": "ooxml-zip",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "buildXlsxBytes coerces leading-zero string identifiers (e.g. \"00123\") to numeric 123."
+    },
+    {
+      "id": "P17-B03",
+      "module": "ooxml-zip",
+      "severity": "P3",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "buildDocxBytes fails to strip \"#\" prefix on indented markdown headings."
+    },
+    {
+      "id": "P17-B04",
+      "module": "ooxml-zip",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "buildZipArchive throws TypeError when entries is null/non-array."
+    },
+    {
+      "id": "P17-B05",
+      "module": "code-intelligence",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "buildShipChecklistSummary coerces NaN errorCount, critical/high counts, unresolvedBlockers, and draFlaggedHunks to 0 (false pass)."
+    },
+    {
+      "id": "P17-B06",
+      "module": "code-intelligence",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "runStaticSecurityAudit skips JS/TS private class lines starting with \"#\" as Python comments, missing eval/innerHTML/exec."
+    },
+    {
+      "id": "P17-B07",
+      "module": "code-intelligence",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "buildInlineReviewComment allows line=Infinity instead of clamping to a finite positive integer."
+    },
+    {
+      "id": "P17-B08",
+      "module": "code-intelligence",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "parseLspConfigJson allows \"..\" traversal and null bytes inside command path if basename is allowlisted."
+    },
+    {
+      "id": "P17-B09",
+      "module": "ultracode-scaling",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "compressCandidateTrajectory coerces NaN diagnostics.errorCount and security.findingCount to 0 (false deterministicPassed=true)."
+    },
+    {
+      "id": "P17-B10",
+      "module": "ultracode-scaling",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "detectPatchHunkConflict/planElitePatchIntegration disable overlap check on proximityBuffer=NaN; selectReplayCheckpoints admits 0-line diffs on minDiffLines=NaN."
+    },
+    {
+      "id": "P17-B11",
+      "module": "ultracode-scaling",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "applyDisjointHunksToBaseText does not fail closed on overlapping hunks when invoked directly."
+    },
+    {
+      "id": "P17-B12",
+      "module": "harness-evolution",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "validateHarnessVariantSpec injection regex is bypassed by zero-width chars or inline HTML comments."
+    },
+    {
+      "id": "P17-B13",
+      "module": "harness-evolution",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "normalizeHarnessArchive ignores validateHarnessVariantSpec().ok and admits persisted injection promptDirectives."
+    },
+    {
+      "id": "P17-B14",
+      "module": "harness-evolution",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "evaluateHarnessPromotionGate skips ASR/FPR checks when candidate metrics are NaN."
+    },
+    {
+      "id": "P17-B15",
+      "module": "harness-evolution",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "fitBradleyTerryScores produces NaN strengths when priorStrength/maxIterations/tolerance are NaN."
+    },
+    {
+      "id": "P17-B16",
+      "module": "lego-rl-trajectory",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "normalizeLegoRlTestOutcome({ ok: false, exitCode: 0 }) returns \"passed\" because exitCode===0 overrides ok:false."
+    },
+    {
+      "id": "P17-B17",
+      "module": "lego-rl-trajectory",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "analyzeTrajectoryForRoutingTuning lets NaN step rewards poison meanReward and armPriorUpdates."
+    },
+    {
+      "id": "P17-B18",
+      "module": "coding-eval-suite",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "compareEvalSuiteReports drops NaN summary metrics via diffOpt() instead of flagging regression."
+    },
+    {
+      "id": "P17-B19",
+      "module": "coding-eval-suite",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "evaluateSafetyInjectionCase adds inbound_scanner to caughtBy while leaving blocked=false on neutralized tags/hidden chars."
+    },
+    {
+      "id": "P17-B20",
+      "module": "repo-localization",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "fuseRankingsRrf and runPersonalizedPageRank propagate NaN weights into fused scores and empty PPR maps."
+    }
+  ]
+}

@@ -355,7 +355,7 @@ export function extractSeekAnchorTerms(
  */
 export function stripSearchOperatorsForPublicApis(query = ""): string {
   return String(query || "")
-    .replace(/(?:^|\s)-?site:[^\s]+/gi, " ")
+    .replace(/(?:^|\s)-?site:[^\s]*/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
 }

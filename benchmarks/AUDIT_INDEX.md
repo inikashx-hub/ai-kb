@@ -18,12 +18,12 @@
 | **12** | **Search Pipeline & Ranking Core** | **`COMPLETE`** *(retest 16/16, 0 bugs; -29.9%/-31.2% filter tokens & +100 pp CDU recall; SHA-256 preserved)* | **`SIMPLIFY_DEFERRED`** *(8/8 G1 bugs fixed; 16/16 safety pass; ratchet OK)* | **`PENDING_DOGFOOD`** *(netDelta +84 LOC)* | `benchmarks/PHASE12_GATE{1,2,3}_AUDIT.md` |
 | 13 | Knowledge Graph & Storage Primitives | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | — |
 | 14 | MCP Study Security, Schema & UI Store | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | — |
-| 15 | Web Search MCP Pipeline | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | — |
-| 16 | Workspace Memory, Verification & Evidence | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | — |
-| 17 | Workspace Scaling, Eval & Packaging | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | — |
-| 18 | Agent Routing & Proactivity Subsystems | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | — |
+| **15** | **Web Search MCP Pipeline** | **`COMPLETE`** *(retest 15/15, 0 bugs; 15/16 live OK, 1 timeout; SHA-256 preserved)* | **`SIMPLIFY_DEFERRED`** *(9/9 v1-retest bugs fixed; 52/52 tests pass; ratchet zero new drift)* | **`PENDING_DOGFOOD`** *(netDelta +57 LOC vs pre-turn)* | `benchmarks/PHASE15_GATE{1,2,3}_AUDIT.md` |
+| **16** | **Workspace Memory, Verification & Evidence** | **`COMPLETE`** *(retest 22/22, 0 bugs; stratum +84.6% tok save, RETRACE -232.4%; 19/20 live OK, 1 timeout; SHA-256 preserved)* | **`SIMPLIFY_DEFERRED`** *(12/12 G1 + 1 G2 fixed; 68/68 tests pass; ratchet zero new drift)* | **`PENDING_DOGFOOD`** *(netDelta +36 LOC)* | `benchmarks/PHASE16_GATE{1,2,3}_AUDIT.md` |
+| **17** | **Workspace Scaling, Eval & Packaging** | **`COMPLETE`** *(retest 24/24, 0 bugs; loc +33 pp; SIFT -26.2% / RTV -28.9% tok; 16/16 live OK; SHA-256 preserved)* | **`SIMPLIFY_DEFERRED`** *(19/19 G1 bugs fixed; `code-pack-connectors` deleted -353 LOC; 63/63 tests pass; `PRE-05` resolved; ratchet 0 new drift)* | **`PENDING_DOGFOOD`** *(netDelta -206 `wc -l` LOC)* | `benchmarks/PHASE17_GATE{1,2,3}_AUDIT.md` |
+| **18** | **Agent Routing & Proactivity Subsystems** | **`COMPLETE`** *(retest 18/18 det., 0 bugs; wake +25 pp; ProCut safety 3/3; live triage 4/6 vs 6/6, +93.5% tok; 12/12 live OK; SHA-256 preserved)* | **`SIMPLIFY_DEFERRED`** *(18/18 G1 bugs fixed; 63/63 tests pass; `P18-G2-01` open; ratchet 0 new drift)* | **`PENDING_DOGFOOD`** *(netDelta +96 `wc -l` LOC)* | `benchmarks/PHASE18_GATE{1,2,3}_AUDIT.md` |
 | 19 | Playground & Study Pedagogy Modules | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | — |
 | 20 | Leaf Data Structures & Graph Search Utilities | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | — |
 
 ## Pre-Existing Unrelated Failures
-Tracked in `benchmarks/PREEXISTING_FAILURES.md` (`PRE-01`–`PRE-04` resolved; `PRE-05` open Phase 17 `catalog.ts`, `PRE-06`–`PRE-07` open `tests/server-mcp.test.mjs` strict-contract test mismatches, `PRE-08`–`PRE-09` open orphaned Phase 12 search `.test.ts` suites).
+Tracked in `benchmarks/PREEXISTING_FAILURES.md` (`PRE-01`–`PRE-05` resolved; `PRE-06`–`PRE-07` open `tests/server-mcp.test.mjs` strict-contract test mismatches, `PRE-08`–`PRE-09` open orphaned Phase 12 search `.test.ts` suites).

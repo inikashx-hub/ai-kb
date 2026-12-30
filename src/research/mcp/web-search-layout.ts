@@ -480,14 +480,23 @@ function extractPdfStreamRows(streamText: string): Array<Array<{ x: number; text
     .map(([, cells]) => cells.sort((a, b) => a.x - b.x));
 }
 
+const MAX_INFLATED_PDF_STREAM_BYTES = 8 * 1024 * 1024;
+
+function bytesToLatin1(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, Math.min(i + step, bytes.length))));
+  }
+  return chunks.join('');
+}
+
 function extractFlateStreamsFromPdfBytes(
   pdfBytes: Uint8Array,
   inflateFn?: (buf: Uint8Array) => Uint8Array | null
 ): string[] {
-  let latin = '';
-  for (let i = 0; i < pdfBytes.length; i++) {
-    latin += String.fromCharCode(pdfBytes[i]);
-  }
+  if (!(pdfBytes instanceof Uint8Array) || pdfBytes.length === 0) return [];
+  const latin = bytesToLatin1(pdfBytes);
   const streams: string[] = [];
   const objRe = /<<[\s\S]*?>>\s*stream\r?\n/g;
   let m: RegExpExecArray | null;
@@ -505,10 +514,8 @@ function extractFlateStreamsFromPdfBytes(
     if (isFlate && typeof inflateFn === 'function') {
       try {
         const inflated = inflateFn(rawSlice);
-        if (inflated && inflated.length > 0) {
-          let txt = '';
-          for (let i = 0; i < inflated.length; i++) txt += String.fromCharCode(inflated[i]);
-          streams.push(txt);
+        if (inflated && inflated.length > 0 && inflated.length <= MAX_INFLATED_PDF_STREAM_BYTES) {
+          streams.push(bytesToLatin1(inflated));
           continue;
         }
       } catch {
@@ -538,7 +545,8 @@ export function extractLayoutAwarePdfDocument(
 ): LayoutExtractedDocument {
   const isOptsObj = sourceUrlOrOpts && typeof sourceUrlOrOpts === 'object';
   const sourceUrl = isOptsObj ? String(sourceUrlOrOpts.url || '') : String(sourceUrlOrOpts || '');
-  const maxChars = isOptsObj ? Number(sourceUrlOrOpts.maxChars) || 16000 : Number(maxCharsArg) || 16000;
+  const rawMaxChars = isOptsObj ? Number(sourceUrlOrOpts.maxChars) : Number(maxCharsArg);
+  const maxChars = Number.isFinite(rawMaxChars) && rawMaxChars > 0 ? Math.max(240, Math.floor(rawMaxChars)) : 16000;
   const inflateFn = isOptsObj ? sourceUrlOrOpts.inflateFn : undefined;
 
   if (typeof rawInput === 'string') {

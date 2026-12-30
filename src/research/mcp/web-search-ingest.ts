@@ -84,10 +84,24 @@ export function normalizeTemporalDateIso(raw: unknown, fallback = ''): string {
   if (raw === null || raw === undefined) return fallback;
   const s = String(raw).trim();
   if (!s) return fallback;
+  const isValidYmd = (y: number, m: number, d: number) => {
+    if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+  };
   const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    return isValidYmd(y, m, d) ? `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}` : fallback;
+  }
   const ymMatch = s.match(/^(\d{4})-(\d{2})$/);
-  if (ymMatch) return `${ymMatch[1]}-${ymMatch[2]}-01`;
+  if (ymMatch) {
+    const y = Number(ymMatch[1]);
+    const m = Number(ymMatch[2]);
+    return isValidYmd(y, m, 1) ? `${ymMatch[1]}-${ymMatch[2]}-01` : fallback;
+  }
   const yearMatch = s.match(/\b(19\d{2}|20\d{2})\b/);
   if (yearMatch) {
     const parsed = Date.parse(s);
@@ -114,7 +128,11 @@ export function extractBiTemporalFactsFromText(
   metaArg: { url?: string; title?: string; publishedDate?: string; ingestedAt?: string } = {}
 ): BiTemporalFact[] {
   const isObj = textOrInput && typeof textOrInput === 'object';
-  const clean = String(isObj ? textOrInput.text || '' : textOrInput || '');
+  const raw = String(isObj ? textOrInput.text || '' : textOrInput || '');
+  const clean = raw.replace(
+    /<\s*(?:script|style|iframe|object|embed|noscript)\b[^>]*>(?:[\s\S]*?<\s*\/\s*(?:script|style|iframe|object|embed|noscript)\s*>|[\s\S]*$)|<!--(?:[\s\S]*?-->|[\s\S]*$)/gi,
+    ' '
+  );
   const meta = isObj ? textOrInput : metaArg;
   if (!clean.trim()) return [];
   const validFrom = normalizeTemporalDateIso(meta.publishedDate, new Date().toISOString().slice(0, 10));
@@ -155,7 +173,11 @@ export function filterBiTemporalFactsForQuery(
     .split(/[^a-z0-9]+/)
     .filter(t => t.length >= 2);
   const filtered = facts.filter(f => {
-    if (!includeOld && f.validTo && asOf && f.validTo < asOf) return false;
+    const rec = f as BiTemporalFact & { isCurrent?: boolean; is_current?: boolean };
+    if (!includeOld) {
+      if (rec.isCurrent === false || rec.is_current === false) return false;
+      if (f.validTo && (!asOf || f.validTo < asOf)) return false;
+    }
     if (asOf && f.validFrom > asOf) return false;
     if (qToks.length === 0) return true;
     const hay = `${f.label} ${f.factKey}`.toLowerCase();

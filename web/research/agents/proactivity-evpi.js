@@ -302,8 +302,12 @@ export function summarizeTelemetryForAeroSketch({ telemetry = {}, quotaSummary =
     const norm = normalizeStudyTelemetrySnapshot(telemetry, tsMs);
     const mocks = Array.isArray(norm.mocks) ? norm.mocks : [];
     const mistakes = Array.isArray(norm.mistakes) ? norm.mistakes : [];
-    const avgMockAcc = mocks.length
-        ? mocks.reduce((acc, m) => acc + Math.max(0, Math.min(100, Number(m?.accuracyPct ?? 75))), 0) / mocks.length
+    const finiteMockAccs = mocks
+        .map((m) => Number(m?.accuracyPct))
+        .filter((v) => Number.isFinite(v))
+        .map((v) => Math.max(0, Math.min(100, v)));
+    const avgMockAcc = finiteMockAccs.length
+        ? finiteMockAccs.reduce((acc, v) => acc + v, 0) / finiteMockAccs.length
         : null;
     const mockErrorRate = avgMockAcc !== null ? Math.max(0, Math.min(1, (100 - avgMockAcc) / 100)) : 0;
     const tagErrorRate = Math.min(1, mistakes.length / 20);
@@ -335,9 +339,12 @@ export function summarizeTelemetryForAeroSketch({ telemetry = {}, quotaSummary =
  */
 export function computeAdaptiveNudgeDelayMs(calibration = {}, { minMs = 450, baseMs = 950, maxMs = 5500 } = {}) {
     const cal = normalizeProactivityCalibration(calibration);
-    const lo = Math.max(200, Number(minMs) || 450);
-    const hi = Math.max(lo, Number(maxMs) || 5500);
-    const base = Math.max(lo, Math.min(hi, Number(baseMs) || 950));
+    const rawMin = Number(minMs);
+    const rawMax = Number(maxMs);
+    const rawBase = Number(baseMs);
+    const lo = Math.max(200, Number.isFinite(rawMin) ? rawMin : 450);
+    const hi = Math.max(lo, Number.isFinite(rawMax) ? rawMax : 5500);
+    const base = Math.max(lo, Math.min(hi, Number.isFinite(rawBase) ? rawBase : 950));
     const totalFeedback = cal.acceptedCount + cal.deferredCount + cal.dismissedCount;
     const smoothedAcceptance = (cal.acceptedCount + 1.5) / (totalFeedback + 3);
     // Logistic-style bounded adjustment around neutral 0.5 acceptance
@@ -485,8 +492,8 @@ export function buildLocalStudyStateSnapshot({ quizItems = [], quizState = {}, c
         mistakes,
         mocks,
         calcHistory,
-        dueCards: Math.max(0, Number(dueCards) || 0),
-        pendingReviews: Math.max(0, Number(dueCards) || 0),
+        dueCards: Number.isFinite(Number(dueCards)) ? Math.max(0, Number(dueCards)) : 0,
+        pendingReviews: Number.isFinite(Number(dueCards)) ? Math.max(0, Number(dueCards)) : 0,
         nextMilestoneDays,
         prelimsDays: nextMilestoneDays,
         milestoneLabel,

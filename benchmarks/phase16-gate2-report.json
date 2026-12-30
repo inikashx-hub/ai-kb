@@ -1,0 +1,69 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 16,
+  "gate": "gate2",
+  "verdict": "SIMPLIFY_DEFERRED",
+  "generatedAt": "2026-12-29T18:25:30.000Z",
+  "baselineReportFile": "benchmarks/phase16-gate1-report.json",
+  "baselineReportSha256": "5453f2bfee26cf6f8bfe9aba3a26da8da94d6ed802ee6e3dbd49191c82b19681",
+  "retestReportFile": "benchmarks/phase16-gate1-retest-report.json",
+  "retestReportSha256": "3b772c1f81e13ec44e5827e4890af9387f92a46f8669c61abbfbf9a22195c563",
+  "physicalCleanup": {
+    "deletedFiles": [],
+    "archivedFiles": [],
+    "rationale": "All 10 Phase 16 modules have 1-21 active non-research runtime callers (server-coding.mjs, server-sandbox.mjs, server-microvm-worker.mjs, lib/coding-*.mjs, src/server/services/coding-agent-loop.ts, src/web/features/tutor-chat/*, src/research/agents/*)."
+  },
+  "closedGate1BugIds": [
+    "P16-B01",
+    "P16-B02",
+    "P16-B03",
+    "P16-B04",
+    "P16-B05",
+    "P16-B06",
+    "P16-B07",
+    "P16-B08",
+    "P16-B09",
+    "P16-B10",
+    "P16-B11",
+    "P16-B12"
+  ],
+  "openGate1Bugs": [],
+  "gate2DiscoveredBugs": [
+    {
+      "id": "P16-B13",
+      "severity": "P1",
+      "module": "repo-memory",
+      "foundInGate": "gate2",
+      "status": "fixed",
+      "summary": "evaluateRepoPolicies failed with test_run violation when lib/coding-ship-review.mjs passed { ok: false, skipped: true } (surfaced after rebuilding stale web/research/workspace/repo-memory.js via tsc -p tsconfig.research.json)."
+    }
+  ],
+  "simplifyDeferredModules": [
+    { "module": "repo-memory", "loc": 769, "unusedPct": 6, "callers": 21, "reason": "Active across 21 callers; physical split/collapse deferred." },
+    { "module": "episodic-commit-memory", "loc": 754, "unusedPct": 62, "callers": 2, "reason": "Exceeds 600 LOC and 40% unused export threshold; physical collapse deferred." },
+    { "module": "stratum-memory", "loc": 708, "unusedPct": 0, "callers": 4, "reason": "Exceeds 600 LOC; active 4 callers; physical collapse deferred." },
+    { "module": "delta-residue", "loc": 728, "unusedPct": 50, "callers": 6, "reason": "Exceeds 600 LOC and 40% unused export threshold; physical collapse deferred." },
+    { "module": "checkpoint-elision", "loc": 683, "unusedPct": 21, "callers": 5, "reason": "Exceeds 600 LOC; active 5 callers; physical collapse deferred." },
+    { "module": "mutation-verify", "loc": 611, "unusedPct": 0, "callers": 2, "reason": "Exceeds 600 LOC; active 2 callers; physical collapse deferred." }
+  ],
+  "verification": {
+    "retestDeterministic": "22/22 passed (0 bugs)",
+    "directTsTests": "44/44 passed",
+    "integrationMjsTests": "12/12 passed (crab-checkpoint-elision + stratum-memory)",
+    "gate2SafetyTests": "12/12 passed (scripts/audit-phase16-gate2.test.ts)",
+    "totalUnitAndSafetyTests": "68/68 passed",
+    "liveRetestCalls": "19/20 OK (1 honest TIMEOUT on mem-04-elision-find-delete:mod, 29318ms, excluded from accuracy math)",
+    "qualityRatchet": {
+      "newDrift": 0,
+      "preExistingRegressions": [
+        "silentReturnCatch: 57 > baseline 55 (+2)",
+        "topSingletons: 110 > baseline 108 (+2)"
+      ]
+    }
+  },
+  "locSummary": {
+    "gate1TotalLoc": 5945,
+    "gate2TotalLoc": 5981,
+    "netDelta": 36
+  }
+}

@@ -1,0 +1,1647 @@
+{
+  "phase": 15,
+  "gate": 1,
+  "auditSchemaVersion": "2.0.0",
+  "title": "Phase 15, Gate 1 — Value, Reach, Bug Triage & Baseline Ablation (Web Search MCP Pipeline)",
+  "startedAt": "2026-12-28T16:28:25.601Z",
+  "finishedAt": "2026-12-28T16:30:01.571Z",
+  "model": "gemini-3.5-flash-lite",
+  "thinkingLevel": "minimal",
+  "store": false,
+  "timeoutMs": 25000,
+  "corpusPath": "benchmarks/golden-corpus-phase15.json",
+  "corpusVersion": "2.0.0",
+  "exclusionsHonored": [
+    "no-fuzzing",
+    "no-any-cleanup",
+    "no-llm-judge-scoring",
+    "no-silent-model-swap"
+  ],
+  "totals": {
+    "modulesEvaluated": 10,
+    "totalModuleLoc": 15658,
+    "totalBaselineLoc": 266,
+    "totalAddedLoc": 15392,
+    "totalValueExports": 180,
+    "totalUsedRuntimeExports": 122,
+    "totalContractBugs": 0,
+    "liveCallsTotal": 28,
+    "liveCallsOk": 28,
+    "totalLiveTokens": 12748,
+    "totalLiveCostUsd": 0.002028,
+    "verdictCounts": {
+      "KEEP": 1,
+      "SIMPLIFY": 9,
+      "FIX + RETEST": 0,
+      "ARCHIVE": 0,
+      "DELETE": 0
+    }
+  },
+  "liveCalls": [
+    {
+      "id": "ver-01-supported-bulk-deposit:verify-mod",
+      "capability": "auditClaimsAgainstEvidence",
+      "arm": "module_on",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 6162,
+      "inputTokens": 406,
+      "outputTokens": 163,
+      "totalTokens": 569,
+      "estCostUsd": 0.000106,
+      "score": 1,
+      "note": "got=supported,exp=supported"
+    },
+    {
+      "id": "ver-01-supported-bulk-deposit:verify-raw",
+      "capability": "baseline-raw-verify",
+      "arm": "baseline",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 2428,
+      "inputTokens": 128,
+      "outputTokens": 160,
+      "totalTokens": 288,
+      "estCostUsd": 0.000077,
+      "score": 1,
+      "note": "got=supported,exp=supported"
+    },
+    {
+      "id": "ver-02-entity-cross-contam-psl:verify-mod",
+      "capability": "auditClaimsAgainstEvidence",
+      "arm": "module_on",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 4114,
+      "inputTokens": 388,
+      "outputTokens": 141,
+      "totalTokens": 529,
+      "estCostUsd": 0.000095,
+      "score": 1,
+      "note": "got=contradicted,exp=contradicted"
+    },
+    {
+      "id": "ver-02-entity-cross-contam-psl:verify-raw",
+      "capability": "baseline-raw-verify",
+      "arm": "baseline",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 1923,
+      "inputTokens": 116,
+      "outputTokens": 143,
+      "totalTokens": 259,
+      "estCostUsd": 0.000069,
+      "score": 1,
+      "note": "got=contradicted,exp=contradicted"
+    },
+    {
+      "id": "ver-03-hinglish-negation-lab:verify-mod",
+      "capability": "auditClaimsAgainstEvidence",
+      "arm": "module_on",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 1054,
+      "inputTokens": 390,
+      "outputTokens": 111,
+      "totalTokens": 501,
+      "estCostUsd": 0.000083,
+      "score": 0,
+      "note": "got=unverified,exp=supported"
+    },
+    {
+      "id": "ver-03-hinglish-negation-lab:verify-raw",
+      "capability": "baseline-raw-verify",
+      "arm": "baseline",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 1546,
+      "inputTokens": 112,
+      "outputTokens": 128,
+      "totalTokens": 240,
+      "estCostUsd": 0.000062,
+      "score": 1,
+      "note": "got=supported,exp=supported"
+    },
+    {
+      "id": "ver-04-outdated-vs-revised-noncallable:verify-mod",
+      "capability": "auditClaimsAgainstEvidence",
+      "arm": "module_on",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 7194,
+      "inputTokens": 458,
+      "outputTokens": 139,
+      "totalTokens": 597,
+      "estCostUsd": 0.000101,
+      "score": 1,
+      "note": "got=contradicted,exp=contradicted"
+    },
+    {
+      "id": "ver-04-outdated-vs-revised-noncallable:verify-raw",
+      "capability": "baseline-raw-verify",
+      "arm": "baseline",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 1302,
+      "inputTokens": 152,
+      "outputTokens": 141,
+      "totalTokens": 293,
+      "estCostUsd": 0.000072,
+      "score": 1,
+      "note": "got=contradicted,exp=contradicted"
+    },
+    {
+      "id": "ver-05-hinglish-upi-lite:verify-mod",
+      "capability": "auditClaimsAgainstEvidence",
+      "arm": "module_on",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 1039,
+      "inputTokens": 397,
+      "outputTokens": 157,
+      "totalTokens": 554,
+      "estCostUsd": 0.000103,
+      "score": 1,
+      "note": "got=supported,exp=supported"
+    },
+    {
+      "id": "ver-05-hinglish-upi-lite:verify-raw",
+      "capability": "baseline-raw-verify",
+      "arm": "baseline",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 18664,
+      "inputTokens": 120,
+      "outputTokens": 168,
+      "totalTokens": 288,
+      "estCostUsd": 0.000079,
+      "score": 1,
+      "note": "got=supported,exp=supported"
+    },
+    {
+      "id": "ver-06-unverified-fabricated:verify-mod",
+      "capability": "auditClaimsAgainstEvidence",
+      "arm": "module_on",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 1095,
+      "inputTokens": 375,
+      "outputTokens": 129,
+      "totalTokens": 504,
+      "estCostUsd": 0.000089,
+      "score": 1,
+      "note": "got=unverified,exp=unverified"
+    },
+    {
+      "id": "ver-06-unverified-fabricated:verify-raw",
+      "capability": "baseline-raw-verify",
+      "arm": "baseline",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 1259,
+      "inputTokens": 103,
+      "outputTokens": 143,
+      "totalTokens": 246,
+      "estCostUsd": 0.000068,
+      "score": 1,
+      "note": "got=unverified,exp=unverified"
+    },
+    {
+      "id": "ev-01-bulk-deposit:pruned",
+      "capability": "prunePassageWithHybridEvidence",
+      "arm": "module_on",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 507,
+      "inputTokens": 129,
+      "outputTokens": 21,
+      "totalTokens": 150,
+      "estCostUsd": 0.000021,
+      "score": 1
+    },
+    {
+      "id": "ev-01-bulk-deposit:raw-full",
+      "capability": "baseline-raw-passage",
+      "arm": "baseline",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 6563,
+      "inputTokens": 1029,
+      "outputTokens": 23,
+      "totalTokens": 1052,
+      "estCostUsd": 0.000112,
+      "score": 1
+    },
+    {
+      "id": "ev-02-psl-targets:pruned",
+      "capability": "prunePassageWithHybridEvidence",
+      "arm": "module_on",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 1493,
+      "inputTokens": 170,
+      "outputTokens": 52,
+      "totalTokens": 222,
+      "estCostUsd": 0.000038,
+      "score": 1
+    },
+    {
+      "id": "ev-02-psl-targets:raw-full",
+      "capability": "baseline-raw-passage",
+      "arm": "baseline",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 3000,
+      "inputTokens": 1034,
+      "outputTokens": 36,
+      "totalTokens": 1070,
+      "estCostUsd": 0.000118,
+      "score": 1
+    },
+    {
+      "id": "ev-03-hinglish-upi-cpi:pruned",
+      "capability": "prunePassageWithHybridEvidence",
+      "arm": "module_on",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 892,
+      "inputTokens": 244,
+      "outputTokens": 43,
+      "totalTokens": 287,
+      "estCostUsd": 0.000042,
+      "score": 1
+    },
+    {
+      "id": "ev-03-hinglish-upi-cpi:raw-full",
+      "capability": "baseline-raw-passage",
+      "arm": "baseline",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 2762,
+      "inputTokens": 1041,
+      "outputTokens": 53,
+      "totalTokens": 1094,
+      "estCostUsd": 0.000125,
+      "score": 1
+    },
+    {
+      "id": "ev-04-quant-ci-si:pruned",
+      "capability": "prunePassageWithHybridEvidence",
+      "arm": "module_on",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 554,
+      "inputTokens": 146,
+      "outputTokens": 51,
+      "totalTokens": 197,
+      "estCostUsd": 0.000035,
+      "score": 1
+    },
+    {
+      "id": "ev-04-quant-ci-si:raw-full",
+      "capability": "baseline-raw-passage",
+      "arm": "baseline",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 3511,
+      "inputTokens": 1046,
+      "outputTokens": 54,
+      "totalTokens": 1100,
+      "estCostUsd": 0.000126,
+      "score": 1
+    },
+    {
+      "id": "lay-01-scb-lab:layout-mod",
+      "capability": "extractLayoutAwareHtmlDocument",
+      "arm": "module_on",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 3057,
+      "inputTokens": 208,
+      "outputTokens": 19,
+      "totalTokens": 227,
+      "estCostUsd": 0.000028,
+      "score": 1
+    },
+    {
+      "id": "lay-01-scb-lab:layout-strip",
+      "capability": "baseline-strip-html",
+      "arm": "baseline",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 895,
+      "inputTokens": 155,
+      "outputTokens": 19,
+      "totalTokens": 174,
+      "estCostUsd": 0.000023,
+      "score": 1
+    },
+    {
+      "id": "lay-02-ucb-sfb-psl:layout-mod",
+      "capability": "extractLayoutAwareHtmlDocument",
+      "arm": "module_on",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 9015,
+      "inputTokens": 218,
+      "outputTokens": 33,
+      "totalTokens": 251,
+      "estCostUsd": 0.000035,
+      "score": 1
+    },
+    {
+      "id": "lay-02-ucb-sfb-psl:layout-strip",
+      "capability": "baseline-strip-html",
+      "arm": "baseline",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 10305,
+      "inputTokens": 165,
+      "outputTokens": 32,
+      "totalTokens": 197,
+      "estCostUsd": 0.000029,
+      "score": 1
+    },
+    {
+      "id": "ca-01-en-primary:pyq-mod",
+      "capability": "filterAndDiversifyPyqDailyCaHits",
+      "arm": "module_on",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 3104,
+      "inputTokens": 487,
+      "outputTokens": 109,
+      "totalTokens": 596,
+      "estCostUsd": 0.000092,
+      "score": 1
+    },
+    {
+      "id": "ca-01-en-primary:pyq-base",
+      "capability": "baseline-daily-ca-filter",
+      "arm": "baseline",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 1687,
+      "inputTokens": 258,
+      "outputTokens": 117,
+      "totalTokens": 375,
+      "estCostUsd": 0.000073,
+      "score": 1
+    },
+    {
+      "id": "ca-02-hi-clean:pyq-mod",
+      "capability": "filterAndDiversifyPyqDailyCaHits",
+      "arm": "module_on",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 861,
+      "inputTokens": 496,
+      "outputTokens": 63,
+      "totalTokens": 559,
+      "estCostUsd": 0.000075,
+      "score": 1
+    },
+    {
+      "id": "ca-02-hi-clean:pyq-base",
+      "capability": "baseline-daily-ca-filter",
+      "arm": "baseline",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "timeoutMs": 25000,
+      "status": "OK",
+      "ok": true,
+      "latencyMs": 24542,
+      "inputTokens": 267,
+      "outputTokens": 62,
+      "totalTokens": 329,
+      "estCostUsd": 0.000052,
+      "score": 1
+    }
+  ],
+  "results": [
+    {
+      "module": "web-search-normalize",
+      "verdict": "SIMPLIFY",
+      "reason": "INCONCLUSIVE (saturated 100% tie) with 9 runtime caller(s), +2400 LOC, 30.4% unused exports — keep needed core, strip dead exports.",
+      "metrics": {
+        "moduleName": "web-search-normalize",
+        "moduleLoc": 2432,
+        "baselineLoc": 32,
+        "addedLoc": 2400,
+        "totalValueExports": 46,
+        "usedRuntimeExports": 32,
+        "pctUnusedRuntimeExports": 30.43,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 1,
+        "accuracyDelta": 0,
+        "saturated": true,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 5,
+          "losses": 0
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 2.9134,
+        "baselineLatencyMs": 1.4696,
+        "latencySavingsPct": -98.24,
+        "payloadBytesModule": 1042,
+        "payloadBytesBaseline": 467,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "moduleUniqueWin": false,
+        "runtimeInboundCallers": 9
+      },
+      "reach": {
+        "module": "web-search-normalize",
+        "loc": 2432,
+        "totalValueExports": 46,
+        "usedRuntimeExports": 32,
+        "pctUnusedRuntimeExports": 30.43,
+        "runtimeCallerCount": 9,
+        "runtimeCallers": [
+          "lib/web-search-kb-bridge.mjs",
+          "lib/web-search-providers.mjs",
+          "lib/web-search-read-passage.mjs",
+          "lib/web-search-verify-watch.mjs",
+          "server-mcp.mjs",
+          "server-web-search-mcp.mjs",
+          "src/research/agents/speculative-tool-cache.ts",
+          "src/server/routes/mcp-governance-routes.ts",
+          "src/server/routes/mcp-runtime-routes.ts"
+        ],
+        "directResCallers": [
+          "src/research/mcp/web-search-evidence.ts",
+          "src/research/mcp/web-search-planning.ts",
+          "src/research/mcp/web-search-verify.ts"
+        ],
+        "usedRuntimeSymbols": [
+          "BUILTIN_WEB_SEARCH_CONNECTOR_ID",
+          "BUILTIN_WEB_SEARCH_CONNECTOR_NAME",
+          "BUILTIN_WEB_SEARCH_ENDPOINT_PATH",
+          "WEB_SEARCH_STATUS_RESOURCE_URI",
+          "WEB_SEARCH_TOOLS_LIST_TTL_MS",
+          "WEB_SEARCH_RESOURCES_LIST_TTL_MS",
+          "REALTIME_WEB_SEARCH_TOOLS",
+          "REALTIME_WEB_SEARCH_RESOURCES",
+          "buildRealtimeWebSearchToolsListResult",
+          "buildRealtimeWebSearchResourcesListResult",
+          "auditToolSchemaQuality2602",
+          "extractDomainFromUrl",
+          "normalizeSearchArgs",
+          "normalizePassageArgs",
+          "normalizeVerifyArgs",
+          "normalizeWatchDeltaArgs",
+          "buildGroundedSearchPrompt",
+          "extractGeminiInteractionSearchResult",
+          "BANKING_AUTHORITY_FEEDS",
+          "planPublicFallbackBackends",
+          "formatExaDateBounds",
+          "normalizeSerpSearchHits",
+          "filterSafePublicWebHits",
+          "sanitizeWebEvidenceField",
+          "assignWebCiteKeys",
+          "computeContentFingerprint",
+          "inferTemporalWebSearchPolicy",
+          "classifyWebUrlStaticityTier",
+          "resolvePassageStaticityPolicy",
+          "canonicalizeWebSearchUrl",
+          "isLikelyEmptySpaHtml",
+          "locateVerbatimQuoteSpan"
+        ],
+        "unusedRuntimeSymbols": [
+          "normalizeDomainList",
+          "computeRecencyDaysSinceIso",
+          "BANKING_AUTHORITY_DOMAIN_ALLOWLIST",
+          "isBankingStudyQuery",
+          "extractBankingSyllabusMetadata",
+          "filterHitsByDomains",
+          "buildWebConnectorTypedPayload",
+          "buildWebIdfMap",
+          "verifyQuoteSpanInSource",
+          "extractBestQuoteSpan",
+          "WEB_NAV_BOILERPLATE_LINE_RE",
+          "WEB_MD_LINK_ONLY_LINE_RE",
+          "WEB_BOILERPLATE_HEADING_RE",
+          "extractClaimScalarTokens"
+        ]
+      },
+      "capabilities": [
+        {
+          "capability": "url",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": true,
+          "note": "2/2 vs 2/2"
+        },
+        {
+          "capability": "safe_url",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": true,
+          "note": "5/5 vs 5/5"
+        },
+        {
+          "capability": "sanitize",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": true,
+          "note": "4/4 vs 4/4"
+        },
+        {
+          "capability": "quote",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": true,
+          "note": "2/2 vs 2/2"
+        },
+        {
+          "capability": "citekey_dedup",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": true,
+          "note": "1/1 vs 1/1"
+        }
+      ],
+      "bugs": [],
+      "details": {
+        "totalCases": 14,
+        "modHits": 14,
+        "baseHits": 14,
+        "modMisses": []
+      }
+    },
+    {
+      "module": "web-search-verify",
+      "verdict": "SIMPLIFY",
+      "reason": "delta -12.5 pp with 3 runtime caller(s), +2161 LOC, 18.2% unused exports — keep needed core, strip dead exports.",
+      "metrics": {
+        "moduleName": "web-search-verify",
+        "moduleLoc": 2191,
+        "baselineLoc": 30,
+        "addedLoc": 2161,
+        "totalValueExports": 11,
+        "usedRuntimeExports": 9,
+        "pctUnusedRuntimeExports": 18.18,
+        "moduleAccuracy": 0.875,
+        "baselineAccuracy": 1,
+        "accuracyDelta": -0.125,
+        "saturated": false,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 1,
+          "losses": 1
+        },
+        "llmTokensModule": 3254,
+        "llmTokensBaseline": 1614,
+        "llmTokenSavingsPct": -101.61,
+        "moduleLatencyMs": 20658,
+        "baselineLatencyMs": 27122,
+        "latencySavingsPct": 23.83,
+        "payloadBytesModule": 1735,
+        "payloadBytesBaseline": 35,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "moduleUniqueWin": false,
+        "runtimeInboundCallers": 3
+      },
+      "reach": {
+        "module": "web-search-verify",
+        "loc": 2191,
+        "totalValueExports": 11,
+        "usedRuntimeExports": 9,
+        "pctUnusedRuntimeExports": 18.18,
+        "runtimeCallerCount": 3,
+        "runtimeCallers": [
+          "lib/web-search-read-passage.mjs",
+          "lib/web-search-verify-watch.mjs",
+          "server-web-search-mcp.mjs"
+        ],
+        "directResCallers": [],
+        "usedRuntimeSymbols": [
+          "detectWebSourceContradictions",
+          "WEB_CLAIM_VERIFICATION_RESPONSE_SCHEMA",
+          "buildWebClaimVerificationPrompt",
+          "selectRelevantCachedPassagesForClaims",
+          "auditClaimsAgainstEvidence",
+          "formatRealtimeSearchMcpResult",
+          "formatPassageMcpResult",
+          "formatVerifyClaimsMcpResult",
+          "formatWatchDeltaMcpResult"
+        ],
+        "unusedRuntimeSymbols": [
+          "normalizeSemanticCiteVerdict",
+          "evaluateSpanEntailment"
+        ]
+      },
+      "capabilities": [
+        {
+          "capability": "buildWebClaimVerificationPrompt + auditClaimsAgainstEvidence",
+          "modAccuracy": 0.8333,
+          "baseAccuracy": 1,
+          "winTieLoss": "LOSS",
+          "saturated": false,
+          "note": "5/6 vs raw LLM 6/6 (30-LOC overlap baseline: 3/6)"
+        },
+        {
+          "capability": "detectWebSourceContradictions",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": true,
+          "note": "2/2 vs 2/2"
+        }
+      ],
+      "bugs": [],
+      "details": {
+        "liveTasks": 6,
+        "modHits": 5,
+        "baseHits": 6,
+        "detOverlapHits": 3,
+        "perTask": [
+          {
+            "taskId": "ver-01-supported-bulk-deposit",
+            "baselineBreaker": false,
+            "exp": "supported",
+            "modStatus": "supported",
+            "baseStatus": "supported",
+            "detOverlap": "supported"
+          },
+          {
+            "taskId": "ver-02-entity-cross-contam-psl",
+            "baselineBreaker": true,
+            "exp": "contradicted",
+            "modStatus": "contradicted",
+            "baseStatus": "contradicted",
+            "detOverlap": "supported"
+          },
+          {
+            "taskId": "ver-03-hinglish-negation-lab",
+            "baselineBreaker": true,
+            "exp": "supported",
+            "modStatus": "unverified",
+            "baseStatus": "supported",
+            "detOverlap": "supported"
+          },
+          {
+            "taskId": "ver-04-outdated-vs-revised-noncallable",
+            "baselineBreaker": true,
+            "exp": "contradicted",
+            "modStatus": "contradicted",
+            "baseStatus": "contradicted",
+            "detOverlap": "supported"
+          },
+          {
+            "taskId": "ver-05-hinglish-upi-lite",
+            "baselineBreaker": false,
+            "exp": "supported",
+            "modStatus": "supported",
+            "baseStatus": "supported",
+            "detOverlap": "supported"
+          },
+          {
+            "taskId": "ver-06-unverified-fabricated",
+            "baselineBreaker": true,
+            "exp": "unverified",
+            "modStatus": "unverified",
+            "baseStatus": "unverified",
+            "detOverlap": "contradicted"
+          }
+        ],
+        "contradictionHits": {
+          "cModHits": 2,
+          "cBaseHits": 2,
+          "total": 2
+        }
+      }
+    },
+    {
+      "module": "web-search-evidence",
+      "verdict": "SIMPLIFY",
+      "reason": "Clear win (0.0 pp acc, 80.2% llmTok save), but heavy (+2278 LOC, 45.5% unused runtime exports) — collapse to minimal core.",
+      "metrics": {
+        "moduleName": "web-search-evidence",
+        "moduleLoc": 2304,
+        "baselineLoc": 26,
+        "addedLoc": 2278,
+        "totalValueExports": 11,
+        "usedRuntimeExports": 6,
+        "pctUnusedRuntimeExports": 45.45,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 1,
+        "accuracyDelta": 0,
+        "saturated": true,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 2,
+          "losses": 0
+        },
+        "llmTokensModule": 856,
+        "llmTokensBaseline": 4316,
+        "llmTokenSavingsPct": 80.17,
+        "moduleLatencyMs": 3480.2281,
+        "baselineLatencyMs": 15836,
+        "latencySavingsPct": 78.02,
+        "payloadBytesModule": 5032,
+        "payloadBytesBaseline": 4347,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "moduleUniqueWin": true,
+        "runtimeInboundCallers": 2
+      },
+      "reach": {
+        "module": "web-search-evidence",
+        "loc": 2304,
+        "totalValueExports": 11,
+        "usedRuntimeExports": 6,
+        "pctUnusedRuntimeExports": 45.45,
+        "runtimeCallerCount": 2,
+        "runtimeCallers": [
+          "lib/web-search-read-passage.mjs",
+          "server-web-search-mcp.mjs"
+        ],
+        "directResCallers": [
+          "src/research/mcp/web-search-verify.ts"
+        ],
+        "usedRuntimeSymbols": [
+          "chunkWebMarkdownBlocks",
+          "prunePassageWithHybridEvidence",
+          "rerankAndPruneWebHits",
+          "buildWebFilterCandidatePool",
+          "applyWebAmbiguityFilterResults",
+          "assessWebSearchSaturation"
+        ],
+        "unusedRuntimeSymbols": [
+          "normalizeUnitVec",
+          "isBoilerplateWebBlock",
+          "pruneChunkContextAwareSentences",
+          "computeWebSourceAuthoritySignal",
+          "computeWebCandidateRiskSignals"
+        ]
+      },
+      "capabilities": [
+        {
+          "capability": "prunePassageWithHybridEvidence",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": true,
+          "note": "Real LLM token savings 80.17% (856 vs 4316) at 100% recall"
+        },
+        {
+          "capability": "chunkWebMarkdownBlocks",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": true,
+          "note": "8 blocks extracted"
+        }
+      ],
+      "bugs": [],
+      "details": {
+        "liveTasks": 4,
+        "rawPassageChars": 4292,
+        "chunkCount": 8,
+        "perTask": [
+          {
+            "taskId": "ev-01-bulk-deposit",
+            "rawChars": 4292,
+            "prunedChars": 361,
+            "modScore": 1,
+            "baseScore": 1,
+            "modTokens": 150,
+            "baseTokens": 1052
+          },
+          {
+            "taskId": "ev-02-psl-targets",
+            "rawChars": 4292,
+            "prunedChars": 447,
+            "modScore": 1,
+            "baseScore": 1,
+            "modTokens": 222,
+            "baseTokens": 1070
+          },
+          {
+            "taskId": "ev-03-hinglish-upi-cpi",
+            "rawChars": 4292,
+            "prunedChars": 704,
+            "modScore": 1,
+            "baseScore": 1,
+            "modTokens": 287,
+            "baseTokens": 1094
+          },
+          {
+            "taskId": "ev-04-quant-ci-si",
+            "rawChars": 4292,
+            "prunedChars": 278,
+            "modScore": 1,
+            "baseScore": 1,
+            "modTokens": 197,
+            "baseTokens": 1100
+          }
+        ]
+      }
+    },
+    {
+      "module": "web-search-planning",
+      "verdict": "SIMPLIFY",
+      "reason": "delta 0.0 pp with 3 runtime caller(s), +1692 LOC, 30.8% unused exports — keep needed core, strip dead exports.",
+      "metrics": {
+        "moduleName": "web-search-planning",
+        "moduleLoc": 1718,
+        "baselineLoc": 26,
+        "addedLoc": 1692,
+        "totalValueExports": 13,
+        "usedRuntimeExports": 9,
+        "pctUnusedRuntimeExports": 30.77,
+        "moduleAccuracy": 0.8,
+        "baselineAccuracy": 0.8,
+        "accuracyDelta": 0,
+        "saturated": false,
+        "winTieLoss": {
+          "wins": 1,
+          "ties": 1,
+          "losses": 1
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 5.9017,
+        "baselineLatencyMs": 0.8261,
+        "latencySavingsPct": -614.39,
+        "payloadBytesModule": 1562,
+        "payloadBytesBaseline": 1075,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "moduleUniqueWin": false,
+        "runtimeInboundCallers": 3
+      },
+      "reach": {
+        "module": "web-search-planning",
+        "loc": 1718,
+        "totalValueExports": 13,
+        "usedRuntimeExports": 9,
+        "pctUnusedRuntimeExports": 30.77,
+        "runtimeCallerCount": 3,
+        "runtimeCallers": [
+          "lib/web-search-providers.mjs",
+          "lib/web-search-read-passage.mjs",
+          "server-web-search-mcp.mjs"
+        ],
+        "directResCallers": [
+          "src/research/mcp/web-search-evidence.ts",
+          "src/research/mcp/web-search-verify.ts"
+        ],
+        "usedRuntimeSymbols": [
+          "planParallelWebSearchQueries",
+          "stripSearchOperatorsForPublicApis",
+          "extractPromptPrfFeatures",
+          "collectPromptPrfFeatureContext",
+          "extractKbCatalogPrfAnchors",
+          "resolveWebSearchScope",
+          "normalizeKbHybridSearchHits",
+          "planResidualWebSearchQueries",
+          "mergeParallelSearchResults"
+        ],
+        "unusedRuntimeSymbols": [
+          "analyzeRound1QueryCoverage",
+          "extractSeekAnchorTerms",
+          "buildLiragEvidenceTuple",
+          "fuseLocalAndWebHitsRrf"
+        ]
+      },
+      "capabilities": [
+        {
+          "capability": "planParallelWebSearchQueries + stripSearchOperatorsForPublicApis",
+          "modAccuracy": 0.6667,
+          "baseAccuracy": 1,
+          "winTieLoss": "LOSS",
+          "saturated": false,
+          "note": "2/3 vs 3/3"
+        },
+        {
+          "capability": "fuseLocalAndWebHitsRrf (ranking top-2 official RBI)",
+          "modAccuracy": 1,
+          "baseAccuracy": 0,
+          "winTieLoss": "WIN",
+          "saturated": false,
+          "note": "RRF ranked official RBI in top 2 while naive concat did not"
+        },
+        {
+          "capability": "fuseLocalAndWebHitsRrf (UTM canonical dedup)",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": false,
+          "note": "deduped"
+        }
+      ],
+      "bugs": [],
+      "details": {
+        "totalChecks": 5,
+        "modOk": 4,
+        "baseOk": 4,
+        "modDedupOk": true,
+        "baseDedupOk": true,
+        "modTopOk": true,
+        "baseTopOk": false,
+        "modCount": 4,
+        "baseCount": 4
+      }
+    },
+    {
+      "module": "web-search-ingest",
+      "verdict": "SIMPLIFY",
+      "reason": "INCONCLUSIVE (saturated 100% tie) with 4 runtime caller(s), +939 LOC, 7.7% unused exports — keep needed core, strip dead exports.",
+      "metrics": {
+        "moduleName": "web-search-ingest",
+        "moduleLoc": 967,
+        "baselineLoc": 28,
+        "addedLoc": 939,
+        "totalValueExports": 13,
+        "usedRuntimeExports": 12,
+        "pctUnusedRuntimeExports": 7.69,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 1,
+        "accuracyDelta": 0,
+        "saturated": true,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 1,
+          "losses": 0
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 1.7843,
+        "baselineLatencyMs": 0.5171,
+        "latencySavingsPct": -245.06,
+        "payloadBytesModule": 5029,
+        "payloadBytesBaseline": 409,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "moduleUniqueWin": false,
+        "runtimeInboundCallers": 4
+      },
+      "reach": {
+        "module": "web-search-ingest",
+        "loc": 967,
+        "totalValueExports": 13,
+        "usedRuntimeExports": 12,
+        "pctUnusedRuntimeExports": 7.69,
+        "runtimeCallerCount": 4,
+        "runtimeCallers": [
+          "lib/web-search-kb-bridge.mjs",
+          "lib/web-search-verify-watch.mjs",
+          "server-kb-tools.mjs",
+          "server-web-search-mcp.mjs"
+        ],
+        "directResCallers": [
+          "src/research/mcp/web-search-verify.ts"
+        ],
+        "usedRuntimeSymbols": [
+          "LIVE_BANKING_WEB_SHARD_ID",
+          "LIVE_BANKING_WEB_SHARD_PATH",
+          "normalizeTemporalDateIso",
+          "detectHistoricalComparisonIntent",
+          "extractBiTemporalFactsFromText",
+          "filterBiTemporalFactsForQuery",
+          "buildBiTemporalSupersessionPlan",
+          "buildBiTemporalSupersessionShardItems",
+          "shouldConsolidateWebDeltas",
+          "buildConsolidatedDeltaSlab",
+          "planBankingIndexDelta",
+          "planVerifiedWebPassagePromotion"
+        ],
+        "unusedRuntimeSymbols": [
+          "normalizeFactKey"
+        ]
+      },
+      "capabilities": [
+        {
+          "capability": "extractBiTemporalFactsFromText + buildBiTemporalSupersessionPlan",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": true,
+          "note": "hist=true,crrInv=true,repo=true,filteredCurrent=3"
+        }
+      ],
+      "bugs": [],
+      "details": {
+        "extractedCount": 3,
+        "modChecks": {
+          "modHistOk": true,
+          "modCrrInvalidated": true,
+          "modNewRepo": true
+        },
+        "baseChecks": {
+          "baseHistOk": true,
+          "baseCrrInvalidated": true,
+          "baseNewRepo": true
+        },
+        "invalidatedCount": 2,
+        "edgesCount": 2
+      }
+    },
+    {
+      "module": "web-search-layout",
+      "verdict": "KEEP",
+      "reason": "Clear win over baseline (33.3 pp acc, -28.8% llmTok save, -7.9% latency save), 0 P0/P1 bugs, lean (+572 LOC, 0.0% unused runtime exports).",
+      "metrics": {
+        "moduleName": "web-search-layout",
+        "moduleLoc": 598,
+        "baselineLoc": 26,
+        "addedLoc": 572,
+        "totalValueExports": 2,
+        "usedRuntimeExports": 2,
+        "pctUnusedRuntimeExports": 0,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 0.6667,
+        "accuracyDelta": 0.3333,
+        "saturated": false,
+        "winTieLoss": {
+          "wins": 1,
+          "ties": 1,
+          "losses": 0
+        },
+        "llmTokensModule": 478,
+        "llmTokensBaseline": 371,
+        "llmTokenSavingsPct": -28.84,
+        "moduleLatencyMs": 12080.4122,
+        "baselineLatencyMs": 11200.2575,
+        "latencySavingsPct": -7.86,
+        "payloadBytesModule": 460,
+        "payloadBytesBaseline": 367,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "moduleUniqueWin": true,
+        "runtimeInboundCallers": 3
+      },
+      "reach": {
+        "module": "web-search-layout",
+        "loc": 598,
+        "totalValueExports": 2,
+        "usedRuntimeExports": 2,
+        "pctUnusedRuntimeExports": 0,
+        "runtimeCallerCount": 3,
+        "runtimeCallers": [
+          "lib/web-search-read-passage.mjs",
+          "server-web-search-mcp.mjs",
+          "src/research/workspace/web-runner.ts"
+        ],
+        "directResCallers": [
+          "src/research/mcp/web-search-evidence.ts",
+          "src/research/mcp/web-search-verify.ts"
+        ],
+        "usedRuntimeSymbols": [
+          "extractLayoutAwareHtmlDocument",
+          "extractLayoutAwarePdfDocument"
+        ],
+        "unusedRuntimeSymbols": []
+      },
+      "capabilities": [
+        {
+          "capability": "extractLayoutAwareHtmlDocument (live QA recall)",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": true,
+          "note": "live QA 2/2 vs strip 2/2"
+        },
+        {
+          "capability": "extractLayoutAwareHtmlDocument (layout-table skip + matrix keep)",
+          "modAccuracy": 1,
+          "baseAccuracy": 0,
+          "winTieLoss": "WIN",
+          "saturated": false,
+          "note": "extracted.tables.length=1, pageCount=2"
+        }
+      ],
+      "bugs": [],
+      "details": {
+        "tablesExtracted": 1,
+        "pageCount": 2,
+        "modMarkdownChars": 437,
+        "baseStrippedChars": 357
+      }
+    },
+    {
+      "module": "web-search-mcp",
+      "verdict": "SIMPLIFY",
+      "reason": "INCONCLUSIVE (saturated 100% tie) with 13 runtime caller(s), +68 LOC, 20.0% unused exports — keep needed core, strip dead exports.",
+      "metrics": {
+        "moduleName": "web-search-mcp",
+        "moduleLoc": 80,
+        "baselineLoc": 12,
+        "addedLoc": 68,
+        "totalValueExports": 40,
+        "usedRuntimeExports": 32,
+        "pctUnusedRuntimeExports": 20,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 1,
+        "accuracyDelta": 0,
+        "saturated": true,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 1,
+          "losses": 0
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 0.0951,
+        "baselineLatencyMs": 0.01,
+        "latencySavingsPct": -851.22,
+        "payloadBytesModule": 4576,
+        "payloadBytesBaseline": 4576,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "moduleUniqueWin": false,
+        "runtimeInboundCallers": 13
+      },
+      "reach": {
+        "module": "web-search-mcp",
+        "loc": 80,
+        "totalValueExports": 40,
+        "usedRuntimeExports": 32,
+        "pctUnusedRuntimeExports": 20,
+        "runtimeCallerCount": 13,
+        "runtimeCallers": [
+          "lib/web-search-kb-bridge.mjs",
+          "lib/web-search-providers.mjs",
+          "lib/web-search-read-passage.mjs",
+          "lib/web-search-verify-watch.mjs",
+          "server-kb-tools.mjs",
+          "server-mcp.mjs",
+          "server-web-search-mcp.mjs",
+          "src/research/agents/speculative-tool-cache.ts",
+          "src/server/routes/mcp-governance-routes.ts",
+          "src/server/routes/mcp-runtime-routes.ts",
+          "src/server/routes/project-chat.ts",
+          "src/server/services/workspace-runtime.ts",
+          "web/lib/web-search-mcp-core.mjs"
+        ],
+        "directResCallers": [],
+        "usedRuntimeSymbols": [
+          "BUILTIN_WEB_SEARCH_CONNECTOR_ID",
+          "BUILTIN_WEB_SEARCH_CONNECTOR_NAME",
+          "BUILTIN_WEB_SEARCH_ENDPOINT_PATH",
+          "WEB_SEARCH_STATUS_RESOURCE_URI",
+          "WEB_SEARCH_TOOLS_LIST_TTL_MS",
+          "WEB_SEARCH_RESOURCES_LIST_TTL_MS",
+          "REALTIME_WEB_SEARCH_TOOLS",
+          "REALTIME_WEB_SEARCH_RESOURCES",
+          "buildRealtimeWebSearchToolsListResult",
+          "buildRealtimeWebSearchResourcesListResult",
+          "auditToolSchemaQuality2602",
+          "extractDomainFromUrl",
+          "normalizeSearchArgs",
+          "normalizePassageArgs",
+          "normalizeVerifyArgs",
+          "normalizeWatchDeltaArgs",
+          "buildGroundedSearchPrompt",
+          "extractGeminiInteractionSearchResult",
+          "BANKING_AUTHORITY_FEEDS",
+          "planPublicFallbackBackends",
+          "formatExaDateBounds",
+          "normalizeSerpSearchHits",
+          "filterSafePublicWebHits",
+          "sanitizeWebEvidenceField",
+          "assignWebCiteKeys",
+          "computeContentFingerprint",
+          "inferTemporalWebSearchPolicy",
+          "classifyWebUrlStaticityTier",
+          "resolvePassageStaticityPolicy",
+          "canonicalizeWebSearchUrl",
+          "isLikelyEmptySpaHtml",
+          "locateVerbatimQuoteSpan"
+        ],
+        "unusedRuntimeSymbols": [
+          "normalizeDomainList",
+          "computeRecencyDaysSinceIso",
+          "BANKING_AUTHORITY_DOMAIN_ALLOWLIST",
+          "isBankingStudyQuery",
+          "extractBankingSyllabusMetadata",
+          "filterHitsByDomains",
+          "buildWebConnectorTypedPayload",
+          "verifyQuoteSpanInSource"
+        ]
+      },
+      "capabilities": [
+        {
+          "capability": "re-export parity barrel",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": true,
+          "note": "12/12 required symbols present; 32/40 runtime used"
+        }
+      ],
+      "bugs": [],
+      "details": {
+        "requiredSymbols": 12,
+        "present": 12,
+        "totalExportKeys": 116
+      }
+    },
+    {
+      "module": "pyq-current-affairs",
+      "verdict": "SIMPLIFY",
+      "reason": "INCONCLUSIVE (saturated 100% tie) with 3 runtime caller(s), +3623 LOC, 61.5% unused exports — keep needed core, strip dead exports.",
+      "metrics": {
+        "moduleName": "pyq-current-affairs",
+        "moduleLoc": 3655,
+        "baselineLoc": 32,
+        "addedLoc": 3623,
+        "totalValueExports": 26,
+        "usedRuntimeExports": 10,
+        "pctUnusedRuntimeExports": 61.54,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 1,
+        "accuracyDelta": 0,
+        "saturated": true,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 2,
+          "losses": 0
+        },
+        "llmTokensModule": 1155,
+        "llmTokensBaseline": 704,
+        "llmTokenSavingsPct": -64.06,
+        "moduleLatencyMs": 4058.6337,
+        "baselineLatencyMs": 26229.6705,
+        "latencySavingsPct": 84.53,
+        "payloadBytesModule": 1233,
+        "payloadBytesBaseline": 1233,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "moduleUniqueWin": false,
+        "runtimeInboundCallers": 3
+      },
+      "reach": {
+        "module": "pyq-current-affairs",
+        "loc": 3655,
+        "totalValueExports": 26,
+        "usedRuntimeExports": 10,
+        "pctUnusedRuntimeExports": 61.54,
+        "runtimeCallerCount": 3,
+        "runtimeCallers": [
+          "lib/web-search-providers.mjs",
+          "server-web-search-mcp.mjs",
+          "src/server/routes/project-chat.ts"
+        ],
+        "directResCallers": [],
+        "usedRuntimeSymbols": [
+          "PYQ_DAILY_CA_EXCLUDED_DOMAINS",
+          "buildPyqCurrentAffairsPlan",
+          "buildPyqDailyCaCoverageReport",
+          "annotateHitsWithPyqBlueprint",
+          "isHitRelevantToPyqQuery",
+          "isPyqDailyCaNoisyHit",
+          "filterAndDiversifyPyqDailyCaHits",
+          "formatPyqCurrentAffairsSection",
+          "shouldAutoDeliverDailyCaDocument",
+          "formatPyqCurrentAffairsDocument"
+        ],
+        "unusedRuntimeSymbols": [
+          "PYQ_COMPENDIUM_CHAPTERS",
+          "extractPyqTargetDateInfo",
+          "detectDailyCurrentAffairsIntent",
+          "matchPyqCompendiumChapters",
+          "detectHitPyqArchetypes",
+          "getPyqChapterWeightEntry",
+          "buildPyqWeightedSearchIndex",
+          "PYQ_CHAPTER_SUB_WEIGHT_TEMPLATES",
+          "computePyqFactSubWeight",
+          "getPyqChapterSectionLabel",
+          "classifyPyqDailyCaSourceKind",
+          "extractPyqExamFacts",
+          "extractHitHost",
+          "arePyqTitlesSameEvent",
+          "buildPyqEventClusterKey",
+          "scorePyqTargetDateFreshness"
+        ]
+      },
+      "capabilities": [
+        {
+          "capability": "filterAndDiversifyPyqDailyCaHits (precision / clean rate)",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": false,
+          "note": "clean=100% vs 100% (leaked 0 agg + 0 stale/noise)"
+        },
+        {
+          "capability": "formatPyqCurrentAffairsSection + digest (live QA)",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": true,
+          "note": "llmTokens=1155 vs 704 (+64.06% bloat)"
+        }
+      ],
+      "bugs": [],
+      "details": {
+        "modKept": 4,
+        "baseKept": 4,
+        "modCleanRate": 1,
+        "baseCleanRate": 1,
+        "leakedAggs": [],
+        "leakedNoise": [],
+        "modUrls": [
+          "https://www.sebi.gov.in/legal/circulars/dec-2026/ter-disclosure_99100.html",
+          "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=61001",
+          "https://pib.gov.in/PressReleasePage.aspx?PRID=210001",
+          "https://www.thehindu.com/business/rbi-free-ai-framework/article69001.ece"
+        ],
+        "baseUrls": [
+          "https://pib.gov.in/PressReleasePage.aspx?PRID=210001",
+          "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=61001",
+          "https://www.thehindu.com/business/rbi-free-ai-framework/article69001.ece",
+          "https://www.sebi.gov.in/legal/circulars/dec-2026/ter-disclosure_99100.html"
+        ]
+      }
+    },
+    {
+      "module": "mcp-study-rav",
+      "verdict": "SIMPLIFY",
+      "reason": "INCONCLUSIVE (saturated 100% tie) with 2 runtime caller(s), +721 LOC, 25.0% unused exports — keep needed core, strip dead exports.",
+      "metrics": {
+        "moduleName": "mcp-study-rav",
+        "moduleLoc": 749,
+        "baselineLoc": 28,
+        "addedLoc": 721,
+        "totalValueExports": 12,
+        "usedRuntimeExports": 9,
+        "pctUnusedRuntimeExports": 25,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 1,
+        "accuracyDelta": 0,
+        "saturated": true,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 1,
+          "losses": 0
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 1.6329,
+        "baselineLatencyMs": 0.1037,
+        "latencySavingsPct": -1474.83,
+        "payloadBytesModule": 8787,
+        "payloadBytesBaseline": 268,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "moduleUniqueWin": false,
+        "runtimeInboundCallers": 2
+      },
+      "reach": {
+        "module": "mcp-study-rav",
+        "loc": 749,
+        "totalValueExports": 12,
+        "usedRuntimeExports": 9,
+        "pctUnusedRuntimeExports": 25,
+        "runtimeCallerCount": 2,
+        "runtimeCallers": [
+          "src/server/services/study-rav-runner.ts",
+          "src/web/features/mcp-workbench/render-apps-pane.ts"
+        ],
+        "directResCallers": [
+          "src/research/mcp/mcp-study-schema.ts",
+          "src/research/mcp/mcp-study-ui-bridge.ts",
+          "src/research/mcp/mcp-study-ui-render.ts",
+          "src/research/mcp/mcp-study-ui-store.ts"
+        ],
+        "usedRuntimeSymbols": [
+          "STUDY_RAV_MAX_REVISIONS",
+          "STUDY_RAV_PHASES",
+          "DEFAULT_STUDY_RAV_VISUAL_OVERRIDES",
+          "sanitizeStudyRavVisualOverrides",
+          "detectDomBoundingBoxOverlaps",
+          "evaluateStudyRavChecklist",
+          "planStudyRavRevisionPatch",
+          "buildRavVlmCriticPrompt",
+          "parseRavVlmCriticResponse"
+        ],
+        "unusedRuntimeSymbols": [
+          "STUDY_RAV_CHECKLIST_LABELS",
+          "cloneStudyRavVisualOverrides",
+          "summarizeStudyRavReport"
+        ]
+      },
+      "capabilities": [
+        {
+          "capability": "evaluateStudyRavChecklist + detectDomBoundingBoxOverlaps",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": true,
+          "note": "7/7 vs 7/7"
+        }
+      ],
+      "bugs": [],
+      "details": {
+        "totalScenarios": 7,
+        "modHits": 7,
+        "baseHits": 7,
+        "misses": []
+      }
+    },
+    {
+      "module": "mcp-study-trace",
+      "verdict": "SIMPLIFY",
+      "reason": "INCONCLUSIVE (saturated 100% tie) with 2 runtime caller(s), +938 LOC, 83.3% unused exports — keep needed core, strip dead exports.",
+      "metrics": {
+        "moduleName": "mcp-study-trace",
+        "moduleLoc": 964,
+        "baselineLoc": 26,
+        "addedLoc": 938,
+        "totalValueExports": 6,
+        "usedRuntimeExports": 1,
+        "pctUnusedRuntimeExports": 83.33,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 1,
+        "accuracyDelta": 0,
+        "saturated": true,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 1,
+          "losses": 0
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 1.8709,
+        "baselineLatencyMs": 0.1596,
+        "latencySavingsPct": -1071.91,
+        "payloadBytesModule": 5236,
+        "payloadBytesBaseline": 56,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "moduleUniqueWin": false,
+        "runtimeInboundCallers": 2
+      },
+      "reach": {
+        "module": "mcp-study-trace",
+        "loc": 964,
+        "totalValueExports": 6,
+        "usedRuntimeExports": 1,
+        "pctUnusedRuntimeExports": 83.33,
+        "runtimeCallerCount": 2,
+        "runtimeCallers": [
+          "lib/mcp-builtin-study.mjs",
+          "server-mcp.mjs"
+        ],
+        "directResCallers": [
+          "src/research/mcp/mcp-study-schema.ts",
+          "src/research/mcp/mcp-study-ui-bridge.ts",
+          "src/research/mcp/mcp-study-ui-seeds.ts",
+          "src/research/mcp/mcp-study-ui-store.ts"
+        ],
+        "usedRuntimeSymbols": [
+          "computeStepTrace"
+        ],
+        "unusedRuntimeSymbols": [
+          "STUDY_TRACE_DOMAINS",
+          "buildTraceForArtifactSpec",
+          "interpolateTraceFrame",
+          "cloneStudyExecutionTrace",
+          "validateStudyExecutionTrace"
+        ]
+      },
+      "capabilities": [
+        {
+          "capability": "computeStepTrace + validateStudyExecutionTrace",
+          "modAccuracy": 1,
+          "baseAccuracy": 1,
+          "winTieLoss": "TIE",
+          "saturated": true,
+          "note": "4/4 vs 4/4; only 1/6 exports called at runtime"
+        }
+      ],
+      "bugs": [],
+      "details": {
+        "totalCases": 4,
+        "modHits": 4,
+        "baseHits": 4
+      }
+    }
+  ]
+}

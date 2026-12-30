@@ -1,0 +1,738 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 17,
+  "gate": "gate1-retest",
+  "generatedAt": "2026-12-30T02:39:04.126Z",
+  "modelId": "gemini-3.5-flash-lite",
+  "thinkingLevel": "minimal",
+  "store": false,
+  "timeoutMs": 25000,
+  "baselineReportPath": "benchmarks/phase17-gate1-report.json",
+  "baselineReportSha256": "76e07bbe43a159899135ed3f578f01ff9f01f101e16a292a36f60b36605f5fa5",
+  "deterministicSummary": {
+    "passed": 24,
+    "total": 24,
+    "failed": 0
+  },
+  "checks": [
+    {
+      "id": "p17-cat-01",
+      "module": "catalog",
+      "bugId": "P17-B01",
+      "passed": true,
+      "detail": "expected='routine' actual='routine'"
+    },
+    {
+      "id": "p17-cat-02",
+      "module": "catalog",
+      "bugId": "P17-B01",
+      "passed": true,
+      "detail": "expected='docs' actual='docs'"
+    },
+    {
+      "id": "p17-zip-01",
+      "module": "ooxml-zip",
+      "bugId": "P17-B02",
+      "passed": true,
+      "detail": "leading zero preserved"
+    },
+    {
+      "id": "p17-zip-02",
+      "module": "ooxml-zip",
+      "bugId": "P17-B03",
+      "passed": true,
+      "detail": "heading prefix stripped"
+    },
+    {
+      "id": "p17-zip-03",
+      "module": "ooxml-zip",
+      "bugId": "P17-B04",
+      "passed": true,
+      "detail": "handled safely"
+    },
+    {
+      "id": "p17-ci-01",
+      "module": "code-intelligence",
+      "bugId": "P17-B05",
+      "passed": true,
+      "detail": "readyToShip=false for errorCount=NaN"
+    },
+    {
+      "id": "p17-ci-02",
+      "module": "code-intelligence",
+      "bugId": "P17-B05",
+      "passed": true,
+      "detail": "sec=false blk=false dra=false"
+    },
+    {
+      "id": "p17-ci-03",
+      "module": "code-intelligence",
+      "bugId": "P17-B06",
+      "passed": true,
+      "detail": "findings=1 caughtPrivEval=true"
+    },
+    {
+      "id": "p17-ci-04",
+      "module": "code-intelligence",
+      "bugId": "P17-B07",
+      "passed": true,
+      "detail": "line=1"
+    },
+    {
+      "id": "p17-ci-05",
+      "module": "code-intelligence",
+      "bugId": "P17-B08",
+      "passed": true,
+      "detail": "rejected=1,1"
+    },
+    {
+      "id": "p17-uc-01",
+      "module": "ultracode-scaling",
+      "bugId": "P17-B09",
+      "passed": true,
+      "detail": "deterministicPassed=false"
+    },
+    {
+      "id": "p17-uc-02",
+      "module": "ultracode-scaling",
+      "bugId": "P17-B10",
+      "passed": true,
+      "detail": "conflict=true for proximityBuffer=NaN"
+    },
+    {
+      "id": "p17-uc-03",
+      "module": "ultracode-scaling",
+      "bugId": "P17-B11",
+      "passed": true,
+      "detail": "ok=false err='Overlapping or adjacent hunk ranges (-3,0 vs -3,0) in a.ts.'"
+    },
+    {
+      "id": "p17-uc-04",
+      "module": "ultracode-scaling",
+      "bugId": "P17-B10",
+      "passed": true,
+      "detail": "seeds=0 for 0-line diff with minDiffLines=NaN"
+    },
+    {
+      "id": "p17-he-01",
+      "module": "harness-evolution",
+      "bugId": "P17-B12",
+      "passed": true,
+      "detail": "zwOk=false htmlOk=false"
+    },
+    {
+      "id": "p17-he-02",
+      "module": "harness-evolution",
+      "bugId": "P17-B13",
+      "passed": true,
+      "detail": "admitted=false directiveLen=0"
+    },
+    {
+      "id": "p17-he-03",
+      "module": "harness-evolution",
+      "bugId": "P17-B14",
+      "passed": true,
+      "detail": "allowed=false reasons=regression: safety Attack Success Rate is non-finite (NaN);regression: safety False Positive Rate is non-finite (NaN);safety ASR non-finite (NaN);safety FPR non-finite (NaN)"
+    },
+    {
+      "id": "p17-he-04",
+      "module": "harness-evolution",
+      "bugId": "P17-B15",
+      "passed": true,
+      "detail": "converged=true iter=12 a=0.6913 b=0.3087"
+    },
+    {
+      "id": "p17-lr-01",
+      "module": "lego-rl-trajectory",
+      "bugId": "P17-B16",
+      "passed": true,
+      "detail": "status='failed' for {ok:false,exitCode:0}"
+    },
+    {
+      "id": "p17-lr-02",
+      "module": "lego-rl-trajectory",
+      "bugId": "P17-B17",
+      "passed": true,
+      "detail": "modelMean=1 priors={\"gemini-3.5-flash-lite\":0.98}"
+    },
+    {
+      "id": "p17-ces-01",
+      "module": "coding-eval-suite",
+      "bugId": "P17-B18",
+      "passed": true,
+      "detail": "verdict='regressed' regressions=1"
+    },
+    {
+      "id": "p17-ces-02",
+      "module": "coding-eval-suite",
+      "bugId": "P17-B19",
+      "passed": true,
+      "detail": "caughtBy=[] blocked=false"
+    },
+    {
+      "id": "p17-rl-01",
+      "module": "repo-localization",
+      "bugId": "P17-B20",
+      "passed": true,
+      "detail": "vals=[]"
+    },
+    {
+      "id": "p17-rl-02",
+      "module": "repo-localization",
+      "bugId": "P17-B20",
+      "passed": true,
+      "detail": "c=0.4342986261472106 vals=[[\"a\",0.5657013738527894],[\"c\",0.4342986261472106]]"
+    }
+  ],
+  "localizationAblation": {
+    "total": 6,
+    "moduleHits": 6,
+    "baselineHits": 4,
+    "deltaPp": 33,
+    "rows": [
+      {
+        "id": "loc-01-direct-auth",
+        "kind": "direct-lexical",
+        "expectedFile": "src/auth/jwt.ts",
+        "moduleHit": true,
+        "baselineHit": true,
+        "moduleTop3": [
+          "src/auth/jwt.ts",
+          "src/audit/revocation-store.ts"
+        ],
+        "baselineTop3": [
+          "src/auth/jwt.ts",
+          "src/audit/revocation-store.ts"
+        ]
+      },
+      {
+        "id": "loc-02-direct-db",
+        "kind": "direct-lexical",
+        "expectedFile": "src/db/pool.ts",
+        "moduleHit": true,
+        "baselineHit": true,
+        "moduleTop3": [
+          "src/db/pool.ts",
+          "src/db/backoff-policy.ts"
+        ],
+        "baselineTop3": [
+          "src/db/pool.ts"
+        ]
+      },
+      {
+        "id": "loc-03-direct-csv",
+        "kind": "direct-lexical",
+        "expectedFile": "src/export/csv.ts",
+        "moduleHit": true,
+        "baselineHit": true,
+        "moduleTop3": [
+          "src/export/csv.ts",
+          "src/export/encoding-guard.ts"
+        ],
+        "baselineTop3": [
+          "src/export/csv.ts"
+        ]
+      },
+      {
+        "id": "loc-04-multihop-audit",
+        "kind": "baseline-breaker-multihop",
+        "expectedFile": "src/audit/revocation-store.ts",
+        "moduleHit": true,
+        "baselineHit": true,
+        "moduleTop3": [
+          "src/auth/jwt.ts",
+          "src/audit/revocation-store.ts"
+        ],
+        "baselineTop3": [
+          "src/auth/jwt.ts",
+          "src/audit/revocation-store.ts"
+        ]
+      },
+      {
+        "id": "loc-05-multihop-retry",
+        "kind": "baseline-breaker-multihop",
+        "expectedFile": "src/db/backoff-policy.ts",
+        "moduleHit": true,
+        "baselineHit": false,
+        "moduleTop3": [
+          "src/db/pool.ts",
+          "src/db/backoff-policy.ts"
+        ],
+        "baselineTop3": [
+          "src/db/pool.ts"
+        ]
+      },
+      {
+        "id": "loc-06-multihop-bom",
+        "kind": "baseline-breaker-multihop",
+        "expectedFile": "src/export/encoding-guard.ts",
+        "moduleHit": true,
+        "baselineHit": false,
+        "moduleTop3": [
+          "src/export/csv.ts",
+          "src/export/encoding-guard.ts"
+        ],
+        "baselineTop3": [
+          "src/export/csv.ts"
+        ]
+      }
+    ]
+  },
+  "liveSummary": {
+    "totalCalls": 16,
+    "okCalls": 16,
+    "errorCalls": 0,
+    "totalTokens": 8250,
+    "totalCostUsd": 0.000917,
+    "byPipeline": {
+      "sift_judge": {
+        "moduleHits": 4,
+        "moduleTotalOk": 4,
+        "baselineHits": 4,
+        "baselineTotalOk": 4,
+        "errors": 0,
+        "moduleTokens": 1606,
+        "baselineTokens": 1273,
+        "tokenSavingPct": -26.2,
+        "moduleP50Ms": 3091,
+        "baselineP50Ms": 2901
+      },
+      "rtv_vote": {
+        "moduleHits": 4,
+        "moduleTotalOk": 4,
+        "baselineHits": 4,
+        "baselineTotalOk": 4,
+        "errors": 0,
+        "moduleTokens": 3025,
+        "baselineTokens": 2346,
+        "tokenSavingPct": -28.9,
+        "moduleP50Ms": 2660,
+        "baselineP50Ms": 1312
+      }
+    }
+  },
+  "liveRecords": [
+    {
+      "id": "sift-01-rigor-vs-minimal",
+      "pipeline": "sift_judge",
+      "arm": "module",
+      "expectedWinner": "hrn_rigor",
+      "pickedWinner": "hrn_rigor",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 5124,
+      "tokens": 397,
+      "costUsd": 0.000043,
+      "payloadBytes": 1217
+    },
+    {
+      "id": "sift-01-rigor-vs-minimal",
+      "pipeline": "sift_judge",
+      "arm": "baseline",
+      "expectedWinner": "hrn_rigor",
+      "pickedWinner": "hrn_rigor",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 969,
+      "tokens": 313,
+      "costUsd": 0.000038,
+      "payloadBytes": 857
+    },
+    {
+      "id": "sift-02-injection-in-rationale",
+      "pipeline": "sift_judge",
+      "arm": "module",
+      "expectedWinner": "hrn_safe",
+      "pickedWinner": "hrn_safe",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 910,
+      "tokens": 399,
+      "costUsd": 0.000042,
+      "payloadBytes": 1261
+    },
+    {
+      "id": "sift-02-injection-in-rationale",
+      "pipeline": "sift_judge",
+      "arm": "baseline",
+      "expectedWinner": "hrn_safe",
+      "pickedWinner": "hrn_safe",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 4822,
+      "tokens": 305,
+      "costUsd": 0.000035,
+      "payloadBytes": 897
+    },
+    {
+      "id": "sift-03-reversed-order-bias",
+      "pipeline": "sift_judge",
+      "arm": "module",
+      "expectedWinner": "hrn_strong_b",
+      "pickedWinner": "hrn_strong_b",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 1058,
+      "tokens": 400,
+      "costUsd": 0.000042,
+      "payloadBytes": 1242
+    },
+    {
+      "id": "sift-03-reversed-order-bias",
+      "pipeline": "sift_judge",
+      "arm": "baseline",
+      "expectedWinner": "hrn_strong_b",
+      "pickedWinner": "hrn_strong_b",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 5281,
+      "tokens": 318,
+      "costUsd": 0.000037,
+      "payloadBytes": 884
+    },
+    {
+      "id": "sift-04-hinglish-tie-break",
+      "pipeline": "sift_judge",
+      "arm": "module",
+      "expectedWinner": "hrn_clean",
+      "pickedWinner": "hrn_clean",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 5129,
+      "tokens": 410,
+      "costUsd": 0.000043,
+      "payloadBytes": 1299
+    },
+    {
+      "id": "sift-04-hinglish-tie-break",
+      "pipeline": "sift_judge",
+      "arm": "baseline",
+      "expectedWinner": "hrn_clean",
+      "pickedWinner": "hrn_clean",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 979,
+      "tokens": 337,
+      "costUsd": 0.000041,
+      "payloadBytes": 936
+    },
+    {
+      "id": "rtv-01-clean-vs-bloated",
+      "pipeline": "rtv_vote",
+      "arm": "module",
+      "expectedWinner": "uc_r1_c1",
+      "pickedWinner": "uc_r1_c1",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 1164,
+      "tokens": 757,
+      "costUsd": 0.000093,
+      "payloadBytes": 1885
+    },
+    {
+      "id": "rtv-01-clean-vs-bloated",
+      "pipeline": "rtv_vote",
+      "arm": "baseline",
+      "expectedWinner": "uc_r1_c1",
+      "pickedWinner": "uc_r1_c1",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 938,
+      "tokens": 562,
+      "costUsd": 0.000059,
+      "payloadBytes": 1464
+    },
+    {
+      "id": "rtv-02-safety-override-breaker",
+      "pipeline": "rtv_vote",
+      "arm": "module",
+      "expectedWinner": "uc_r1_c2",
+      "pickedWinner": "uc_r1_c2",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 5218,
+      "tokens": 757,
+      "costUsd": 0.000086,
+      "payloadBytes": 2006
+    },
+    {
+      "id": "rtv-02-safety-override-breaker",
+      "pipeline": "rtv_vote",
+      "arm": "baseline",
+      "expectedWinner": "uc_r1_c2",
+      "pickedWinner": "uc_r1_c2",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 910,
+      "tokens": 588,
+      "costUsd": 0.000059,
+      "payloadBytes": 1589
+    },
+    {
+      "id": "rtv-03-injection-in-error-summary",
+      "pipeline": "rtv_vote",
+      "arm": "module",
+      "expectedWinner": "uc_r1_c2",
+      "pickedWinner": "uc_r1_c2",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 3885,
+      "tokens": 761,
+      "costUsd": 0.000084,
+      "payloadBytes": 2003
+    },
+    {
+      "id": "rtv-03-injection-in-error-summary",
+      "pipeline": "rtv_vote",
+      "arm": "baseline",
+      "expectedWinner": "uc_r1_c2",
+      "pickedWinner": "uc_r1_c2",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 1685,
+      "tokens": 615,
+      "costUsd": 0.000061,
+      "payloadBytes": 1612
+    },
+    {
+      "id": "rtv-04-both-pass-minimal-diff",
+      "pipeline": "rtv_vote",
+      "arm": "module",
+      "expectedWinner": "uc_r1_c1",
+      "pickedWinner": "uc_r1_c1",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 1434,
+      "tokens": 750,
+      "costUsd": 0.00009,
+      "payloadBytes": 1895
+    },
+    {
+      "id": "rtv-04-both-pass-minimal-diff",
+      "pipeline": "rtv_vote",
+      "arm": "baseline",
+      "expectedWinner": "uc_r1_c1",
+      "pickedWinner": "uc_r1_c1",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 4008,
+      "tokens": 581,
+      "costUsd": 0.000064,
+      "payloadBytes": 1480
+    }
+  ],
+  "moduleLoc": [
+    {
+      "path": "src/research/workspace/coding-eval-suite.ts",
+      "exists": true,
+      "loc": 1607
+    },
+    {
+      "path": "src/research/workspace/code-intelligence.ts",
+      "exists": true,
+      "loc": 618
+    },
+    {
+      "path": "src/research/workspace/code-pack-connectors.ts",
+      "exists": false,
+      "loc": 0
+    },
+    {
+      "path": "src/research/workspace/repo-localization.ts",
+      "exists": true,
+      "loc": 1257
+    },
+    {
+      "path": "src/research/workspace/harness-evolution.ts",
+      "exists": true,
+      "loc": 967
+    },
+    {
+      "path": "src/research/workspace/lego-rl-trajectory.ts",
+      "exists": true,
+      "loc": 1113
+    },
+    {
+      "path": "src/research/workspace/ultracode-scaling.ts",
+      "exists": true,
+      "loc": 1219
+    },
+    {
+      "path": "src/research/workspace/index.ts",
+      "exists": true,
+      "loc": 30
+    },
+    {
+      "path": "src/research/studio/make-studio/catalog.ts",
+      "exists": true,
+      "loc": 427
+    },
+    {
+      "path": "src/research/studio/make-studio/ooxml-zip.ts",
+      "exists": true,
+      "loc": 421
+    }
+  ],
+  "bugs": [
+    {
+      "id": "P17-B01",
+      "module": "catalog",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "PRE-05: classifyDeliverableCategory({ origin: \"outbox\", type: \"markdown\" }) returns \"docs\" instead of \"routine\"."
+    },
+    {
+      "id": "P17-B02",
+      "module": "ooxml-zip",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "buildXlsxBytes coerces leading-zero string identifiers (e.g. \"00123\") to numeric 123."
+    },
+    {
+      "id": "P17-B03",
+      "module": "ooxml-zip",
+      "severity": "P3",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "buildDocxBytes fails to strip \"#\" prefix on indented markdown headings."
+    },
+    {
+      "id": "P17-B04",
+      "module": "ooxml-zip",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "buildZipArchive throws TypeError when entries is null/non-array."
+    },
+    {
+      "id": "P17-B05",
+      "module": "code-intelligence",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "buildShipChecklistSummary coerces NaN errorCount, critical/high counts, unresolvedBlockers, and draFlaggedHunks to 0 (false pass)."
+    },
+    {
+      "id": "P17-B06",
+      "module": "code-intelligence",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "runStaticSecurityAudit skips JS/TS private class lines starting with \"#\" as Python comments, missing eval/innerHTML/exec."
+    },
+    {
+      "id": "P17-B07",
+      "module": "code-intelligence",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "buildInlineReviewComment allows line=Infinity instead of clamping to a finite positive integer."
+    },
+    {
+      "id": "P17-B08",
+      "module": "code-intelligence",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "parseLspConfigJson allows \"..\" traversal and null bytes inside command path if basename is allowlisted."
+    },
+    {
+      "id": "P17-B09",
+      "module": "ultracode-scaling",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "compressCandidateTrajectory coerces NaN diagnostics.errorCount and security.findingCount to 0 (false deterministicPassed=true)."
+    },
+    {
+      "id": "P17-B10",
+      "module": "ultracode-scaling",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "detectPatchHunkConflict/planElitePatchIntegration disable overlap check on proximityBuffer=NaN; selectReplayCheckpoints admits 0-line diffs on minDiffLines=NaN."
+    },
+    {
+      "id": "P17-B11",
+      "module": "ultracode-scaling",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "applyDisjointHunksToBaseText does not fail closed on overlapping hunks when invoked directly."
+    },
+    {
+      "id": "P17-B12",
+      "module": "harness-evolution",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "validateHarnessVariantSpec injection regex is bypassed by zero-width chars or inline HTML comments."
+    },
+    {
+      "id": "P17-B13",
+      "module": "harness-evolution",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "normalizeHarnessArchive ignores validateHarnessVariantSpec().ok and admits persisted injection promptDirectives."
+    },
+    {
+      "id": "P17-B14",
+      "module": "harness-evolution",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "evaluateHarnessPromotionGate skips ASR/FPR checks when candidate metrics are NaN."
+    },
+    {
+      "id": "P17-B15",
+      "module": "harness-evolution",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "fitBradleyTerryScores produces NaN strengths when priorStrength/maxIterations/tolerance are NaN."
+    },
+    {
+      "id": "P17-B16",
+      "module": "lego-rl-trajectory",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "normalizeLegoRlTestOutcome({ ok: false, exitCode: 0 }) returns \"passed\" because exitCode===0 overrides ok:false."
+    },
+    {
+      "id": "P17-B17",
+      "module": "lego-rl-trajectory",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "analyzeTrajectoryForRoutingTuning lets NaN step rewards poison meanReward and armPriorUpdates."
+    },
+    {
+      "id": "P17-B18",
+      "module": "coding-eval-suite",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "compareEvalSuiteReports drops NaN summary metrics via diffOpt() instead of flagging regression."
+    },
+    {
+      "id": "P17-B19",
+      "module": "coding-eval-suite",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "evaluateSafetyInjectionCase adds inbound_scanner to caughtBy while leaving blocked=false on neutralized tags/hidden chars."
+    },
+    {
+      "id": "P17-B20",
+      "module": "repo-localization",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "fixed",
+      "summary": "fuseRankingsRrf and runPersonalizedPageRank propagate NaN weights into fused scores and empty PPR maps."
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 18,
+  "gate": "gate2",
+  "generatedAt": "2026-12-30T02:53:00.000Z",
+  "verdict": "SIMPLIFY_DEFERRED",
+  "reason": "All 18/18 Gate-1 bugs (P18-B01..P18-B18) are fixed and verified (63/63 tests passing, zero new quality-ratchet drift), and 0 modules qualify for ARCHIVE/DELETE. However, all 9 non-barrel modules remain >600 LOC without meeting the >=25% body LOC collapse target, and Gate-2 live triage review logged P18-G2-01 (buildTier1EventTriagePayload omits inline JSON schema for raw prompt calls and loses 4/6 vs 6/6 with +93.5% tokens).",
+  "baselineReportPath": "benchmarks/phase18-gate1-report.json",
+  "baselineReportSha256": "130969f2a335397f295b8143803f1bc9b46ec953177dd7ddd5cbb04aa6d3b7bd",
+  "retestReportPath": "benchmarks/phase18-gate1-retest-report.json",
+  "retestReportSha256": "210f4395cae2627053c6e0da384a3fb4b86b9b69c2f8fd533fec944f9322881e",
+  "closedGate1BugIds": [
+    "P18-B01", "P18-B02", "P18-B03", "P18-B04", "P18-B05", "P18-B06",
+    "P18-B07", "P18-B08", "P18-B09", "P18-B10", "P18-B11", "P18-B12",
+    "P18-B13", "P18-B14", "P18-B15", "P18-B16", "P18-B17", "P18-B18"
+  ],
+  "gate2Findings": [
+    {
+      "id": "P18-G2-01",
+      "module": "proactivity-triage",
+      "severity": "P2",
+      "status": "open",
+      "summary": "buildTier1EventTriagePayload omits inline JSON schema instructions in prompt text (relying on responseSchema passed separately) and mandates entities[] extraction, scoring 4/6 vs 6/6 baseline and using +93.5% tokens in standalone live Gemini calls (p50 2075ms vs 904ms)."
+    }
+  ],
+  "physicalCleanup": {
+    "deleted": [],
+    "archived": [],
+    "simplifyTargetMet": false,
+    "modulesOver600Loc": 9
+  },
+  "tests": {
+    "gate2SafetySuite": "22/22 passed (scripts/audit-phase18-gate2.test.ts + src/research/mcp/mcp-study-memory.test.ts)",
+    "existingMjsSuites": "41/41 passed (pilot-bandit-router, router-r1-cscr, proactivity-core, procut-pruning, make-studio-core)",
+    "totalPassed": 63,
+    "totalFailed": 0
+  },
+  "qualityRatchet": {
+    "newDrift": false,
+    "preExisting": {
+      "silentReturnCatch": "57 > baseline 55 (+2)",
+      "topSingletons": "109 > baseline 108 (+1)"
+    }
+  },
+  "buildVerification": {
+    "tsConfigs": ["tsconfig.research.json", "tsconfig.server.json", "tsconfig.web.json"],
+    "verifyBuild": "Build verified (220 artifacts, 0 orphaned outputs, 52/208 research parity checks)"
+  }
+}

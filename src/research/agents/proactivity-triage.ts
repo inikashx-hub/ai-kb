@@ -371,12 +371,12 @@ export function encodeEventSignalAtom(event: any = {}, { nowMs = Date.now() }: a
   const status = String(meta.status || '').trim().toLowerCase();
 
   const isNegatedExamNotice =
-    /\b(?:exam\s+(?:date|update|schedule)\s+(?:nahi|nahin|not|unchanged|same)|koi\s+(?:official\s+)?exam\s+update\s+nahi)\b/i.test(fullText);
+    /\b(?:no\s+(?:official\s+)?(?:exam|admit\s+card|deadline|date|result)(?:\s+(?:update|change|release[d]?|extension|announced|notice))?|exam\s+(?:date|update|schedule|postponed?|cancel(?:l?ed|ed)?)\s+(?:nahi|nahin|not|unchanged|same)|(?:admit\s+card|result|scorecard|update|notice)\s+(?:abhi\s+)?(?:nahi|nahin)\s*(?:aaya|hua|hai|released)?|koi\s+(?:official\s+)?exam\s+update\s+nahi|not\s+(?:cancel(?:l?ed|ed)?|postponed?|rescheduled?))\b/i.test(fullText);
 
   let verb = 'observed';
-  if (status === 'cancelled' || /\b(cancell?ed|canceled|removed|deleted|revoked)\b/i.test(fullText)) {
+  if (status === 'cancelled' || (!isNegatedExamNotice && /\b(cancell?ed|canceled|removed|deleted|revoked)\b/i.test(fullText))) {
     verb = 'cancelled';
-  } else if (/\b(reschedul\w*|postpon\w*|shifted|delayed)\b/i.test(fullText)) {
+  } else if (!isNegatedExamNotice && /\b(reschedul\w*|postpon\w*|shifted|delayed)\b/i.test(fullText)) {
     verb = 'rescheduled';
   } else if (ev.urgency === 'urgent' || (!isNegatedExamNotice && /\b(admit\s+card|exam\s+date|cutoff|result|scorecard|interview|deadline|urgent|warning)\b/i.test(fullText))) {
     verb = 'alerted';
@@ -504,7 +504,9 @@ export function evaluateZeroLlmWakeGate({
   const ev = event && typeof event === 'object' ? event : {};
   const atom = signalAtom || encodeEventSignalAtom(ev, { nowMs });
   const cal = normalizeProactivityCalibration(calibration);
-  const hay = `${ev.title || ''} ${ev.summary || ''} ${ev.subject || ''} ${ev.sourceId || ''} ${ev.slotId || ''} ${(Array.isArray(ev.topicTags) ? ev.topicTags.join(' ') : '')}`.trim();
+  const hay = `${ev.title || ''} ${ev.summary || ''} ${ev.subject || ''} ${ev.sourceId || ''} ${ev.slotId || ''} ${(Array.isArray(ev.topicTags) ? ev.topicTags.join(' ') : '')}`
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .trim();
   const hayLower = hay.toLowerCase();
   const tokenSet = new Set<string>(atom.tokens || []);
 
@@ -565,7 +567,7 @@ export function evaluateZeroLlmWakeGate({
     const label = String(typeof ent === 'string' ? ent : (ent?.label || ent?.name || '')).trim();
     const key = String(typeof ent === 'string' ? ent : (ent?.key || ent?.entity_key || label)).trim();
     const salience = Number(ent?.salience ?? 0.7);
-    if (!label || salience < 0.45) continue;
+    if (!label || !Number.isFinite(salience) || salience < 0.45) continue;
     const labelLower = label.toLowerCase();
     const entTokens = extractGateTokens(label, 8);
     const directSubstr = labelLower.length >= 4 && hayLower.includes(labelLower);
@@ -604,10 +606,12 @@ export function evaluateZeroLlmWakeGate({
     triggerReasons.push('explicit_auto_triage');
   }
 
+  const isNegatedExamNotice =
+    /\b(?:no\s+(?:official\s+)?(?:exam|admit\s+card|deadline|date|result)(?:\s+(?:update|change|release[d]?|extension|announced|notice))?|exam\s+(?:date|update|schedule|postponed?|cancel(?:l?ed|ed)?)\s+(?:nahi|nahin|not|unchanged|same)|(?:admit\s+card|result|scorecard|update|notice)\s+(?:abhi\s+)?(?:nahi|nahin)\s*(?:aaya|hua|hai|released)?|koi\s+(?:official\s+)?exam\s+update\s+nahi|not\s+(?:cancel(?:l?ed|ed)?|postponed?|rescheduled?))\b/i.test(hay);
   const isUrgentOrExam =
     ev.urgency === 'urgent' ||
     Boolean(ev.payloadMeta?.isExamAlert) ||
-    EXAM_OR_CRITICAL_SIGNAL_RE.test(hay);
+    (!isNegatedExamNotice && EXAM_OR_CRITICAL_SIGNAL_RE.test(hay));
   if (isUrgentOrExam) {
     if (ev.urgency === 'urgent' || Boolean(ev.payloadMeta?.isExamAlert)) {
       matchedAnchors.push('urgent_signal');

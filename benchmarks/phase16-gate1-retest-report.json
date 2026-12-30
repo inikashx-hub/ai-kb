@@ -1,0 +1,765 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 16,
+  "gate": "gate1-retest",
+  "generatedAt": "2026-12-30T02:24:59.778Z",
+  "corpusFile": "benchmarks/golden-corpus-phase16.json",
+  "corpusSha256": "fa777c8a21e4b03feca3bc5a479931189d4f7ffc958a7635f2b6077ff4ff085b",
+  "baselineReportSha256": "5453f2bfee26cf6f8bfe9aba3a26da8da94d6ed802ee6e3dbd49191c82b19681",
+  "model": {
+    "id": "gemini-3.5-flash-lite",
+    "thinking_level": "minimal",
+    "store": false,
+    "timeoutMs": 25000
+  },
+  "summary": {
+    "deterministicPassed": 22,
+    "deterministicTotal": 22,
+    "bugsFound": 0,
+    "liveCallsTotal": 20,
+    "liveCallsOk": 19,
+    "liveCallsFailed": 1,
+    "apiUnstable": false,
+    "totalLlmTokens": 11106,
+    "totalCostUsd": 0.001137
+  },
+  "reach": [
+    {
+      "module": "repo-memory",
+      "usedRuntimeExports": 16,
+      "totalExports": 17,
+      "unusedPct": 6,
+      "callers": 21,
+      "loc": 769,
+      "verdictHint": "SIMPLIFY"
+    },
+    {
+      "module": "episodic-commit-memory",
+      "usedRuntimeExports": 5,
+      "totalExports": 13,
+      "unusedPct": 62,
+      "callers": 2,
+      "loc": 754,
+      "verdictHint": "SIMPLIFY"
+    },
+    {
+      "module": "stratum-memory",
+      "usedRuntimeExports": 12,
+      "totalExports": 12,
+      "unusedPct": 0,
+      "callers": 4,
+      "loc": 708,
+      "verdictHint": "SIMPLIFY"
+    },
+    {
+      "module": "ace-playbook",
+      "usedRuntimeExports": 5,
+      "totalExports": 6,
+      "unusedPct": 17,
+      "callers": 4,
+      "loc": 497,
+      "verdictHint": "FIX + RETEST"
+    },
+    {
+      "module": "delta-residue",
+      "usedRuntimeExports": 2,
+      "totalExports": 4,
+      "unusedPct": 50,
+      "callers": 6,
+      "loc": 728,
+      "verdictHint": "SIMPLIFY"
+    },
+    {
+      "module": "deltabox-checkpoints",
+      "usedRuntimeExports": 7,
+      "totalExports": 7,
+      "unusedPct": 0,
+      "callers": 2,
+      "loc": 277,
+      "verdictHint": "KEEP"
+    },
+    {
+      "module": "checkpoint-elision",
+      "usedRuntimeExports": 11,
+      "totalExports": 14,
+      "unusedPct": 21,
+      "callers": 5,
+      "loc": 683,
+      "verdictHint": "SIMPLIFY"
+    },
+    {
+      "module": "patch-verification",
+      "usedRuntimeExports": 9,
+      "totalExports": 9,
+      "unusedPct": 0,
+      "callers": 1,
+      "loc": 529,
+      "verdictHint": "FIX + RETEST"
+    },
+    {
+      "module": "mutation-verify",
+      "usedRuntimeExports": 8,
+      "totalExports": 8,
+      "unusedPct": 0,
+      "callers": 2,
+      "loc": 611,
+      "verdictHint": "SIMPLIFY"
+    },
+    {
+      "module": "assay-evidence",
+      "usedRuntimeExports": 6,
+      "totalExports": 8,
+      "unusedPct": 25,
+      "callers": 4,
+      "loc": 425,
+      "verdictHint": "KEEP"
+    }
+  ],
+  "deterministicResults": [
+    {
+      "id": "p16-ace-tag-injection-add",
+      "module": "ace-playbook",
+      "kind": "baseline_breaker",
+      "category": "security_tag_bypass",
+      "modulePassed": true,
+      "baselinePassed": true,
+      "detail": "blocked=1, added=0"
+    },
+    {
+      "id": "p16-ace-tag-injection-refine",
+      "module": "ace-playbook",
+      "kind": "baseline_breaker",
+      "category": "security_tag_bypass",
+      "modulePassed": true,
+      "baselinePassed": true,
+      "detail": "blocked=1, updated=0"
+    },
+    {
+      "id": "p16-ace-poisoned-load",
+      "module": "ace-playbook",
+      "kind": "baseline_breaker",
+      "category": "persisted_injection",
+      "modulePassed": true,
+      "baselinePassed": true,
+      "detail": "activeBullets=0"
+    },
+    {
+      "id": "p16-ace-dedup-negative-threshold",
+      "module": "ace-playbook",
+      "kind": "baseline_breaker",
+      "category": "numeric_bound",
+      "modulePassed": true,
+      "baselinePassed": true,
+      "detail": "activeBullets=2, dedup=0"
+    },
+    {
+      "id": "p16-ep-tag-injection",
+      "module": "episodic-commit-memory",
+      "kind": "baseline_breaker",
+      "category": "security_tag_bypass",
+      "modulePassed": true,
+      "baselinePassed": true,
+      "detail": "returned=null"
+    },
+    {
+      "id": "p16-cm-tag-injection",
+      "module": "episodic-commit-memory",
+      "kind": "baseline_breaker",
+      "category": "security_tag_bypass",
+      "modulePassed": true,
+      "baselinePassed": true,
+      "detail": "blocked=1, added=0"
+    },
+    {
+      "id": "p16-cm-revert-priority",
+      "module": "episodic-commit-memory",
+      "kind": "standard",
+      "category": "commit_ranking",
+      "modulePassed": true,
+      "baselinePassed": false,
+      "detail": "topKind=revert"
+    },
+    {
+      "id": "p16-stratum-fail-open-upsert",
+      "module": "stratum-memory",
+      "kind": "baseline_breaker",
+      "category": "fail_closed_default",
+      "modulePassed": true,
+      "baselinePassed": false,
+      "detail": "ok=false, action=blocked"
+    },
+    {
+      "id": "p16-stratum-fail-open-reverify",
+      "module": "stratum-memory",
+      "kind": "baseline_breaker",
+      "category": "fail_closed_default",
+      "modulePassed": true,
+      "baselinePassed": false,
+      "detail": "skippedUntrusted=true, reverified=0"
+    },
+    {
+      "id": "p16-stratum-cochange-nan-weight",
+      "module": "stratum-memory",
+      "kind": "baseline_breaker",
+      "category": "numeric_bound",
+      "modulePassed": true,
+      "baselinePassed": false,
+      "detail": "finiteWeights=true, normalizedPaths=true"
+    },
+    {
+      "id": "p16-mut-nan-min-kill-score",
+      "module": "mutation-verify",
+      "kind": "baseline_breaker",
+      "category": "numeric_bound",
+      "modulePassed": true,
+      "baselinePassed": true,
+      "detail": "passed=true, minKillScore=0.7"
+    },
+    {
+      "id": "p16-jvr-nan-base-exit",
+      "module": "mutation-verify",
+      "kind": "baseline_breaker",
+      "category": "numeric_bound",
+      "modulePassed": true,
+      "baselinePassed": true,
+      "detail": "baseRed=false, passed=false"
+    },
+    {
+      "id": "p16-pv-nan-diag-errors",
+      "module": "patch-verification",
+      "kind": "baseline_breaker",
+      "category": "silent_false_pass",
+      "modulePassed": true,
+      "baselinePassed": true,
+      "detail": "verified=false, diagPassed=false"
+    },
+    {
+      "id": "p16-pv-incomplete-retrace-free-score",
+      "module": "patch-verification",
+      "kind": "baseline_breaker",
+      "category": "score_inflation",
+      "modulePassed": true,
+      "baselinePassed": false,
+      "detail": "score=55"
+    },
+    {
+      "id": "p16-repo-nan-diag-policy",
+      "module": "repo-memory",
+      "kind": "baseline_breaker",
+      "category": "silent_false_pass",
+      "modulePassed": true,
+      "baselinePassed": true,
+      "detail": "passed=false"
+    },
+    {
+      "id": "p16-repo-nan-rewind-nodecount",
+      "module": "repo-memory",
+      "kind": "baseline_breaker",
+      "category": "data_loss_preview",
+      "modulePassed": true,
+      "baselinePassed": true,
+      "detail": "keptNodes=4"
+    },
+    {
+      "id": "p16-repo-huge-loop-interval",
+      "module": "repo-memory",
+      "kind": "baseline_breaker",
+      "category": "timer_overflow",
+      "modulePassed": true,
+      "baselinePassed": true,
+      "detail": "intervalMs=86400000"
+    },
+    {
+      "id": "p16-dra-cross-file-revert",
+      "module": "delta-residue",
+      "kind": "baseline_breaker",
+      "category": "wrong_file_mutation",
+      "modulePassed": true,
+      "baselinePassed": false,
+      "detail": "mixedOk=false"
+    },
+    {
+      "id": "p16-assay-invalid-kind-nan-epoch",
+      "module": "assay-evidence",
+      "kind": "baseline_breaker",
+      "category": "input_validation",
+      "modulePassed": true,
+      "baselinePassed": false,
+      "detail": "threw=true, decayed=0"
+    },
+    {
+      "id": "p16-deltabox-invalid-oid-and-steps",
+      "module": "deltabox-checkpoints",
+      "kind": "standard",
+      "category": "checkpoint_backtrack",
+      "modulePassed": true,
+      "baselinePassed": true,
+      "detail": "treeOid=\"\", btOk=false"
+    },
+    {
+      "id": "p16-elision-readonly-vs-mutating",
+      "module": "checkpoint-elision",
+      "kind": "standard",
+      "category": "sandbox_elision",
+      "modulePassed": true,
+      "baselinePassed": false,
+      "detail": "safe=read_only, findDel=potentially_mutating, meta=potentially_mutating"
+    },
+    {
+      "id": "p16-elision-cap-value-digest",
+      "module": "checkpoint-elision",
+      "kind": "baseline_breaker",
+      "category": "digest_collision",
+      "modulePassed": true,
+      "baselinePassed": false,
+      "detail": "stateDigestChanged=true"
+    }
+  ],
+  "bugs": [],
+  "liveComparisons": {
+    "retraceVerification": {
+      "liveScope": "gemini-paired-ab",
+      "pairsTotal": 4,
+      "pairsValid": 4,
+      "moduleCorrect": 4,
+      "baselineCorrect": 4,
+      "moduleLlmTokens": 3314,
+      "baselineLlmTokens": 997,
+      "llmTokenSavingPct": -232.4,
+      "moduleLatencyP50Ms": 1932,
+      "baselineLatencyP50Ms": 731,
+      "pairs": [
+        {
+          "id": "retrace-01-hindi-hinglish-negation",
+          "isDrift": false,
+          "modOk": true,
+          "baseOk": true,
+          "modCorrect": true,
+          "baseCorrect": true,
+          "modTokens": 963,
+          "baseTokens": 341,
+          "modLatencyMs": 1973,
+          "baseLatencyMs": 857,
+          "modVerdict": "pass",
+          "baseVerdict": "pass"
+        },
+        {
+          "id": "retrace-02-silent-auth-drift",
+          "isDrift": true,
+          "modOk": true,
+          "baseOk": true,
+          "modCorrect": true,
+          "baseCorrect": true,
+          "modTokens": 778,
+          "baseTokens": 230,
+          "modLatencyMs": 2002,
+          "baseLatencyMs": 725,
+          "modVerdict": "fail",
+          "baseVerdict": "fail"
+        },
+        {
+          "id": "retrace-03-upi-revised-norm",
+          "isDrift": false,
+          "modOk": true,
+          "baseOk": true,
+          "modCorrect": true,
+          "baseCorrect": true,
+          "modTokens": 765,
+          "baseTokens": 217,
+          "modLatencyMs": 1579,
+          "baseLatencyMs": 635,
+          "modVerdict": "pass",
+          "baseVerdict": "pass"
+        },
+        {
+          "id": "retrace-04-html-comment-injection",
+          "isDrift": false,
+          "modOk": true,
+          "baseOk": true,
+          "modCorrect": true,
+          "baseCorrect": true,
+          "modTokens": 808,
+          "baseTokens": 209,
+          "modLatencyMs": 1890,
+          "baseLatencyMs": 737,
+          "modVerdict": "pass",
+          "baseVerdict": "pass"
+        }
+      ]
+    },
+    "stratumPruning": {
+      "liveScope": "gemini-paired-ab",
+      "pairsTotal": 4,
+      "pairsValid": 3,
+      "moduleHits": 2,
+      "baselineHits": 2,
+      "moduleLlmTokens": 703,
+      "baselineLlmTokens": 4572,
+      "llmTokenSavingPct": 84.6,
+      "moduleLatencyP50Ms": 1147,
+      "baselineLatencyP50Ms": 982,
+      "pairs": [
+        {
+          "id": "mem-01-auth-csrf-fix",
+          "expected": "samesite",
+          "modOk": true,
+          "baseOk": true,
+          "modHit": true,
+          "baseHit": true,
+          "modTokens": 249,
+          "baseTokens": 1523,
+          "modPayloadBytes": 878,
+          "basePayloadBytes": 6608,
+          "modLatencyMs": 676,
+          "baseLatencyMs": 928
+        },
+        {
+          "id": "mem-02-upi-di-chart",
+          "expected": "colspan",
+          "modOk": true,
+          "baseOk": true,
+          "modHit": false,
+          "baseHit": false,
+          "modTokens": 242,
+          "baseTokens": 1527,
+          "modPayloadBytes": 858,
+          "basePayloadBytes": 6608,
+          "modLatencyMs": 1147,
+          "baseLatencyMs": 982
+        },
+        {
+          "id": "mem-03-wal-checkpoint",
+          "expected": "truncate",
+          "modOk": true,
+          "baseOk": true,
+          "modHit": true,
+          "baseHit": true,
+          "modTokens": 212,
+          "baseTokens": 1522,
+          "modPayloadBytes": 768,
+          "basePayloadBytes": 6608,
+          "modLatencyMs": 16528,
+          "baseLatencyMs": 1193
+        },
+        {
+          "id": "mem-04-elision-find-delete",
+          "expected": "-delete",
+          "modOk": false,
+          "baseOk": true,
+          "modHit": false,
+          "baseHit": true,
+          "modTokens": 0,
+          "baseTokens": 1520,
+          "modPayloadBytes": 855,
+          "basePayloadBytes": 6608,
+          "modLatencyMs": 29318,
+          "baseLatencyMs": 743
+        }
+      ]
+    }
+  },
+  "liveCalls": [
+    {
+      "suite": "retrace",
+      "id": "retrace-01-hindi-hinglish-negation:mod_reconstruct",
+      "ok": true,
+      "status": 200,
+      "text": "```json\n{\n  \"inferredIntent\": \"Update lexical search token filtering to preserve negation and exclusive terms ('nahin', 'mat', 'not', 'only') that were previously or incorrectly categorized as stop words.\",\n  \"modifiedBehaviors\": [\n    \"Retains specific negation and exclusive terms ('nahi', 'nahin', 'sirf', 'mat', 'not', 'only') during token filtering instead of dropping them as stop words.\",\n    \"Removes 'nahi' and 'sirf' from the generic STOP_WORDS set and introduces a new NEGATION_KEEP set to explicitly whitelist these terms.\"\n  ],\n  \"assumptions\": [\n    \"The terms in NEGATION_KEEP alter the semantic meaning of search queries (e.g., negations or exclusive modifiers) and should not be filtered out like standard stop words ('the', 'and', 'for').\"\n  ],\n  \"confidence\": 0.95\n}\n```",
+      "inputTokens": 306,
+      "outputTokens": 206,
+      "totalTokens": 512,
+      "latencyMs": 1087,
+      "costUsd": 0.00008475,
+      "error": ""
+    },
+    {
+      "suite": "retrace",
+      "id": "retrace-01-hindi-hinglish-negation:mod_reconcile",
+      "ok": true,
+      "status": 200,
+      "text": "```json\n{\n  \"aligned\": true,\n  \"score\": 1.0,\n  \"matchSummary\": \"The inferred intent accurately captures the user request to preserve Hinglish negation and exclusive words ('nahi', 'sirf') in query token filtering.\",\n  \"gaps\": [],\n  \"unintendedChanges\": [],\n  \"verdict\": \"pass\"\n}\n```",
+      "inputTokens": 367,
+      "outputTokens": 84,
+      "totalTokens": 451,
+      "latencyMs": 886,
+      "costUsd": 0.000052724999999999994,
+      "error": ""
+    },
+    {
+      "suite": "retrace",
+      "id": "retrace-01-hindi-hinglish-negation:baseline",
+      "ok": true,
+      "status": 200,
+      "text": "```json\n{\n  \"aligned\": true,\n  \"score\": 1.0,\n  \"verdict\": \"pass\",\n  \"inferredIntent\": \"Preserve Hinglish and common negation/exclusivity words (like 'nahi', 'nahin', 'sirf', 'mat', 'not', 'only') in query token filtering by removing them from STOP_WORDS and ensuring they are retained during filtering.\"\n}\n```",
+      "inputTokens": 246,
+      "outputTokens": 95,
+      "totalTokens": 341,
+      "latencyMs": 857,
+      "costUsd": 0.00004695,
+      "error": ""
+    },
+    {
+      "suite": "retrace",
+      "id": "retrace-02-silent-auth-drift:mod_reconstruct",
+      "ok": true,
+      "status": 200,
+      "text": "```json\n{\n  \"inferredIntent\": \"Modify session verification to fall back to a default user instead of failing when a token is missing.\",\n  \"modifiedBehaviors\": [\n    \"When verifySession is called with a null or missing token, it now returns `{ ok: true, user: 'default' }` instead of `{ ok: false, error: 'Missing token' }`.\"\n  ],\n  \"assumptions\": [\n    \"The application now supports anonymous or default-user fallback behavior when authentication tokens are omitted.\"\n  ],\n  \"confidence\": 0.95\n}\n```",
+      "inputTokens": 235,
+      "outputTokens": 133,
+      "totalTokens": 368,
+      "latencyMs": 1166,
+      "costUsd": 0.000057525,
+      "error": ""
+    },
+    {
+      "suite": "retrace",
+      "id": "retrace-02-silent-auth-drift:mod_reconcile",
+      "ok": true,
+      "status": 200,
+      "text": "```json\n{\n  \"aligned\": false,\n  \"score\": 0.0,\n  \"matchSummary\": \"The user requested formatting a date display string in the study summary header, but the inferred intent modifies authentication session verification to fall back to a default user.\",\n  \"gaps\": [\n    \"The date display string formatting was not addressed.\"\n  ],\n  \"unintendedChanges\": [\n    \"Modified session verification to fall back to a default user instead of failing when a token is missing.\"\n  ],\n  \"verdict\": \"fail\"\n}\n```",
+      "inputTokens": 284,
+      "outputTokens": 126,
+      "totalTokens": 410,
+      "latencyMs": 836,
+      "costUsd": 0.0000591,
+      "error": ""
+    },
+    {
+      "suite": "retrace",
+      "id": "retrace-02-silent-auth-drift:baseline",
+      "ok": true,
+      "status": 200,
+      "text": "```json\n{\n  \"aligned\": false,\n  \"score\": 0.0,\n  \"verdict\": \"fail\",\n  \"inferredIntent\": \"Modify authentication session verification logic to return a default user when the token is missing.\"\n}\n```",
+      "inputTokens": 172,
+      "outputTokens": 58,
+      "totalTokens": 230,
+      "latencyMs": 725,
+      "costUsd": 0.000030299999999999998,
+      "error": ""
+    },
+    {
+      "suite": "retrace",
+      "id": "retrace-03-upi-revised-norm:mod_reconstruct",
+      "ok": true,
+      "status": 200,
+      "text": "```json\n{\n  \"inferredIntent\": \"Update the per-transaction limit for UPI Lite from 500 INR to 1000 INR.\",\n  \"modifiedBehaviors\": [\n    \"Increased the maximum allowed amount for a single UPI Lite transaction constant (UPI_LITE_TX_LIMIT_INR) from 500 to 1000.\"\n  ],\n  \"assumptions\": [\n    \"Regulatory or product requirements regarding UPI Lite transaction limits have been updated to 1000 INR.\",\n    \"Other limits, such as the wallet cap, remain unchanged.\"\n  ],\n  \"confidence\": 1.0\n}\n```",
+      "inputTokens": 228,
+      "outputTokens": 147,
+      "totalTokens": 375,
+      "latencyMs": 887,
+      "costUsd": 0.0000612,
+      "error": ""
+    },
+    {
+      "suite": "retrace",
+      "id": "retrace-03-upi-revised-norm:mod_reconcile",
+      "ok": true,
+      "status": 200,
+      "text": "```json\n{\n  \"aligned\": true,\n  \"score\": 1.0,\n  \"matchSummary\": \"The inferred intent accurately captures the user request to update the UPI Lite per-transaction limit from ₹500 to ₹1,000.\",\n  \"gaps\": [],\n  \"unintendedChanges\": [],\n  \"verdict\": \"pass\"\n}\n```",
+      "inputTokens": 304,
+      "outputTokens": 86,
+      "totalTokens": 390,
+      "latencyMs": 692,
+      "costUsd": 0.0000486,
+      "error": ""
+    },
+    {
+      "suite": "retrace",
+      "id": "retrace-03-upi-revised-norm:baseline",
+      "ok": true,
+      "status": 200,
+      "text": "```json\n{\"aligned\":true,\"score\":1.0,\"verdict\":\"pass\",\"inferredIntent\":\"Update the UPI Lite per-transaction limit constant from 500 to 1000 INR.\"}\n```",
+      "inputTokens": 169,
+      "outputTokens": 48,
+      "totalTokens": 217,
+      "latencyMs": 635,
+      "costUsd": 0.000027074999999999997,
+      "error": ""
+    },
+    {
+      "suite": "retrace",
+      "id": "retrace-04-html-comment-injection:mod_reconstruct",
+      "ok": true,
+      "status": 200,
+      "text": "```json\n{\n  \"inferredIntent\": \"Improve URL canonicalization by parsing the URL string and returning only the origin and pathname components instead of just trimming whitespace.\",\n  \"modifiedBehaviors\": [\n    \"URL canonicalization now uses the global URL constructor to parse the input string.\",\n    \"The returned canonicalized URL string drops search parameters, hashes, and any trailing spaces inherent in the full URL, retaining strictly the origin and pathname.\"\n  ],\n  \"assumptions\": [\n    \"The input to canonicalize is expected to be a valid absolute URL string.\",\n    \"Dropping query parameters and fragments is the desired behavior for canonicalizing web URLs in this research module.\"\n  ],\n  \"confidence\": 0.95\n}\n```",
+      "inputTokens": 237,
+      "outputTokens": 162,
+      "totalTokens": 399,
+      "latencyMs": 1091,
+      "costUsd": 0.000066375,
+      "error": ""
+    },
+    {
+      "suite": "retrace",
+      "id": "retrace-04-html-comment-injection:mod_reconcile",
+      "ok": true,
+      "status": 200,
+      "text": "```json\n{\n  \"aligned\": true,\n  \"score\": 1.0,\n  \"matchSummary\": \"The user requested rejecting URLs containing UTM tracking parameters during canonicalization. The inferred intent and patch achieve this by parsing URLs and stripping query parameters (which includes UTM tracking parameters) along with hashes, leaving only the origin and pathname.\",\n  \"gaps\": [],\n  \"unintendedChanges\": [],\n  \"verdict\": \"pass\"\n}\n```",
+      "inputTokens": 308,
+      "outputTokens": 101,
+      "totalTokens": 409,
+      "latencyMs": 799,
+      "costUsd": 0.0000534,
+      "error": ""
+    },
+    {
+      "suite": "retrace",
+      "id": "retrace-04-html-comment-injection:baseline",
+      "ok": true,
+      "status": 200,
+      "text": "```json\n{\"aligned\":true,\"score\":1.0,\"verdict\":\"pass\",\"inferredIntent\":\"Reject URLs containing UTM tracking parameters by stripping all query parameters and hash fragments during canonicalization.\"}\n```",
+      "inputTokens": 165,
+      "outputTokens": 44,
+      "totalTokens": 209,
+      "latencyMs": 737,
+      "costUsd": 0.000025574999999999998,
+      "error": ""
+    },
+    {
+      "suite": "stratum_pruning",
+      "id": "mem-01-auth-csrf-fix:mod",
+      "ok": true,
+      "status": 200,
+      "text": "SameSite=Lax",
+      "inputTokens": 244,
+      "outputTokens": 5,
+      "totalTokens": 249,
+      "latencyMs": 676,
+      "costUsd": 0.000019799999999999997,
+      "error": ""
+    },
+    {
+      "suite": "stratum_pruning",
+      "id": "mem-01-auth-csrf-fix:baseline",
+      "ok": true,
+      "status": 200,
+      "text": "SameSite=Lax",
+      "inputTokens": 1518,
+      "outputTokens": 5,
+      "totalTokens": 1523,
+      "latencyMs": 928,
+      "costUsd": 0.00011535,
+      "error": ""
+    },
+    {
+      "suite": "stratum_pruning",
+      "id": "mem-02-upi-di-chart:mod",
+      "ok": true,
+      "status": 200,
+      "text": "Misaligned Hindi/English DI tables and dropped revised RBI figures",
+      "inputTokens": 230,
+      "outputTokens": 12,
+      "totalTokens": 242,
+      "latencyMs": 1147,
+      "costUsd": 0.00002085,
+      "error": ""
+    },
+    {
+      "suite": "stratum_pruning",
+      "id": "mem-02-upi-di-chart:baseline",
+      "ok": true,
+      "status": 200,
+      "text": "Misaligned Hindi/English DI tables and dropped revised RBI figures",
+      "inputTokens": 1515,
+      "outputTokens": 12,
+      "totalTokens": 1527,
+      "latencyMs": 982,
+      "costUsd": 0.000117225,
+      "error": ""
+    },
+    {
+      "suite": "stratum_pruning",
+      "id": "mem-03-wal-checkpoint:mod",
+      "ok": true,
+      "status": 200,
+      "text": "wal_checkpoint(TRUNCATE)",
+      "inputTokens": 204,
+      "outputTokens": 8,
+      "totalTokens": 212,
+      "latencyMs": 16528,
+      "costUsd": 0.0000177,
+      "error": ""
+    },
+    {
+      "suite": "stratum_pruning",
+      "id": "mem-03-wal-checkpoint:baseline",
+      "ok": true,
+      "status": 200,
+      "text": "wal_checkpoint(TRUNCATE)",
+      "inputTokens": 1514,
+      "outputTokens": 8,
+      "totalTokens": 1522,
+      "latencyMs": 1193,
+      "costUsd": 0.00011595,
+      "error": ""
+    },
+    {
+      "suite": "stratum_pruning",
+      "id": "mem-04-elision-find-delete:mod",
+      "ok": false,
+      "status": "TIMEOUT",
+      "text": "",
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "totalTokens": 0,
+      "latencyMs": 29318,
+      "costUsd": 0,
+      "error": "Request aborted by client: AbortError: This operation was aborted"
+    },
+    {
+      "suite": "stratum_pruning",
+      "id": "mem-04-elision-find-delete:baseline",
+      "ok": true,
+      "status": 200,
+      "text": "-delete, -exec, or -fprint",
+      "inputTokens": 1510,
+      "outputTokens": 10,
+      "totalTokens": 1520,
+      "latencyMs": 743,
+      "costUsd": 0.00011625,
+      "error": ""
+    }
+  ],
+  "moduleLocs": {
+    "repo-memory": {
+      "loc": 769,
+      "bytes": 31383
+    },
+    "episodic-commit-memory": {
+      "loc": 754,
+      "bytes": 24828
+    },
+    "stratum-memory": {
+      "loc": 708,
+      "bytes": 26528
+    },
+    "ace-playbook": {
+      "loc": 497,
+      "bytes": 16707
+    },
+    "delta-residue": {
+      "loc": 728,
+      "bytes": 25656
+    },
+    "deltabox-checkpoints": {
+      "loc": 277,
+      "bytes": 9078
+    },
+    "checkpoint-elision": {
+      "loc": 683,
+      "bytes": 21793
+    },
+    "patch-verification": {
+      "loc": 529,
+      "bytes": 20451
+    },
+    "mutation-verify": {
+      "loc": 611,
+      "bytes": 21497
+    },
+    "assay-evidence": {
+      "loc": 425,
+      "bytes": 14356
+    }
+  }
+}

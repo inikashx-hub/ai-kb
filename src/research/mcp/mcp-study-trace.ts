@@ -869,6 +869,7 @@ export function interpolateTraceFrame(
   const numericKeys = new Set<string>();
   const numericBounds: Record<string, { min: number; max: number }> = {};
   for (const snap of snapshots) {
+    if (!snap || !snap.state || typeof snap.state !== 'object') continue;
     for (const [k, v] of Object.entries(snap.state)) {
       if (typeof v === 'number' && Number.isFinite(v)) {
         numericKeys.add(k);
@@ -882,11 +883,16 @@ export function interpolateTraceFrame(
     }
   }
 
+  const fromState = fromSnap && fromSnap.state && typeof fromSnap.state === 'object' ? fromSnap.state : {};
+  const toState = toSnap && toSnap.state && typeof toSnap.state === 'object' ? toSnap.state : {};
+  const activeState = activeSnapshot && activeSnapshot.state && typeof activeSnapshot.state === 'object' ? activeSnapshot.state : {};
   const numericState: Record<string, number> = {};
-  const displayState: Record<string, StudyTraceScalar> = { ...activeSnapshot.state };
+  const displayState: Record<string, StudyTraceScalar> = { ...activeState };
   for (const k of numericKeys) {
-    const a = typeof fromSnap.state[k] === 'number' ? (fromSnap.state[k] as number) : 0;
-    const b = typeof toSnap.state[k] === 'number' ? (toSnap.state[k] as number) : a;
+    const rawA = fromState[k];
+    const rawB = toState[k];
+    const a = typeof rawA === 'number' && Number.isFinite(rawA) ? rawA : 0;
+    const b = typeof rawB === 'number' && Number.isFinite(rawB) ? rawB : a;
     const lerped = roundNum(a + (b - a) * alpha, 2);
     numericState[k] = lerped;
     displayState[k] = lerped;

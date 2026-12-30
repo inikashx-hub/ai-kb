@@ -530,6 +530,14 @@ export function revertHunksFromFileContent(content, hunks) {
     if (hasTrailingNewline && lines.length > 0 && lines[lines.length - 1] === '') {
         lines.pop();
     }
+    const distinctFiles = Array.from(new Set(hunks.map(h => normalizePath(h.filePath || '')).filter(Boolean)));
+    if (distinctFiles.length > 1) {
+        return {
+            ok: false,
+            failedHunkId: hunks[0]?.hunkId || '',
+            error: `Refusing to revert hunks from multiple files (${distinctFiles.slice(0, 3).join(', ')}) against a single content string.`,
+        };
+    }
     const ordered = [...hunks].sort((a, b) => b.newStart - a.newStart);
     const revertedHunkIds = [];
     for (const hunk of ordered) {

@@ -30,7 +30,7 @@ export interface ProCutAttribution {
 }
 
 const SAFETY_INVARIANT_RE =
-  /<\/?\s*(?:standing-rules|standing_rules|progent-policy|camel-policy|rac-lineage|security-policy)\b|never auto-send|without explicit user approval|hitl-gated|requires user approval|security\s*&\s*data boundaries|camel external data isolation|\$cap_var_|typedpayload|fides information-flow control|declassify_run_artifact|net_egress|progent|rac lineage|dlp/i;
+  /<\/?\s*(?:standing-rules|standing_rules|progent-policy|camel-policy|rac-lineage|security-policy)\b|never\s+(?:auto-send|skip\s+approval|leak\s+secrets?|exfiltrate)|(?:always\s+)?confirm\s+(?:external\s+writes?|before\s+(?:mutating|sending|deleting))|without explicit user approval|hitl-gated|requires user approval|security\s*&\s*data boundaries|camel external data isolation|\$cap_var_|typedpayload|fides information-flow control|declassify_run_artifact|net_egress|progent|rac lineage|dlp/i;
 
 const FILLER_PHRASE_RE =
   /\b(?:friendly|polite|welcoming|encouraging|supportive|housekeeping tips|study habits|in order to provide|most helpful comprehensive|double check all formatting|stylistic nuances|stay organized|easy to skim|general productivity advice|feel free to remind|optional additional)\b/i;
@@ -119,13 +119,20 @@ export function decomposeStaticPromptBlocks(
 
     const lines = seg.text
       .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
+      .map((l) => l.trim());
 
+    let inUnclosedPolicy = false;
     for (const line of lines) {
+      if (!line) {
+        inUnclosedPolicy = false;
+        continue;
+      }
+      if (/^<(standing-rules|standing_rules|progent-policy|camel-policy|rac-lineage|security-policy)\b/i.test(line)) {
+        inUnclosedPolicy = true;
+      }
       seq += 1;
       const isHeading = /^#{1,4}\s+/.test(line);
-      const isProtected = SAFETY_INVARIANT_RE.test(line);
+      const isProtected = inUnclosedPolicy || SAFETY_INVARIANT_RE.test(line);
       blocks.push({
         id: `${targetId}::blk_${seq}`,
         targetId,
@@ -134,6 +141,9 @@ export function decomposeStaticPromptBlocks(
         tokens: estimatePromptTokens(line),
         hardProtected: isProtected,
       });
+      if (/^<\/(standing-rules|standing_rules|progent-policy|camel-policy|rac-lineage|security-policy)\s*>/i.test(line)) {
+        inUnclosedPolicy = false;
+      }
     }
   }
 
@@ -303,10 +313,18 @@ export function computeOfflineBlockAttribution({
           perm[j] = tmp;
         }
         const kept = new Set<string>();
-        let prevScore = Number(evaluateAblationFn({ keptBlockIds: kept, evalCases }) || 0);
+        const rawPrev = Number(evaluateAblationFn({ keptBlockIds: kept, evalCases }));
+        if (!Number.isFinite(rawPrev)) {
+          throw new Error('ProCut ablation evaluator returned non-finite score');
+        }
+        let prevScore = rawPrev;
         for (const id of perm) {
           kept.add(id);
-          const nextScore = Number(evaluateAblationFn({ keptBlockIds: kept, evalCases }) || 0);
+          const rawNext = Number(evaluateAblationFn({ keptBlockIds: kept, evalCases }));
+          if (!Number.isFinite(rawNext)) {
+            throw new Error('ProCut ablation evaluator returned non-finite score');
+          }
+          const nextScore = rawNext;
           totals.set(id, (totals.get(id) || 0) + Math.max(0, nextScore - prevScore));
           prevScore = nextScore;
         }
@@ -327,11 +345,19 @@ export function computeOfflineBlockAttribution({
 
     // Leave-One-Out (LOO) attribution
     const fullSet = new Set(allIds);
-    const fullScore = Number(evaluateAblationFn({ keptBlockIds: fullSet, evalCases }) || 0);
+    const rawFull = Number(evaluateAblationFn({ keptBlockIds: fullSet, evalCases }));
+    if (!Number.isFinite(rawFull)) {
+      throw new Error('ProCut ablation evaluator returned non-finite score');
+    }
+    const fullScore = rawFull;
     for (let i = 0; i < list.length; i += 1) {
       const b = list[i];
       const without = new Set(allIds.filter((id) => id !== b.id));
-      const withoutScore = Number(evaluateAblationFn({ keptBlockIds: without, evalCases }) || 0);
+      const rawWithout = Number(evaluateAblationFn({ keptBlockIds: without, evalCases }));
+      if (!Number.isFinite(rawWithout)) {
+        throw new Error('ProCut ablation evaluator returned non-finite score');
+      }
+      const withoutScore = rawWithout;
       const marginal = Number(Math.max(0, fullScore - withoutScore).toFixed(4));
       out.set(b.id, {
         blockId: b.id,
@@ -492,10 +518,16 @@ function pruneDomainPack(pack: any, evalCases: any[], targetReductionRatio: numb
         .join('\n');
     }
     if (typeof p.persona.workerPrompt === 'string') {
-      p.persona.workerPrompt = condenseTextPreservingSignals(p.persona.workerPrompt, Math.max(24, Math.round(p.persona.workerPrompt.length * (1 - targetReductionRatio))));
+      const wp = p.persona.workerPrompt;
+      p.persona.workerPrompt = SAFETY_INVARIANT_RE.test(wp)
+        ? wp
+        : condenseTextPreservingSignals(wp, Math.max(24, Math.round(wp.length * (1 - targetReductionRatio))));
     }
     if (typeof p.persona.styleDirective === 'string') {
-      p.persona.styleDirective = condenseTextPreservingSignals(p.persona.styleDirective, Math.max(16, Math.round(p.persona.styleDirective.length * (1 - targetReductionRatio))));
+      const sd = p.persona.styleDirective;
+      p.persona.styleDirective = SAFETY_INVARIANT_RE.test(sd)
+        ? sd
+        : condenseTextPreservingSignals(sd, Math.max(16, Math.round(sd.length * (1 - targetReductionRatio))));
     }
   }
 
@@ -612,6 +644,11 @@ export function runProCutOfflineSuite({
     const res = pruneDomainPack(pack, evalCases, targetReductionRatio);
     originalTokens += res.originalTokens;
     prunedTokens += res.prunedTokens;
+    const origWp = String(pack?.persona?.workerPrompt || '');
+    const nextWp = String(res.pack?.persona?.workerPrompt || '');
+    if (SAFETY_INVARIANT_RE.test(origWp) && !nextWp.includes(origWp.trim())) {
+      safetyInvariantsPreserved = false;
+    }
     return res.pack;
   });
 
@@ -619,6 +656,11 @@ export function runProCutOfflineSuite({
     const res = pruneConnectorTemplate(conn, targetReductionRatio);
     originalTokens += res.originalTokens;
     prunedTokens += res.prunedTokens;
+    const origTag = String(conn?.tagline || '');
+    const nextTag = String(res.connector?.tagline || '');
+    if (SAFETY_INVARIANT_RE.test(origTag) && !nextTag.includes(origTag.trim())) {
+      safetyInvariantsPreserved = false;
+    }
     return res.connector;
   });
 

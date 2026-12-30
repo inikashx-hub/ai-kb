@@ -1,0 +1,23 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 15,
+  "gate": 3,
+  "timestamp": "2026-12-30T02:06:00.000Z",
+  "status": "PENDING_DOGFOOD",
+  "dependable": false,
+  "reason": "Prior legacy Gate-3 artifact ran 41 minutes after Gate 2 on the same day (2026-12-28T16:40Z -> 17:21Z) using scripted checks (dogfood-01..dogfood-04). Under aikb-3gate-audit-v1 Anti-Theater Rules, scripted assertions are NOT dogfooding; real multi-session AI-KB study/research logs are required.",
+  "blindAbJudge": {
+    "status": "NOT_RUN_UNDER_V1",
+    "note": "Legacy 3-pair blind judge output exists in prior report history; fresh verbatim wired runtime captures are required before re-running blind A/B."
+  },
+  "subtractionPass": {
+    "legacyGate1BaselineLoc": 15658,
+    "preTurnLoc": 15652,
+    "gate2PostFixLoc": 15709,
+    "gate3Loc": 15709,
+    "netDeltaFromLegacyGate1": 51,
+    "netDeltaFromPreTurn": 57,
+    "deadModulesRemoved": 0,
+    "justification": "All 10 Phase 15 modules have active non-research runtime callers. Added +57 LOC in this strict v1 pass are minimal P0/P1/P2 fixes (P15-B01..P15-B09). Real body subtraction on the 9 oversized modules remains open under SIMPLIFY_DEFERRED."
+  }
+}

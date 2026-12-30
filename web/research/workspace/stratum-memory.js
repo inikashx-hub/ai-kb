@@ -70,8 +70,12 @@ export function computeGitCoChangeEdges(logRaw, existingEdges = [], opts = {}) {
     for (const e of Array.isArray(existingEdges) ? existingEdges : []) {
         if (!e?.a || !e?.b)
             continue;
-        const [a, b] = e.a < e.b ? [e.a, e.b] : [e.b, e.a];
-        edgeMap.set(`${a}\0${b}`, { a, b, weight: Number(e.weight || 1), lastCommit: e.lastCommit || '' });
+        const normA = String(e.a).replace(/\\/g, '/');
+        const normB = String(e.b).replace(/\\/g, '/');
+        const [a, b] = normA < normB ? [normA, normB] : [normB, normA];
+        const rawW = Number(e.weight);
+        const weight = Number.isFinite(rawW) && rawW > 0 ? rawW : 1;
+        edgeMap.set(`${a}\0${b}`, { a, b, weight, lastCommit: e.lastCommit || '' });
     }
     const lines = String(logRaw || '').split(/\r?\n/);
     let currentCommit = '';
@@ -284,7 +288,7 @@ export function evaluateStratumL1ProvenanceGate(input = {}) {
     }
     return { allowed: true, reason: 'Verified clean provenance.', riskFlags, rule: '', racDigest };
 }
-export function upsertStratumL1Note(store, noteInput = {}, gate = { allowed: true }) {
+export function upsertStratumL1Note(store, noteInput = {}, gate = { allowed: false, reason: 'Missing provenance gate decision (fail-closed).' }) {
     const now = new Date().toISOString();
     const title = String(noteInput.title || '').trim().slice(0, 160);
     const content = String(noteInput.content || '').trim().slice(0, 2400);
@@ -347,7 +351,7 @@ export function upsertStratumL1Note(store, noteInput = {}, gate = { allowed: tru
     store.updatedAt = now;
     return { ok: true, action: 'added', note: created };
 }
-export function reverifyStaleStratumL1Notes(store, changedFiles = [], headCommit = '', gate = { allowed: true }) {
+export function reverifyStaleStratumL1Notes(store, changedFiles = [], headCommit = '', gate = { allowed: false }) {
     if (!gate.allowed) {
         return { reverifiedIds: [], skippedUntrusted: true };
     }

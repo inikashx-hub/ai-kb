@@ -241,10 +241,12 @@ export function computePatchVerificationReport(input) {
     const blockers = [];
     const warnings = [];
     const diag = input.deterministic?.diagnostics || {};
-    const diagErrors = Number(diag.errorCount || 0);
-    const diagPassed = diag.ok !== false && diagErrors === 0;
+    const diagErrorsRaw = Number(diag.errorCount ?? 0);
+    const diagErrorsValid = Number.isFinite(diagErrorsRaw);
+    const diagErrors = diagErrorsValid ? diagErrorsRaw : -1;
+    const diagPassed = diag.ok !== false && diagErrorsValid && diagErrors === 0;
     if (!diagPassed) {
-        blockers.push(`Diagnostics failed: ${diagErrors} error(s).`);
+        blockers.push(`Diagnostics failed: ${diagErrorsValid ? `${diagErrors} error(s)` : 'invalid errorCount'}.`);
     }
     const tests = input.deterministic?.tests || { skipped: true, ok: true };
     const testsSkipped = Boolean(tests.skipped);
@@ -347,7 +349,7 @@ export function computePatchVerificationReport(input) {
     detScore = Math.max(0, detScore);
     let score = Math.round(detScore * 100);
     if (blindRan) {
-        const recScore = reconciliation ? reconciliation.score : 0.7;
+        const recScore = reconciliation ? reconciliation.score : (reconstruction && !reconstruction.ok ? 0 : 0.7);
         const aspAvg = aspects.length > 0
             ? aspects.reduce((sum, a) => sum + clampScore(a.score, 0), 0) / aspects.length
             : recScore;

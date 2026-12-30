@@ -283,7 +283,10 @@ export function computeConceptEmbedding(
   text: string,
   dims = STUDY_MEMORY_EMBEDDING_DIMS
 ): number[] {
-  const size = Math.max(16, Math.min(256, Math.trunc(dims)));
+  const rawDims = Number(dims);
+  const size = Number.isFinite(rawDims)
+    ? Math.max(16, Math.min(256, Math.trunc(rawDims)))
+    : STUDY_MEMORY_EMBEDDING_DIMS;
   const vec = new Array<number>(size).fill(0);
   const normText = String(text || '').toLowerCase().replace(/[^a-z0-9\s%+\-]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!normText) return vec;
@@ -398,11 +401,10 @@ export function normalizeMemoryEvent(input: StudyMemoryEventInput): StudyMemoryE
   const conceptId = sanitizeMemorySlug(input.conceptId) || 'concept-unknown';
   const confusedRaw = input.confusedWith ? sanitizeMemorySlug(input.confusedWith) : '';
   const confusedWith = confusedRaw && confusedRaw !== conceptId ? confusedRaw : undefined;
-  const hintTier = Math.max(0, Math.min(4, Math.trunc(Number(input.hintTier ?? 0))));
-  const responseTimeMs = Math.max(
-    0,
-    Math.min(600_000, Math.round(Number(input.responseTimeMs ?? 0) || 0))
-  );
+  const rawHint = Number(input.hintTier ?? 0);
+  const hintTier = Number.isFinite(rawHint) ? Math.max(0, Math.min(4, Math.trunc(rawHint))) : 0;
+  const rawRt = Number(input.responseTimeMs ?? 0);
+  const responseTimeMs = Number.isFinite(rawRt) ? Math.max(0, Math.min(600_000, Math.round(rawRt))) : 0;
   const tsRaw = input.ts ? String(input.ts).trim() : '';
   const parsedTs = tsRaw ? Date.parse(tsRaw) : NaN;
   const ts = Number.isFinite(parsedTs) ? new Date(parsedTs).toISOString() : new Date().toISOString();
@@ -947,7 +949,8 @@ export function buildJitRecallCallouts(input: {
   snapshot: StudyMemorySnapshot;
   maxCallouts?: number;
 }): StudyJitCallout[] {
-  const maxCallouts = Math.max(1, Math.min(6, Number(input.maxCallouts ?? 3)));
+  const rawMax = Number(input.maxCallouts ?? 3);
+  const maxCallouts = Number.isFinite(rawMax) ? Math.max(1, Math.min(6, Math.trunc(rawMax))) : 1;
   const wrongEvents = input.events.filter(e => !e.correct);
   if (wrongEvents.length === 0) return [];
 

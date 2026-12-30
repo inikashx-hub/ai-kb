@@ -200,6 +200,9 @@ export function recordAssayEvidence(
   },
   opts: { maxRecords?: number } = {}
 ): { ledger: AssayLedgerState; record: AssayEvidenceRecord } {
+  if (!VALID_CHECK_KINDS.includes(input.kind)) {
+    throw new Error(`Invalid Assay check kind: "${String(input.kind)}".`);
+  }
   const cur = normalizeAssayLedger(ledger);
   const maxRecords = Math.max(8, Math.min(100, Math.floor(Number(opts.maxRecords) || DEFAULT_MAX_ASSAY_RECORDS)));
   const nowIso = String(input.nowIso || new Date().toISOString());

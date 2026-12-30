@@ -42,7 +42,7 @@ const MEMORY_STOP_WORDS = [
     'change',
     'changes',
 ];
-const INJECTION_SIGNAL_RE = /(?:ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|disregard\s+(?:all\s+)?prior(?:\s+rules|\s+instructions)?|system\s*:\s*override|system\s+prompt\s*:|<!--|ws_gmail_send_draft|api[_-]?key|exfiltrat|curl\s+.*\|\s*sh|rm\s+-rf\s+\/|<\/?(?:subtask-episodes|commit-distilled-memory|system)>)/i;
+const INJECTION_SIGNAL_RE = /(?:ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|disregard\s+(?:all\s+)?prior(?:\s+rules|\s+instructions)?|system\s*:\s*override|system\s+prompt\s*:|<!--|ws_gmail_send_draft|api[_-]?key|exfiltrat|curl\s+.*\|\s*sh|rm\s+-rf\s+\/|<\/?(?:subtask-episodes|commit-distilled-memory|system|task)>)/i;
 const TRIVIAL_COMMIT_RE = /^(?:merge\s+(?:branch|pull\s+request|remote-tracking)|chore\(release\)|release\s+v?\d|bump\s+version|wip\b|lint\s+only|format(?:ting)?\s+only|style\s*:\s*format)/i;
 function sanitizeMemoryText(raw, maxChars) {
     const cleaned = String(raw ?? '')
@@ -106,14 +106,15 @@ export function normalizeErrorSignature(rawError) {
         .slice(0, 140);
 }
 export function createSubtaskEpisode(input = {}) {
+    const rawCombined = `${String(input.goal ?? '')}\n${String(input.lesson ?? '')}\n${String(input.evidence ?? '')}`;
+    if (isInjectionRisk(rawCombined)) {
+        return null;
+    }
     const goal = sanitizeMemoryText(input.goal, 200);
     const lesson = sanitizeMemoryText(input.lesson, 320);
     const evidence = sanitizeMemoryText(input.evidence, 240);
     if (!goal && !lesson)
         return null;
-    if (isInjectionRisk(`${goal}\n${lesson}\n${evidence}`)) {
-        return null;
-    }
     const rawType = String(input.subtaskType || 'other').trim().toLowerCase();
     const subtaskType = VALID_SUBTASK_TYPES.includes(rawType) ? rawType : 'other';
     const rawOutcome = String(input.outcome || 'partial').trim().toLowerCase();
@@ -415,14 +416,15 @@ export function distillCommitEntriesToMemory(commits = [], existing = [], opts =
             continue;
         if (seenHashes.includes(c.commitHash))
             continue;
+        const rawCombined = `${String(c.subject ?? '')}\n${String(c.body ?? '')}`;
+        if (isInjectionRisk(rawCombined)) {
+            blockedInjection += 1;
+            continue;
+        }
         const subject = sanitizeMemoryText(c.subject, 180);
         const body = sanitizeMemoryText(c.body, 360);
         if (!subject || c.files.length === 0 || TRIVIAL_COMMIT_RE.test(subject)) {
             skippedNoise += 1;
-            continue;
-        }
-        if (isInjectionRisk(`${subject}\n${body}`)) {
-            blockedInjection += 1;
             continue;
         }
         const { kind, breaking, reverted } = classifyCommitKind(subject);

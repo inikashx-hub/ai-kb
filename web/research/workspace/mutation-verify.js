@@ -311,7 +311,8 @@ export function applyHunkMutantToText(sourceText, mutant) {
  * Aggregates mutant execution results into a MutationKillReport with vacuous-test detection.
  */
 export function computeMutationKillReport(results, opts = {}) {
-    const minKillScore = Math.max(0, Math.min(1, opts.minKillScore ?? DEFAULT_MIN_MUTATION_KILL_SCORE));
+    const rawMin = Number(opts.minKillScore ?? DEFAULT_MIN_MUTATION_KILL_SCORE);
+    const minKillScore = Math.max(0, Math.min(1, Number.isFinite(rawMin) ? rawMin : DEFAULT_MIN_MUTATION_KILL_SCORE));
     if (opts.skipped) {
         return {
             ok: true,
@@ -390,8 +391,10 @@ export function computeMutationKillReport(results, opts = {}) {
  */
 export function evaluateJointValidation(input = {}) {
     const cmd = String(input.reproTestCommand || '').trim();
-    const baseRed = input.baseRedRan ? Number(input.baseExitCode ?? 1) !== 0 : null;
-    const patchGreen = input.patchGreenRan ? Number(input.patchExitCode ?? 1) === 0 : null;
+    const baseCode = Number(input.baseExitCode ?? 1);
+    const patchCode = Number(input.patchExitCode ?? 1);
+    const baseRed = input.baseRedRan ? (Number.isFinite(baseCode) && baseCode !== 0) : null;
+    const patchGreen = input.patchGreenRan ? (Number.isFinite(patchCode) && patchCode === 0) : null;
     const mut = input.mutationReport && !input.mutationReport.skipped ? input.mutationReport : null;
     const mutantsKilled = mut ? mut.passed : null;
     const mutationKillScore = mut ? mut.killScore : null;

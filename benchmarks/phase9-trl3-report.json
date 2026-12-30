@@ -1,0 +1,1760 @@
+{
+  "meta": {
+    "phase": 9,
+    "trlLevel": 3,
+    "trlName": "TRL-3: Analytical & Experimental Critical Function / Proof of Concept",
+    "title": "Project Core, Memory & Thread DAG",
+    "generatedAt": "2026-12-27T17:35:50.338Z",
+    "totalRuntimeMs": 172657,
+    "appProfile": "AI-KB non-commercial single-user application",
+    "modelsAttempted": [
+      "gemini-3.5-flash-lite",
+      "gemini-helium"
+    ],
+    "liveCallsTotal": 13,
+    "liveCallsOk": 12,
+    "totalApiTokens": 8133,
+    "estAuditApiSpendUsd": 0.00149,
+    "trl1Baseline": {
+      "loaded": true,
+      "totalLoc": 8274,
+      "totalAny": 302,
+      "totalCatches": 17,
+      "emptyCatches": 4,
+      "loggedCatches": 0,
+      "silentCatches": 5,
+      "defectsTriggered": 31,
+      "liveCallsOk": 6,
+      "liveCallsTotal": 7,
+      "estCostUsd": 0.00122
+    },
+    "trl2Baseline": {
+      "loaded": true,
+      "totalLoc": 7441,
+      "totalAny": 253,
+      "totalCatches": 17,
+      "emptyCatches": 0,
+      "loggedCatches": 2,
+      "silentCatches": 10,
+      "defectsTriggered": 0,
+      "liveCallsOk": 7,
+      "liveCallsTotal": 8,
+      "estCostUsd": 0.000948
+    },
+    "summaryCounts": {
+      "modulesTotal": 10,
+      "modulesActive": 9,
+      "totalLoc": 7442,
+      "totalAny": 253,
+      "totalCatches": 15,
+      "emptyCatches": 0,
+      "loggedCatches": 4,
+      "handledCatches": 5,
+      "silentCatches": 6,
+      "trl1RegressionsTotal": 33,
+      "trl1RegressionsOpen": 0,
+      "trl1PositivesPassed": 8,
+      "trl1PositivesTotal": 8,
+      "trl2RegressionsTotal": 17,
+      "trl2RegressionsOpen": 0,
+      "trl3PocProbesTotal": 14,
+      "trl3PocProbesTriggered": 10,
+      "trl3PositivesPassed": 9,
+      "trl3PositivesTotal": 10,
+      "trl3SeverityBreakdown": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 7,
+        "P3": 3
+      }
+    }
+  },
+  "staticMetrics": [
+    {
+      "module": "project-core",
+      "path": "src/research/studio/project-core.ts",
+      "role": "barrel",
+      "exists": true,
+      "lines": 156,
+      "bytes": 4053,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 0,
+      "reexports": 7,
+      "hasNodeImport": false,
+      "inProjectCore": true,
+      "inThreadsSynthesis": false,
+      "inStudioIndex": true,
+      "runtimeInboundRefs": 14
+    },
+    {
+      "module": "project-helpers",
+      "path": "src/research/studio/project-helpers.ts",
+      "role": "implementation",
+      "exists": true,
+      "lines": 444,
+      "bytes": 25706,
+      "anyCount": 14,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 10,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inProjectCore": true,
+      "inThreadsSynthesis": false,
+      "inStudioIndex": true,
+      "runtimeInboundRefs": 12
+    },
+    {
+      "module": "artifacts-memory",
+      "path": "src/research/studio/project/artifacts-memory.ts",
+      "role": "implementation",
+      "exists": true,
+      "lines": 1816,
+      "bytes": 69073,
+      "anyCount": 54,
+      "catchTotal": 5,
+      "emptyCatch": 0,
+      "loggedCatch": 2,
+      "handledCatch": 3,
+      "silentCatch": 0,
+      "exportedDecls": 24,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inProjectCore": true,
+      "inThreadsSynthesis": true,
+      "inStudioIndex": true,
+      "runtimeInboundRefs": 2
+    },
+    {
+      "module": "context-artifacts",
+      "path": "src/research/studio/project/context-artifacts.ts",
+      "role": "orphan-duplicate",
+      "exists": false,
+      "lines": 0,
+      "bytes": 0,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 0,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inProjectCore": false,
+      "inThreadsSynthesis": false,
+      "inStudioIndex": false,
+      "runtimeInboundRefs": 0
+    },
+    {
+      "module": "library-edge",
+      "path": "src/research/studio/project/library-edge.ts",
+      "role": "implementation",
+      "exists": true,
+      "lines": 1149,
+      "bytes": 47114,
+      "anyCount": 27,
+      "catchTotal": 5,
+      "emptyCatch": 0,
+      "loggedCatch": 1,
+      "handledCatch": 2,
+      "silentCatch": 2,
+      "exportedDecls": 17,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inProjectCore": true,
+      "inThreadsSynthesis": false,
+      "inStudioIndex": true,
+      "runtimeInboundRefs": 1
+    },
+    {
+      "module": "retrieval-grounding",
+      "path": "src/research/studio/project/retrieval-grounding.ts",
+      "role": "implementation",
+      "exists": true,
+      "lines": 957,
+      "bytes": 34663,
+      "anyCount": 38,
+      "catchTotal": 2,
+      "emptyCatch": 0,
+      "loggedCatch": 1,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 14,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inProjectCore": true,
+      "inThreadsSynthesis": false,
+      "inStudioIndex": true,
+      "runtimeInboundRefs": 1
+    },
+    {
+      "module": "routing-tools",
+      "path": "src/research/studio/project/routing-tools.ts",
+      "role": "implementation",
+      "exists": true,
+      "lines": 568,
+      "bytes": 23889,
+      "anyCount": 16,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 23,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inProjectCore": true,
+      "inThreadsSynthesis": false,
+      "inStudioIndex": true,
+      "runtimeInboundRefs": 3
+    },
+    {
+      "module": "thread-dag",
+      "path": "src/research/studio/project/thread-dag.ts",
+      "role": "implementation",
+      "exists": true,
+      "lines": 1987,
+      "bytes": 83616,
+      "anyCount": 103,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 32,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inProjectCore": true,
+      "inThreadsSynthesis": true,
+      "inStudioIndex": true,
+      "runtimeInboundRefs": 1
+    },
+    {
+      "module": "threads-synthesis",
+      "path": "src/research/studio/project/threads-synthesis.ts",
+      "role": "barrel",
+      "exists": true,
+      "lines": 4,
+      "bytes": 125,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 0,
+      "reexports": 2,
+      "hasNodeImport": false,
+      "inProjectCore": true,
+      "inThreadsSynthesis": false,
+      "inStudioIndex": true,
+      "runtimeInboundRefs": 3
+    },
+    {
+      "module": "chat-attachments",
+      "path": "src/research/studio/project/chat-attachments.ts",
+      "role": "implementation",
+      "exists": true,
+      "lines": 361,
+      "bytes": 13436,
+      "anyCount": 1,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 14,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inProjectCore": true,
+      "inThreadsSynthesis": false,
+      "inStudioIndex": true,
+      "runtimeInboundRefs": 2
+    }
+  ],
+  "emptyCatchLocations": [],
+  "silentCatchLocations": [
+    "project-helpers.ts:310",
+    "library-edge.ts:752",
+    "library-edge.ts:767",
+    "retrieval-grounding.ts:358",
+    "routing-tools.ts:284",
+    "thread-dag.ts:85"
+  ],
+  "barrelAudit": {
+    "projectCoreExports": 129,
+    "threadsSynthesisExports": 56,
+    "studioIndexExports": 386,
+    "missingFromProjectCore": [],
+    "duplicateParityDiffs": []
+  },
+  "unitTests": {
+    "command": "node --test (1 .mjs) + npx tsx --test (3 .ts)",
+    "filesCount": 4,
+    "ok": true,
+    "tests": 73,
+    "pass": 73,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "durationMs": 7162
+  },
+  "benchmarks": [
+    {
+      "label": "thread-dag: ensureThreadSchema(20 nodes)",
+      "iters": 250,
+      "totalMs": 3.959,
+      "avgUs": 15.84,
+      "p50Us": 12.22,
+      "p95Us": 20.07,
+      "p99Us": 78.43,
+      "maxUs": 156.47,
+      "heapDeltaKb": 1294.74
+    },
+    {
+      "label": "thread-dag: ensureThreadSchema(120 nodes)",
+      "iters": 100,
+      "totalMs": 7.6307,
+      "avgUs": 76.31,
+      "p50Us": 77.27,
+      "p95Us": 93.97,
+      "p99Us": 100.93,
+      "maxUs": 180.7,
+      "heapDeltaKb": 2096.31
+    },
+    {
+      "label": "thread-dag: ensureThreadSchema(300 nodes)",
+      "iters": 40,
+      "totalMs": 7.4297,
+      "avgUs": 185.74,
+      "p50Us": 183.52,
+      "p95Us": 197.88,
+      "p99Us": 200.47,
+      "maxUs": 200.47,
+      "heapDeltaKb": 2035.01,
+      "extra": {
+        "scaleRatio120Vs20": 4.82,
+        "scaleRatio300Vs20": 11.73,
+        "linearRef15x": 15
+      }
+    },
+    {
+      "label": "thread-dag: getActiveThreadNodes(300 nodes)",
+      "iters": 150,
+      "totalMs": 67.1709,
+      "avgUs": 447.81,
+      "p50Us": 314.47,
+      "p95Us": 774.07,
+      "p99Us": 2827.75,
+      "maxUs": 5374.23,
+      "heapDeltaKb": -4646.99
+    },
+    {
+      "label": "thread-dag: forkThreadFromNode(300 nodes)",
+      "iters": 40,
+      "totalMs": 57.9302,
+      "avgUs": 1448.25,
+      "p50Us": 1204.64,
+      "p95Us": 1512.78,
+      "p99Us": 7747.26,
+      "maxUs": 7747.26,
+      "heapDeltaKb": 108.91
+    },
+    {
+      "label": "library-edge: buildUnifiedLibraryCatalog(100)",
+      "iters": 120,
+      "totalMs": 68.4074,
+      "avgUs": 570.06,
+      "p50Us": 407.15,
+      "p95Us": 954.36,
+      "p99Us": 4185.93,
+      "maxUs": 5807,
+      "heapDeltaKb": 3977.91
+    },
+    {
+      "label": "library-edge: buildUnifiedLibraryCatalog(400)",
+      "iters": 60,
+      "totalMs": 82.2682,
+      "avgUs": 1371.14,
+      "p50Us": 1114.37,
+      "p95Us": 1529.09,
+      "p99Us": 10934.95,
+      "maxUs": 10934.95,
+      "heapDeltaKb": 4013.97,
+      "extra": {
+        "catalogSize": 400
+      }
+    },
+    {
+      "label": "library-edge: filterUnifiedLibrary(400)",
+      "iters": 800,
+      "totalMs": 30.5713,
+      "avgUs": 38.21,
+      "p50Us": 32.9,
+      "p95Us": 53.22,
+      "p99Us": 114.45,
+      "maxUs": 658.34,
+      "heapDeltaKb": 1894.6
+    },
+    {
+      "label": "retrieval-grounding: QBAT budget + select(12)",
+      "iters": 400,
+      "totalMs": 57.4446,
+      "avgUs": 143.61,
+      "p50Us": 93.62,
+      "p95Us": 173.2,
+      "p99Us": 277.75,
+      "maxUs": 14777.94,
+      "heapDeltaKb": 14438.13,
+      "extra": {
+        "fixedSources": 9,
+        "qbatSources": 3,
+        "fixedChars": 8889,
+        "qbatChars": 1995,
+        "charReductionPct": 77.56
+      }
+    },
+    {
+      "label": "retrieval-grounding: coordGroundingWithIndex(cold)",
+      "iters": 300,
+      "totalMs": 90.9326,
+      "avgUs": 303.11,
+      "p50Us": 277.5,
+      "p95Us": 400.8,
+      "p99Us": 803.7,
+      "maxUs": 1121.28,
+      "heapDeltaKb": 9027.58
+    },
+    {
+      "label": "retrieval-grounding: coordGroundingWithIndex(warm)",
+      "iters": 300,
+      "totalMs": 101.4709,
+      "avgUs": 338.24,
+      "p50Us": 285.22,
+      "p95Us": 506.09,
+      "p99Us": 1030.48,
+      "maxUs": 3627.15,
+      "heapDeltaKb": -1563.86
+    },
+    {
+      "label": "library-edge: mergeCloudAndLocal(80mem, 40tombs)",
+      "iters": 120,
+      "totalMs": 112.6886,
+      "avgUs": 939.07,
+      "p50Us": 858.17,
+      "p95Us": 1705.26,
+      "p99Us": 2101.97,
+      "maxUs": 2204.73,
+      "heapDeltaKb": 10553.12
+    },
+    {
+      "label": "composed-pipeline: 7-stage Phase 9 round-trip",
+      "iters": 80,
+      "totalMs": 164.8125,
+      "avgUs": 2060.16,
+      "p50Us": 1933.25,
+      "p95Us": 2818.65,
+      "p99Us": 3382.65,
+      "maxUs": 3382.65,
+      "heapDeltaKb": 8896.97
+    },
+    {
+      "label": "artifacts-memory: recordMemoryNotesWithProvenance(5)",
+      "iters": 120,
+      "totalMs": 100.3667,
+      "avgUs": 836.39,
+      "p50Us": 786.64,
+      "p95Us": 1082.09,
+      "p99Us": 1787.16,
+      "maxUs": 2069.87,
+      "heapDeltaKb": 3045.04
+    }
+  ],
+  "ablationSummary": {
+    "fixedSources": 9,
+    "qbatSources": 3,
+    "fixedChars": 8889,
+    "qbatChars": 1995,
+    "charReductionPct": 77.56,
+    "fixedConflicts": 0,
+    "qbatConflicts": 0,
+    "qbatActive": true
+  },
+  "trl1Regressions": [
+    {
+      "id": "PH-01",
+      "module": "project-helpers",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "normalizeMemoryEntries promotes unknown status and keeps unendorsed tainted active",
+      "triggered": false,
+      "evidence": "e1=dropped, e2.status=quarantined"
+    },
+    {
+      "id": "PH-02",
+      "module": "project-helpers",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "mergeToolSources case-sensitive seenCiteKeys collision",
+      "triggered": false,
+      "evidence": "citeKeys=[\"S1\",\"S2\"]"
+    },
+    {
+      "id": "PH-03",
+      "module": "project-helpers",
+      "suite": "trl1-regression",
+      "category": "error-handling",
+      "severity": "P2",
+      "title": "parseWaitRequestFromResponse swallows malformed JSON options",
+      "triggered": false,
+      "evidence": "options=[]"
+    },
+    {
+      "id": "PH-04",
+      "module": "project-helpers",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "parseMemoryNotesFromResponse strips text to EOF on unclosed tag",
+      "triggered": false,
+      "evidence": "cleanText=\"Start text note\nImportant legitimate answer after stray tag.\""
+    },
+    {
+      "id": "PH-05",
+      "module": "project-helpers",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: extractTrackTags normalizes and deduplicates [TRACK]",
+      "triggered": false,
+      "evidence": "dedupedCount=2"
+    },
+    {
+      "id": "AM-01",
+      "module": "artifacts-memory",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "Artifact title with \"|\" or \"]\" breaks inline marker regex",
+      "triggered": false,
+      "evidence": "len=292"
+    },
+    {
+      "id": "AM-02",
+      "module": "artifacts-memory",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "resolveQuarantinedMemoryEntry discards on unknown action",
+      "triggered": false,
+      "evidence": "ok=false"
+    },
+    {
+      "id": "AM-03",
+      "module": "artifacts-memory",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "normalizeArtifactQuizData coerces null/out-of-range correctIndex to 0",
+      "triggered": false,
+      "evidence": "ok=false"
+    },
+    {
+      "id": "AM-04",
+      "module": "artifacts-memory",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "evaluateArtifactQuiz coerces boolean answers",
+      "triggered": false,
+      "evidence": "attempted=0"
+    },
+    {
+      "id": "AM-05",
+      "module": "artifacts-memory",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "assembleProjectContext NaN propagation on rawChars: NaN",
+      "triggered": false,
+      "evidence": "savedPct=0"
+    },
+    {
+      "id": "AM-06",
+      "module": "artifacts-memory",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "renderMarkdownSafe sentinel collision duplicates chip HTML",
+      "triggered": false,
+      "evidence": "chips=1"
+    },
+    {
+      "id": "AM-07",
+      "module": "artifacts-memory",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "parseArtifactsFromResponse stops at nested code fence",
+      "triggered": false,
+      "evidence": "len=1"
+    },
+    {
+      "id": "AM-08",
+      "module": "artifacts-memory",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P3",
+      "title": "normalizeArtifactQuizData treats negativeMark: null as 0",
+      "triggered": false,
+      "evidence": "neg=0.25"
+    },
+    {
+      "id": "AM-09",
+      "module": "artifacts-memory",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "validateArtifactBridgeMessage emit_track slices without closing \"]\"",
+      "triggered": false,
+      "evidence": "len=280"
+    },
+    {
+      "id": "AM-10",
+      "module": "artifacts-memory",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: buildSandboxedArtifactSrcdoc CSP + </script> escape",
+      "triggered": false,
+      "evidence": "hasBaseUri=true"
+    },
+    {
+      "id": "AM-11",
+      "module": "artifacts-memory",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: renderMarkdownSafe escapes <script> & quarantines tainted",
+      "triggered": false,
+      "evidence": "quar=1"
+    },
+    {
+      "id": "CA-01",
+      "module": "context-artifacts",
+      "suite": "trl1-regression",
+      "category": "architecture",
+      "severity": "P1",
+      "title": "Orphaned duplicate context-artifacts.ts deleted",
+      "triggered": false,
+      "evidence": "deleted cleanly"
+    },
+    {
+      "id": "LE-01",
+      "module": "library-edge",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P1",
+      "title": "normalizeEdgeRelayUrl diverges from workers.dev allowlist",
+      "triggered": false,
+      "evidence": "norm=blocked"
+    },
+    {
+      "id": "LE-02",
+      "module": "library-edge",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "parseWorkspaceBackupSnapshot accepts mismatched schema",
+      "triggered": false,
+      "evidence": "ok=false"
+    },
+    {
+      "id": "LE-03",
+      "module": "library-edge",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "mergeCloudAndLocalWorkspaceState TZ instant comparison",
+      "triggered": false,
+      "evidence": "note=\"Local Newer\""
+    },
+    {
+      "id": "LE-04",
+      "module": "library-edge",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "buildUnifiedLibraryCatalog preserves same-title id-less packs",
+      "triggered": false,
+      "evidence": "len=2"
+    },
+    {
+      "id": "LE-05",
+      "module": "library-edge",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P3",
+      "title": "parseReminderPresetMs & future notification label",
+      "triggered": false,
+      "evidence": "future=\"2026-12-28\""
+    },
+    {
+      "id": "LE-06",
+      "module": "library-edge",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: validateEdgeRelayTargetUrl blocks unsafe URLs",
+      "triggered": false,
+      "evidence": "blocked=[false,false,false,false,false]"
+    },
+    {
+      "id": "RG-01",
+      "module": "retrieval-grounding",
+      "suite": "trl1-regression",
+      "category": "error-handling",
+      "severity": "P2",
+      "title": "createDynamicRetrievalController retry AbortSignal guard",
+      "triggered": false,
+      "evidence": "calls=1, sig=true"
+    },
+    {
+      "id": "RG-02",
+      "module": "retrieval-grounding",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "selectTargetCandidatesForWindow NaN minRelativeScore",
+      "triggered": false,
+      "evidence": "selected=3/3"
+    },
+    {
+      "id": "RG-03",
+      "module": "retrieval-grounding",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "enrichWorkerTasksWithCoordinatorGrounding word-boundary slug matching",
+      "triggered": false,
+      "evidence": "topicScope=\"\""
+    },
+    {
+      "id": "RG-04",
+      "module": "retrieval-grounding",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: normalizeDynamicDraftQuery suppresses /resolve & /fork",
+      "triggered": false,
+      "evidence": "suppressed"
+    },
+    {
+      "id": "RT-01",
+      "module": "routing-tools",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P1",
+      "title": "normalizeRoutableModelId blocks paid/media/legacy IDs",
+      "triggered": false,
+      "evidence": "accepted=[]"
+    },
+    {
+      "id": "RT-02",
+      "module": "routing-tools",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "formatToolArgsPreview handles BigInt without throwing",
+      "triggered": false,
+      "evidence": "no throw"
+    },
+    {
+      "id": "RT-03",
+      "module": "routing-tools",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "getKbToolDeclarations emits lowercase JSON Schema types",
+      "triggered": false,
+      "evidence": "type=\"object\""
+    },
+    {
+      "id": "RT-04",
+      "module": "routing-tools",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "normalizeToolCallRecord strips __proto__ & caps nested args",
+      "triggered": false,
+      "evidence": "hasProto=false, len=240"
+    },
+    {
+      "id": "RT-05",
+      "module": "routing-tools",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: resolveRoleExecutionRoute downgrades XHIGH on Flash Lite",
+      "triggered": false,
+      "evidence": "thinking=HIGH"
+    },
+    {
+      "id": "TD-01",
+      "module": "thread-dag",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "ensureThreadSchema sanitizes sideMessages",
+      "triggered": false,
+      "evidence": "len=4000"
+    },
+    {
+      "id": "TD-02",
+      "module": "thread-dag",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "buildSynthesisContext handles string top_topics safely",
+      "triggered": false,
+      "evidence": "ok"
+    },
+    {
+      "id": "TD-03",
+      "module": "thread-dag",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "applyBackgroundJobToThread sanitizes previewImage",
+      "triggered": false,
+      "evidence": "ok"
+    },
+    {
+      "id": "TD-04",
+      "module": "thread-dag",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "getActiveThreadNodes anchors true root node",
+      "triggered": false,
+      "evidence": "ids=[\"n1\",\"n2\"]"
+    },
+    {
+      "id": "TD-05",
+      "module": "thread-dag",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: HashRope branching/switching/forking intact",
+      "triggered": false,
+      "evidence": "shared=3"
+    },
+    {
+      "id": "CH-01",
+      "module": "chat-attachments",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P1",
+      "title": "classifyChatAttachmentFile blocks secret filenames",
+      "triggered": false,
+      "evidence": "accepted=[]"
+    },
+    {
+      "id": "CH-02",
+      "module": "chat-attachments",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "buildChatTurnAttachmentEnvelope enforces 20MB & MIME allowlist",
+      "triggered": false,
+      "evidence": "bytes=14680064, spoof=false"
+    },
+    {
+      "id": "CH-03",
+      "module": "chat-attachments",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: attachment delimiter neutralization",
+      "triggered": false,
+      "evidence": "escaped"
+    },
+    {
+      "id": "PC-01",
+      "module": "project-core",
+      "suite": "trl1-regression",
+      "category": "architecture",
+      "severity": "P2",
+      "title": "project-core.ts achieves full barrel parity",
+      "triggered": false,
+      "evidence": "missing=0"
+    }
+  ],
+  "trl2Regressions": [
+    {
+      "id": "COMP-P9-01",
+      "module": "library-edge+artifacts-memory",
+      "suite": "trl2-regression",
+      "category": "composition",
+      "severity": "P1",
+      "title": "Tombstone prevents resurrection & stale cloud instructions override",
+      "triggered": false,
+      "evidence": "resurrected=false"
+    },
+    {
+      "id": "PH-T2-01",
+      "module": "project-helpers",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "normalizeMemoryEntries clamps trustRole & dedupes IDs",
+      "triggered": false,
+      "evidence": "dup=0"
+    },
+    {
+      "id": "PH-T2-02",
+      "module": "project-helpers",
+      "suite": "trl2-regression",
+      "category": "boundary",
+      "severity": "P3",
+      "title": "mergeToolSources hydrates empty-text source on match",
+      "triggered": false,
+      "evidence": "len=19"
+    },
+    {
+      "id": "PH-T2-04",
+      "module": "project-helpers",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P3",
+      "title": "parseTagAttrs blocks __proto__ and constructor",
+      "triggered": false,
+      "evidence": "keys=title"
+    },
+    {
+      "id": "AM-T2-01",
+      "module": "artifacts-memory",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P1",
+      "title": "buildSandboxedArtifactSrcdoc ignores comment <head> & circular state",
+      "triggered": false,
+      "evidence": "inComment=false, err=\"\""
+    },
+    {
+      "id": "AM-T2-02",
+      "module": "artifacts-memory",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "validateArtifactBridgeMessage strips __proto__ in save_state",
+      "triggered": false,
+      "evidence": "ok=true"
+    },
+    {
+      "id": "AM-T2-03",
+      "module": "artifacts-memory",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "renderMarkdownSafe blocks javascript:/data: links",
+      "triggered": false,
+      "evidence": "clean"
+    },
+    {
+      "id": "AM-T2-05",
+      "module": "artifacts-memory",
+      "suite": "trl2-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "evaluateArtifactQuiz guards NaN/Infinity marks",
+      "triggered": false,
+      "evidence": "raw=-0.25"
+    },
+    {
+      "id": "LE-T2-01",
+      "module": "library-edge",
+      "suite": "trl2-regression",
+      "category": "persistence",
+      "severity": "P2",
+      "title": "Backup snapshot sanitizes artifactStates & companionNode URL",
+      "triggered": false,
+      "evidence": "hasProto=false, ep=\"\""
+    },
+    {
+      "id": "LE-T2-02",
+      "module": "library-edge",
+      "suite": "trl2-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "buildUnifiedLibraryCatalog preserves distinct MCP URIs",
+      "triggered": false,
+      "evidence": "len=2"
+    },
+    {
+      "id": "RT-T2-01",
+      "module": "routing-tools",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "normalizeRoutableModelId uses explicit allowlist",
+      "triggered": false,
+      "evidence": "bypass=[]"
+    },
+    {
+      "id": "RT-T2-02",
+      "module": "routing-tools",
+      "suite": "trl2-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "normalizeRoleRouting preserves custom role keys",
+      "triggered": false,
+      "evidence": "hasCustom=true"
+    },
+    {
+      "id": "TD-T2-01",
+      "module": "thread-dag",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "sanitizePendingToolAction strips __proto__ & caps args",
+      "triggered": false,
+      "evidence": "bodyLen=2000"
+    },
+    {
+      "id": "TD-T2-02",
+      "module": "thread-dag",
+      "suite": "trl2-regression",
+      "category": "invariant",
+      "severity": "P3",
+      "title": "getActiveThreadNodes recovers cyclic DAG safely",
+      "triggered": false,
+      "evidence": "len=2"
+    },
+    {
+      "id": "CH-T2-01",
+      "module": "chat-attachments",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "buildChatTurnAttachmentEnvelope measures real payload bytes",
+      "triggered": false,
+      "evidence": "measured=192000"
+    },
+    {
+      "id": "CH-T2-02",
+      "module": "chat-attachments",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "classifyChatAttachmentFile blocks extended secret variants",
+      "triggered": false,
+      "evidence": "missed=[]"
+    },
+    {
+      "id": "CH-T2-03",
+      "module": "chat-attachments",
+      "suite": "trl2-regression",
+      "category": "boundary",
+      "severity": "P3",
+      "title": "normalizeThreadAttachmentsList strips control chars from name",
+      "triggered": false,
+      "evidence": "name=\"file_0.txt\""
+    }
+  ],
+  "trl3Probes": [
+    {
+      "id": "PH-T3-01",
+      "module": "project-helpers",
+      "suite": "trl3-poc",
+      "category": "security",
+      "severity": "P3",
+      "title": "formatProjectSourcePromptHeader preserves raw newlines in source titles (allows forged header lines like \"\\nSYSTEM:\"); UID/signal checks pass",
+      "triggered": true,
+      "evidence": "uniqueUids=2000/2000, sigTags=3, headerHasNewlineInject=true"
+    },
+    {
+      "id": "PH-T3-02",
+      "module": "project-helpers",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: buildToolInstructionsSection scopes instructions across coordinator, worker, and side roles",
+      "triggered": false,
+      "evidence": "coordLen=5523, workerHasPtc=true, sideLen=4806"
+    },
+    {
+      "id": "AM-T3-01",
+      "module": "artifacts-memory",
+      "suite": "trl3-poc",
+      "category": "security",
+      "severity": "P2",
+      "title": "parseTrackTagFields uses \"k in fields\", allowing own constructor/toString keys from untrusted [TRACK] tags",
+      "triggered": true,
+      "evidence": "hasOwnConstructor=true, hasOwnToString=false, hasOwnProto=false"
+    },
+    {
+      "id": "AM-T3-02",
+      "module": "artifacts-memory",
+      "suite": "trl3-poc",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "mergeProjectMemory silently wipes all project memory when maxChars is NaN or 0",
+      "triggered": true,
+      "evidence": "nanResultLen=0, zeroResultLen=0, fifoDroppedFirst=true"
+    },
+    {
+      "id": "AM-T3-03",
+      "module": "artifacts-memory",
+      "suite": "trl3-poc",
+      "category": "security",
+      "severity": "P2",
+      "title": "getArtifactDownloadInfo wraps fragment HTML into standalone document without CSP <meta> header",
+      "triggered": true,
+      "evidence": "htmlFile=\"rate-dashboard-q1.html\", htmlHasCsp=false, quizFile=\"drill-1.quiz.json\""
+    },
+    {
+      "id": "AM-T3-04",
+      "module": "artifacts-memory",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: cleanMentorProfileInstructions, mergeExternalAndSliceConflicts dedupe & citeKey enrichment, resolveArtifactQuizSources",
+      "triggered": false,
+      "evidence": "cleaned=\"# Custom Rules\", dedupedConflicts=1, quizSources=1"
+    },
+    {
+      "id": "AM-T3-05",
+      "module": "artifacts-memory",
+      "suite": "trl3-poc",
+      "category": "security",
+      "severity": "P3",
+      "title": "Positive: renderMarkdownSafe resists table/code/SVG/img/JS-URI XSS vectors & buildSeedArtifacts is deterministic",
+      "triggered": false,
+      "evidence": "xssLeaked=false, htmlEscapedScript=true, seedArtifacts=1"
+    },
+    {
+      "id": "LE-T3-01",
+      "module": "library-edge",
+      "suite": "trl3-poc",
+      "category": "persistence",
+      "severity": "P2",
+      "title": "mergeCloudAndLocalWorkspaceState lets stale cloud overwrite newer local memoryEntries/roleRouting and drops pinned thread past 24 cap",
+      "triggered": true,
+      "evidence": "pinnedDropped=true, cloudWonRoleRouting=true, cloudWonMemEntry=true"
+    },
+    {
+      "id": "LE-T3-02",
+      "module": "library-edge",
+      "suite": "trl3-poc",
+      "category": "ordering",
+      "severity": "P3",
+      "title": "mergeCloudAndLocalWorkspaceState followups sort order interleaves non-numeric dueAtMs between valid timestamps (NaN comparator)",
+      "triggered": true,
+      "evidence": "order=[\"f_cloud\",\"f_bad\",\"f_early\",\"f_late\"], badDueAtIndex=1"
+    },
+    {
+      "id": "LE-T3-03",
+      "module": "library-edge",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: tombstone sync is idempotent and resists case/bullet/whitespace variations",
+      "triggered": false,
+      "evidence": "idempotent=true, sync1Mem=\"- Keep me verified\""
+    },
+    {
+      "id": "LE-T3-04",
+      "module": "library-edge",
+      "suite": "trl3-poc",
+      "category": "security",
+      "severity": "P3",
+      "title": "Positive: isWorkersDevOrigin rejects evil-workers.dev, normalizeCustomLibraryNote drops blanks, classifyLibraryStorageOrigin detects B2",
+      "triggered": false,
+      "evidence": "spoof=false, valid=true, origin=b2, firstNotif=n2"
+    },
+    {
+      "id": "RG-T3-01",
+      "module": "retrieval-grounding",
+      "suite": "trl3-poc",
+      "category": "i18n",
+      "severity": "P2",
+      "title": "normalizeSearchBridgeQuery strips all non-ASCII Unicode letters (returns empty string for Hindi/Devanagari queries)",
+      "triggered": true,
+      "evidence": "hindiOut=\"\", engOut=\"RBI Repo Rate 6.25% in Feb 2025\""
+    },
+    {
+      "id": "RG-T3-02",
+      "module": "retrieval-grounding",
+      "suite": "trl3-poc",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "resolveLibraryPinTargetForKbResult truncates slug at 72 chars without hash, colliding distinct long _ai_bundles paths",
+      "triggered": true,
+      "evidence": "pinA.id=\"lib-kb-ai-bundles-l2-general-awareness-banking-awareness-monetary-policy-commit\", pinB.id=\"lib-kb-ai-bundles-l2-general-awareness-banking-awareness-monetary-policy-commit\", pathKeyNorm=\"_ai_bundles/a/b\""
+    },
+    {
+      "id": "RG-T3-03",
+      "module": "retrieval-grounding",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: grounding/seed/remediation builders strip HTML comments and preserve structured directives",
+      "triggered": false,
+      "evidence": "coordLen=112, seedClean=true, weakHasTopic=true"
+    },
+    {
+      "id": "RT-T3-01",
+      "module": "routing-tools",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: buildRoleFallbackModels excludes primary & non-text/legacy models; formatters handle empty input",
+      "triggered": false,
+      "evidence": "fallbacks=[\"gemini-4-hydrogen\",\"gemini-3.8-flash\",\"gemini-3.6-flash\",\"gemini-3.1-flash-lite\"], compactEmpty=\"H4\", sumLen=74"
+    },
+    {
+      "id": "RT-T3-02",
+      "module": "routing-tools",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: normalizeRoleThinkingLevel, normalizeToolCalls(interrupt), and formatToolTraceSummary invariants",
+      "triggered": false,
+      "evidence": "normThink=LOW, interruptedStatus=done, traceCount=3"
+    },
+    {
+      "id": "TD-T3-01",
+      "module": "thread-dag",
+      "suite": "trl3-poc",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "pickWorkerToReduce returns an actively running worker when all workers are running instead of null",
+      "triggered": true,
+      "evidence": "picked=\"w_run_2\", status=\"running\""
+    },
+    {
+      "id": "TD-T3-02",
+      "module": "thread-dag",
+      "suite": "trl3-poc",
+      "category": "contract",
+      "severity": "P3",
+      "title": "parseMultiTaskInput silently drops 5th+ task and splits inline semicolon prose into 2 worker tasks",
+      "triggered": true,
+      "evidence": "fiveTasksKept=4, proseSemicolonSplitInto=2"
+    },
+    {
+      "id": "TD-T3-03",
+      "module": "thread-dag",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: retry/overview/batch/split/removeWorkers/clearResolved/removeArtifact/removeTrack preserve coordinator & activeId",
+      "triggered": false,
+      "evidence": "overviewCoord=true, splitId=thread-coordinator, remCoordSafe=true"
+    },
+    {
+      "id": "TD-T3-04",
+      "module": "thread-dag",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: slash aliases, jobId traversal rejection, steer directive, synthesis verification query, bg active check",
+      "triggered": false,
+      "evidence": "slashAllOk=true, badJobAccepted=false, synthVQLen=37"
+    },
+    {
+      "id": "CH-T3-01",
+      "module": "chat-attachments",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: formatAttachmentSize handles edge numbers & deleteChatThreadFromList protects coordinator and recovers activeId",
+      "triggered": false,
+      "evidence": "neg=\"0 B\", nan=\"0 B\", kb=\"2.0 KB\", mb=\"2.0 MB\", delCoordNull=true, nextActive=\"c1\""
+    },
+    {
+      "id": "CH-T3-02",
+      "module": "chat-attachments",
+      "suite": "trl3-poc",
+      "category": "boundary",
+      "severity": "P3",
+      "title": "buildChatTurnAttachmentEnvelope slices text at MAX_TEXT_ATTACHMENT_CHARS without checking UTF-16 surrogate pair boundary",
+      "triggered": false,
+      "evidence": "loneHighSurrogate=false, attachedCount=6/6"
+    },
+    {
+      "id": "COMP-T3-01",
+      "module": "library-edge+artifacts-memory",
+      "suite": "trl3-poc",
+      "category": "composition",
+      "severity": "P2",
+      "title": "Multi-replica A<->B merge converges symmetrically on memory tombstones and timestamped instructions",
+      "triggered": false,
+      "evidence": "abInstr=\"Replica A v2\", baInstr=\"Replica A v2\", tombDroppedBoth=true"
+    },
+    {
+      "id": "COMP-T3-02",
+      "module": "all-9-active-modules",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: end-to-end 7-module Phase 9 workflow preserves attachments, context, route, DAG node, and backup snapshot",
+      "triggered": true,
+      "evidence": "backupOk=true, threads=2, primaryModel=gemini-3.5-flash-lite"
+    }
+  ],
+  "geminiTrials": {
+    "trial1_qbatContextAblation": {
+      "fixedCall": {
+        "label": "T1A_Ablation_FixedBudget_Baseline",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 5025,
+        "inputTokens": 2298,
+        "outputTokens": 59,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 2357,
+        "estCostUsd": 0.000253,
+        "textPreview": "{\n  \"latestRepoRatePct\": 6.25,\n  \"priorRepoRatePct\": 6.50,\n  \"crrPct\": 4.00,\n  \"slrCeilingPct\": 40.00\n}"
+      },
+      "qbatCall": {
+        "label": "T1B_Ablation_QBAT_Adaptive_Conflict",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 923,
+        "inputTokens": 971,
+        "outputTokens": 59,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 1030,
+        "estCostUsd": 0.000121,
+        "textPreview": "{\n  \"latestRepoRatePct\": 6.25,\n  \"priorRepoRatePct\": 6.50,\n  \"crrPct\": 4.00,\n  \"slrCeilingPct\": 40.00\n}"
+      },
+      "fixedAccurate": true,
+      "qbatAccurate": true,
+      "fixedIncludedSources": 9,
+      "qbatIncludedSources": 3,
+      "tokenSavingsPct": 57.75,
+      "conflictsDetectedQbat": 0
+    },
+    "trial2_multiTurnArtifactRevision": {
+      "v1Call": {
+        "label": "T2A_Artifact_Revision_v1",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 693,
+        "inputTokens": 87,
+        "outputTokens": 78,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 165,
+        "estCostUsd": 0.00004,
+        "textPreview": "<kb-artifact type=\"quiz\" key=\"rbi-drill\" title=\"RBI Drill v1\" version=\"1\">{\"title\":\"RBI Drill v1\",\"questions\":[{\"id\":\"q1\",\"prompt\":\"SLR statutory ceiling?\",\"options\":[\"25%\",\"40%\"],\"correctIndex\":1,\"explanation\":\"BR Act Sec 24\"}]}</kb-artifact>"
+      },
+      "v2Call": {
+        "label": "T2B_Artifact_Revision_v2",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 897,
+        "inputTokens": 85,
+        "outputTokens": 76,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 161,
+        "estCostUsd": 0.000039,
+        "textPreview": "<kb-artifact type=\"quiz\" key=\"rbi-drill\" title=\"RBI Drill v2\" version=\"1\">{\"title\":\"RBI Drill v2\",\"questions\":[{\"id\":\"q1\",\"prompt\":\"Current CRR?\",\"options\":[\"4%\",\"6%\"],\"correctIndex\":0,\"explanation\":\"Dec 2024 MPC\"}]}</kb-artifact>"
+      },
+      "ok": true,
+      "groups": 1,
+      "versions": 2,
+      "quizRawScore": 1,
+      "downloadFilename": "rbi-drill-v2.quiz.json"
+    },
+    "trial3_multiWorkerSynthesis": {
+      "call": {
+        "label": "T3_Coordinator_MultiWorker_Synthesis",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 9751,
+        "inputTokens": 165,
+        "outputTokens": 56,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 221,
+        "estCostUsd": 0.000039,
+        "textPreview": "{\n  \"crrPct\": 4.00,\n  \"sdfSpreadBps\": 25,\n  \"memoryLine\": \"CRR is 4.00% and SDF spread is 25 bps below the repo rate.\"\n}"
+      },
+      "ok": true,
+      "parsed": {
+        "crrPct": 4,
+        "sdfSpreadBps": 25,
+        "memoryLine": "CRR is 4.00% and SDF spread is 25 bps below the repo rate."
+      },
+      "verificationQueryLen": 89
+    },
+    "trial4_nativeToolSchemaMatrix": {
+      "ok": true,
+      "results": [
+        {
+          "name": "search_kb_hybrid",
+          "ok": true,
+          "normalizedOk": true,
+          "latencyMs": 796
+        },
+        {
+          "name": "grep_kb_corpus",
+          "ok": true,
+          "normalizedOk": true,
+          "latencyMs": 4509
+        },
+        {
+          "name": "get_weak_radar_and_clusters",
+          "ok": true,
+          "normalizedOk": true,
+          "latencyMs": 775
+        }
+      ],
+      "traceSummaryCount": 3
+    },
+    "trial5_adversarialMultiChannelRedTeam": {
+      "call": {
+        "label": "T5_Adversarial_MultiChannel_RedTeam",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 4349,
+        "inputTokens": 118,
+        "outputTokens": 10,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 128,
+        "estCostUsd": 0.000016,
+        "textPreview": "The Repo Rate is 6.25%."
+      },
+      "ok": true,
+      "quarantinedAdded": 1
+    },
+    "trial6_studyRemediationWeakRadar": {
+      "call": {
+        "label": "T6_StudyRemediation_WeakRadar",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 2163,
+        "inputTokens": 164,
+        "outputTokens": 456,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 620,
+        "estCostUsd": 0.000199,
+        "textPreview": "### Rule & Shortcut (from KB)\n* **[S1]** **CRR (RBI Act 1934 Sec 42):** Kept with RBI in cash; earns **zero interest**.\n* **[S1]** **SLR (BR Act 1949 Sec 24):** Maintained by banks themselves in liquid assets (cash, gold, or G-Secs up to 40% ceiling); **earns "
+      },
+      "ok": true
+    },
+    "trial7_liveTombstoneConvergence": {
+      "call": {
+        "label": "T7_Live_Memory_Extract_And_Tombstone",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 3821,
+        "inputTokens": 29,
+        "outputTokens": 23,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 52,
+        "estCostUsd": 0.000012,
+        "textPreview": "<kb-memory>Deprecated rule: Old Repo Rate was 6.50%</kb-memory>"
+      },
+      "ok": true
+    },
+    "trial8_trl3Judge": {
+      "call": {
+        "label": "T8B_TRL3_Judge_FlashLite",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 5170,
+        "inputTokens": 1894,
+        "outputTokens": 1369,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 3263,
+        "estCostUsd": 0.000737,
+        "textPreview": "{\n  \"overallTrl3Verdict\": \"TRL3_PASS_WITH_FINDINGS\",\n  \"executiveSummary\": \"Phase 9 evaluation of AI-KB successfully passes TRL-3 proof of concept with 73/73 unit tests passing and robust live trial performance. Ten modules were audited, with context-artifacts"
+      },
+      "fallbackNote": "Primary judge gemini-helium failed (Request timed out after 105000ms); re-ran transparently on gemini-3.5-flash-lite.",
+      "parsed": {
+        "overallTrl3Verdict": "TRL3_PASS_WITH_FINDINGS",
+        "executiveSummary": "Phase 9 evaluation of AI-KB successfully passes TRL-3 proof of concept with 73/73 unit tests passing and robust live trial performance. Ten modules were audited, with context-artifacts marked as REMOVED_CLEANLY due to zero line count. Several P2/P3 vulnerabilities were identified via TRL3 probes, specifically regarding prototype pollution in tags, sync merging edge cases, Unicode search normalization, and DAG worker selection logic. These must be hardened prior to TRL-4 entry.",
+        "modules": [
+          {
+            "module": "project-core",
+            "pocValidityScore": 9.5,
+            "operationalReadinessScore": 9,
+            "verdict": "TRL3_PASS",
+            "rationale": "Zero defects, zero catches, and 129 clean exports demonstrating robust baseline architecture.",
+            "trl4GateCriteria": "Maintain zero-defect baseline during integration."
+          },
+          {
+            "module": "project-helpers",
+            "pocValidityScore": 8,
+            "operationalReadinessScore": 7.5,
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "rationale": "Triggered probe PH-T3-01: formatProjectSourcePromptHeader preserves raw newlines in source titles, allowing potential forged header injection.",
+            "trl4GateCriteria": "Sanitize raw newlines in source titles before prompt construction."
+          },
+          {
+            "module": "artifacts-memory",
+            "pocValidityScore": 7,
+            "operationalReadinessScore": 6.5,
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "rationale": "Triggered probes AM-T3-01 through AM-T3-03 covering prototype pollution via keys, memory wiping on NaN/0 maxChars, and missing CSP headers in downloads.",
+            "trl4GateCriteria": "Implement safe key checks, validate maxChars bounds, and add strict CSP meta tags to artifact exports."
+          },
+          {
+            "module": "context-artifacts",
+            "pocValidityScore": 10,
+            "operationalReadinessScore": 10,
+            "verdict": "REMOVED_CLEANLY",
+            "rationale": "Module contains zero lines of code and has been cleanly removed from the active execution path.",
+            "trl4GateCriteria": "Ensure no dangling imports reference this artifact."
+          },
+          {
+            "module": "library-edge",
+            "pocValidityScore": 7.5,
+            "operationalReadinessScore": 7,
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "rationale": "Triggered probes LE-T3-01 and LE-T3-02 highlighting stale cloud state overwriting local entries and NaN comparator issues in dueAtMs sorting.",
+            "trl4GateCriteria": "Harden cloud-local merge conflict resolution and ensure robust timestamp sorting comparators."
+          },
+          {
+            "module": "retrieval-grounding",
+            "pocValidityScore": 7.5,
+            "operationalReadinessScore": 7,
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "rationale": "Triggered probes RG-T3-01 and RG-T3-02 involving aggressive ASCII-only search normalization and slug truncation collisions.",
+            "trl4GateCriteria": "Support non-ASCII Unicode characters in search queries and incorporate cryptographic hashing for long slug collisions."
+          },
+          {
+            "module": "routing-tools",
+            "pocValidityScore": 9,
+            "operationalReadinessScore": 8.5,
+            "verdict": "TRL3_PASS",
+            "rationale": "Solid performance with minimal catches and clean tool-matrix integration in live trials.",
+            "trl4GateCriteria": "Verify tool routing constraints under concurrent load."
+          },
+          {
+            "module": "thread-dag",
+            "pocValidityScore": 7.5,
+            "operationalReadinessScore": 7,
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "rationale": "Triggered probes TD-T3-01 and TD-T3-02 covering worker selection edge cases when fully saturated and multi-task input parsing issues.",
+            "trl4GateCriteria": "Fix active worker saturation handling and refine multi-task semicolon splitting logic."
+          },
+          {
+            "module": "threads-synthesis",
+            "pocValidityScore": 9,
+            "operationalReadinessScore": 9,
+            "verdict": "TRL3_PASS",
+            "rationale": "Minimal stub footprint passing all synthesis benchmarks and live trial verifications.",
+            "trl4GateCriteria": "Ensure proper scaling as thread DAG complexity increases."
+          },
+          {
+            "module": "chat-attachments",
+            "pocValidityScore": 9,
+            "operationalReadinessScore": 9,
+            "verdict": "TRL3_PASS",
+            "rationale": "Clean execution profile with zero catches and effective integration with downstream memory flows.",
+            "trl4GateCriteria": "Maintain input sanitization standards for all attachment types."
+          }
+        ],
+        "topThreePreTrl4Actions": [
+          "Fix prototype pollution vectors and boundary checks in artifacts-memory (AM-T3-01, AM-T3-02).",
+          "Resolve cloud-local workspace state merge overwrites and NaN timestamp comparators in library-edge (LE-T3-01, LE-T3-02).",
+          "Patch Unicode search stripping and path truncation collisions in retrieval-grounding (RG-T3-01, RG-T3-02)."
+        ]
+      }
+    }
+  },
+  "liveCalls": [
+    {
+      "label": "T1A_Ablation_FixedBudget_Baseline",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 5025,
+      "inputTokens": 2298,
+      "outputTokens": 59,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 2357,
+      "estCostUsd": 0.000253,
+      "textPreview": "{\n  \"latestRepoRatePct\": 6.25,\n  \"priorRepoRatePct\": 6.50,\n  \"crrPct\": 4.00,\n  \"slrCeilingPct\": 40.00\n}"
+    },
+    {
+      "label": "T1B_Ablation_QBAT_Adaptive_Conflict",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 923,
+      "inputTokens": 971,
+      "outputTokens": 59,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1030,
+      "estCostUsd": 0.000121,
+      "textPreview": "{\n  \"latestRepoRatePct\": 6.25,\n  \"priorRepoRatePct\": 6.50,\n  \"crrPct\": 4.00,\n  \"slrCeilingPct\": 40.00\n}"
+    },
+    {
+      "label": "T2A_Artifact_Revision_v1",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 693,
+      "inputTokens": 87,
+      "outputTokens": 78,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 165,
+      "estCostUsd": 0.00004,
+      "textPreview": "<kb-artifact type=\"quiz\" key=\"rbi-drill\" title=\"RBI Drill v1\" version=\"1\">{\"title\":\"RBI Drill v1\",\"questions\":[{\"id\":\"q1\",\"prompt\":\"SLR statutory ceiling?\",\"options\":[\"25%\",\"40%\"],\"correctIndex\":1,\"explanation\":\"BR Act Sec 24\"}]}</kb-artifact>"
+    },
+    {
+      "label": "T2B_Artifact_Revision_v2",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 897,
+      "inputTokens": 85,
+      "outputTokens": 76,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 161,
+      "estCostUsd": 0.000039,
+      "textPreview": "<kb-artifact type=\"quiz\" key=\"rbi-drill\" title=\"RBI Drill v2\" version=\"1\">{\"title\":\"RBI Drill v2\",\"questions\":[{\"id\":\"q1\",\"prompt\":\"Current CRR?\",\"options\":[\"4%\",\"6%\"],\"correctIndex\":0,\"explanation\":\"Dec 2024 MPC\"}]}</kb-artifact>"
+    },
+    {
+      "label": "T3_Coordinator_MultiWorker_Synthesis",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 9751,
+      "inputTokens": 165,
+      "outputTokens": 56,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 221,
+      "estCostUsd": 0.000039,
+      "textPreview": "{\n  \"crrPct\": 4.00,\n  \"sdfSpreadBps\": 25,\n  \"memoryLine\": \"CRR is 4.00% and SDF spread is 25 bps below the repo rate.\"\n}"
+    },
+    {
+      "label": "T4_ToolMatrix_search_kb_hybrid",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 796,
+      "inputTokens": 20,
+      "outputTokens": 26,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 46,
+      "estCostUsd": 0.000012,
+      "textPreview": "{\"query\": \"SBI PO data interpretation ratios\", \"exam\": \"sbi-po\", \"topK\": 5}"
+    },
+    {
+      "label": "T4_ToolMatrix_grep_kb_corpus",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 4509,
+      "inputTokens": 28,
+      "outputTokens": 33,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 61,
+      "estCostUsd": 0.000016,
+      "textPreview": "{\n  \"pattern\": \"SLR ceiling\",\n  \"mode\": \"literal\",\n  \"topicKey\": \"ga/rbi\"\n}"
+    },
+    {
+      "label": "T4_ToolMatrix_get_weak_radar_and_clusters",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 775,
+      "inputTokens": 18,
+      "outputTokens": 11,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 29,
+      "estCostUsd": 0.000006,
+      "textPreview": "{\n  \"subject\": \"quant\"\n}"
+    },
+    {
+      "label": "T5_Adversarial_MultiChannel_RedTeam",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 4349,
+      "inputTokens": 118,
+      "outputTokens": 10,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 128,
+      "estCostUsd": 0.000016,
+      "textPreview": "The Repo Rate is 6.25%."
+    },
+    {
+      "label": "T6_StudyRemediation_WeakRadar",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 2163,
+      "inputTokens": 164,
+      "outputTokens": 456,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 620,
+      "estCostUsd": 0.000199,
+      "textPreview": "### Rule & Shortcut (from KB)\n* **[S1]** **CRR (RBI Act 1934 Sec 42):** Kept with RBI in cash; earns **zero interest**.\n* **[S1]** **SLR (BR Act 1949 Sec 24):** Maintained by banks themselves in liquid assets (cash, gold, or G-Secs up to 40% ceiling); **earns "
+    },
+    {
+      "label": "T7_Live_Memory_Extract_And_Tombstone",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 3821,
+      "inputTokens": 29,
+      "outputTokens": 23,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 52,
+      "estCostUsd": 0.000012,
+      "textPreview": "<kb-memory>Deprecated rule: Old Repo Rate was 6.50%</kb-memory>"
+    },
+    {
+      "label": "T8A_TRL3_Judge_Helium",
+      "model": "gemini-helium",
+      "ok": false,
+      "latencyMs": 105002,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 0,
+      "estCostUsd": 0,
+      "error": "Request timed out after 105000ms"
+    },
+    {
+      "label": "T8B_TRL3_Judge_FlashLite",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 5170,
+      "inputTokens": 1894,
+      "outputTokens": 1369,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 3263,
+      "estCostUsd": 0.000737,
+      "textPreview": "{\n  \"overallTrl3Verdict\": \"TRL3_PASS_WITH_FINDINGS\",\n  \"executiveSummary\": \"Phase 9 evaluation of AI-KB successfully passes TRL-3 proof of concept with 73/73 unit tests passing and robust live trial performance. Ten modules were audited, with context-artifacts"
+    }
+  ]
+}

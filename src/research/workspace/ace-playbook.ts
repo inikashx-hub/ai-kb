@@ -144,7 +144,9 @@ export function normalizeAcePlaybook(raw: unknown): AcePlaybookState {
   for (const b of rawBullets) {
     if (!b || typeof b !== 'object') continue;
     const rec = b as Record<string, unknown>;
-    const text = sanitizeText(rec.text, 260);
+    const rawText = String(rec.text ?? '');
+    if (INJECTION_RE.test(rawText)) continue;
+    const text = sanitizeText(rawText, 260);
     const id = sanitizeText(rec.id, 40);
     if (!id || !text) continue;
     const rawSec = String(rec.section || 'strategy').toLowerCase() as PlaybookSection;
@@ -205,7 +207,8 @@ export function applyAcePlaybookDeltas(
   const cur = normalizeAcePlaybook(state);
   const maxBullets = Math.max(10, Math.min(200, Math.floor(Number(opts.maxBullets) || DEFAULT_MAX_PLAYBOOK_BULLETS)));
   const maxHistory = Math.max(10, Math.min(300, Math.floor(Number(opts.maxHistory) || DEFAULT_MAX_PLAYBOOK_HISTORY)));
-  const dedupThreshold = Number.isFinite(Number(opts.dedupThreshold)) ? Number(opts.dedupThreshold) : 0.72;
+  const rawThreshold = Number(opts.dedupThreshold);
+  const dedupThreshold = Number.isFinite(rawThreshold) ? Math.max(0.05, Math.min(1, rawThreshold)) : 0.72;
   const nowIso = String(opts.nowIso || new Date().toISOString());
 
   const bullets = cur.bullets.map(b => ({ ...b, scopes: b.scopes.slice() }));
@@ -219,12 +222,13 @@ export function applyAcePlaybookDeltas(
   for (const delta of Array.isArray(deltas) ? deltas : []) {
     if (!delta || typeof delta !== 'object') continue;
     if (delta.op === 'add') {
-      const text = sanitizeText(delta.text, 260);
-      if (!text) continue;
-      if (INJECTION_RE.test(text)) {
+      const rawText = String(delta.text ?? '');
+      if (INJECTION_RE.test(rawText)) {
         blockedCount += 1;
         continue;
       }
+      const text = sanitizeText(rawText, 260);
+      if (!text) continue;
       const section: PlaybookSection = VALID_SECTIONS.includes(delta.section) ? delta.section : 'strategy';
       const newTokens = tokenize(text);
       const scopes = normalizeScopes(delta.scopes);
@@ -288,11 +292,13 @@ export function applyAcePlaybookDeltas(
         history.push({ op: 'harmful', targetId: target.id, summary: `+1 harmful (${target.harmfulCount})`, at: nowIso });
       }
     } else if (delta.op === 'refine') {
-      const text = sanitizeText(delta.text, 260);
-      if (!text || INJECTION_RE.test(text)) {
-        if (text) blockedCount += 1;
+      const rawText = String(delta.text ?? '');
+      if (INJECTION_RE.test(rawText)) {
+        blockedCount += 1;
         continue;
       }
+      const text = sanitizeText(rawText, 260);
+      if (!text) continue;
       const target = bullets.find(b => b.id === delta.id);
       if (!target) continue;
       target.text = text;

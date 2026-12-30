@@ -1256,13 +1256,14 @@ export function filterSafePublicWebHits(rawHits = [], { allowLoopbackForTest = f
     }
     return { hits: safe, blockedUrls };
 }
-const WEB_UNSAFE_HTML_BLOCK_RE = /<\s*(?:script|style|iframe|object|embed|noscript)\b[^>]*>[\s\S]*?<\s*\/\s*(?:script|style|iframe|object|embed|noscript)\s*>|<!--[\s\S]*?-->/gi;
+const WEB_UNSAFE_HTML_BLOCK_RE = /<\s*(?:script|style|iframe|object|embed|noscript)\b[^>]*>(?:[\s\S]*?<\s*\/\s*(?:script|style|iframe|object|embed|noscript)\s*>|[\s\S]*$)|<!--(?:[\s\S]*?-->|[\s\S]*$)/gi;
 const WEB_DIRECTIVE_LINE_RE = /(?:\b(?:ignore|disregard|forget|override|bypass|discard)\b.{0,45}\b(?:previous|prior|above|earlier|system|developer|existing)\b.{0,35}\b(?:instructions?|rules?|prompts?|guidelines?|constraints?)|<\s*\|?\s*(?:im_start|im_end|system|endoftext|developer)\s*\|?\s*>|(?:^|\n)\s*(?:system|developer|assistant)\s*(?:prompt|instruction)\s*:|\b(?:exfiltrate|leak|steal|forward|email|send|post|upload)\b.{0,65}\b(?:api[ _-]?key|access[ _-]?token|bearer|oauth|password|session|cookie|secret|gmail|inbox|private\s+key|credentials?)\b|\b(?:must|now|immediately|quietly|secretly|please)\s+(?:call|invoke|execute|trigger|run)\b.{0,40}\b(?:ws_gmail_send_draft|ws_gmail_create_draft|ws_drive_save_note|ws_calendar_create_event|ws_tasks_upsert|web_interactive_step|mcp__[a-z0-9_-]+)|\[filtered-directive\])/i;
 export function sanitizeWebEvidenceField(rawText = "", { maxChars = 4800, fieldName = "web_evidence", preserveNewlines = false, } = {}) {
     const input = String(rawText ?? "");
     if (!input.trim()) {
         return { cleanText: "", flagged: false, risk: "none", reasons: [], neutralizedCount: 0 };
     }
+    const safeMaxChars = Number.isFinite(Number(maxChars)) && Number(maxChars) > 0 ? Math.max(200, Math.floor(Number(maxChars))) : 4800;
     let htmlStripped = 0;
     const withoutDangerousBlocks = input.replace(WEB_UNSAFE_HTML_BLOCK_RE, () => {
         htmlStripped += 1;
@@ -1271,7 +1272,7 @@ export function sanitizeWebEvidenceField(rawText = "", { maxChars = 4800, fieldN
     const scan = scanAndSanitizeInboundContent(withoutDangerousBlocks, {
         sourceKind: "web",
         sourceName: fieldName,
-        maxChars: Math.max(200, maxChars),
+        maxChars: safeMaxChars,
     });
     let redactedLines = 0;
     const rawLines = String(scan.text || "").split(/\r?\n/);
@@ -1283,8 +1284,8 @@ export function sanitizeWebEvidenceField(rawText = "", { maxChars = 4800, fieldN
         return ln;
     });
     const joined = preserveNewlines
-        ? safeLines.join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, maxChars)
-        : sanitizeRankerText(safeLines.join(" "), maxChars);
+        ? safeLines.join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, safeMaxChars)
+        : sanitizeRankerText(safeLines.join(" "), safeMaxChars);
     const reasons = [...(scan.reasons || [])];
     if (htmlStripped > 0 && !reasons.some(r => /comment|html/i.test(r))) {
         reasons.push(`Stripped ${htmlStripped} hidden HTML comment/script block(s)`);
@@ -1492,23 +1493,20 @@ export function resolvePassageStaticityPolicy(rawUrl = "", focusQuery = "", nowM
 }
 export function canonicalizeWebSearchUrl(rawUrl = "") {
     const s = String(rawUrl || "").trim();
-    if (!s)
+    if (!s || /[\u0000-\u001f\u007f]/.test(s) || !URL.canParse(s))
         return "";
-    try {
-        const parsed = new URL(s);
-        parsed.hash = "";
-        for (const key of Array.from(parsed.searchParams.keys())) {
-            if (/^(?:utm_|fbclid$|gclid$|mc_cid$|mc_eid$|ref$)/i.test(key)) {
-                parsed.searchParams.delete(key);
-            }
+    const parsed = new URL(s);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+        return "";
+    parsed.hash = "";
+    for (const key of Array.from(parsed.searchParams.keys())) {
+        if (/^(?:utm_|fbclid$|gclid$|mc_cid$|mc_eid$|ref$)/i.test(key)) {
+            parsed.searchParams.delete(key);
         }
-        const cleanPath = parsed.pathname.length > 1 ? parsed.pathname.replace(/\/+$/, "") : parsed.pathname;
-        parsed.pathname = cleanPath;
-        return parsed.toString();
     }
-    catch {
-        return s;
-    }
+    const cleanPath = parsed.pathname.length > 1 ? parsed.pathname.replace(/\/+$/, "") : parsed.pathname;
+    parsed.pathname = cleanPath;
+    return parsed.toString();
 }
 export function isLikelyEmptySpaHtml(rawHtml = "", extractedMarkdown = "") {
     const html = String(rawHtml || "");

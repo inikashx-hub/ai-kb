@@ -68,7 +68,8 @@ export function normalizeMakeAttachment(filename = '', rawText = '', maxChars = 
         .trim()
         .slice(0, 80) || 'reference.txt';
     const normalized = String(rawText || '').replace(/\r\n/g, '\n').trim();
-    const limit = Math.max(500, Number(maxChars) || 16000);
+    const rawLimit = Number(maxChars);
+    const limit = Number.isFinite(rawLimit) ? Math.max(500, Math.min(20_000, Math.trunc(rawLimit))) : 16000;
     const truncated = normalized.length > limit;
     const text = truncated ? normalized.slice(0, limit) : normalized;
     return {
@@ -404,8 +405,9 @@ export function splitMarkdownTableRow(line = '') {
 }
 export function csvEscapeCell(val = '') {
     const raw = String(val ?? '');
+    const trimmedStart = raw.replace(/^[ \t\r\n]+/, '');
     const isSafeNegativeNumber = (typeof val === 'number' && Number.isFinite(val)) || /^-\d+(?:\.\d+)?$/.test(raw);
-    const str = !isSafeNegativeNumber && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    const str = !isSafeNegativeNumber && (/^[=+\-@\t\r]/.test(raw) || /^[=+\-@]/.test(trimmedStart)) ? `'${raw}` : raw;
     if (/[",\r\n]/.test(str)) {
         return `"${str.replace(/"/g, '""')}"`;
     }
@@ -463,9 +465,10 @@ export function buildPrintableDeliverableHtml(deliverable = {}, renderedHtml = '
     const rawBody = renderedHtml
         ? String(renderedHtml)
             .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-            .replace(/<(?:iframe|object|embed)\b[^>]*>[\s\S]*?<\/(?:iframe|object|embed)>/gi, '')
-            .replace(/<(?:iframe|object|embed)\b[^>]*\/?>/gi, '')
+            .replace(/<(?:iframe|object|embed|svg|form)\b[^>]*>[\s\S]*?<\/(?:iframe|object|embed|svg|form)>/gi, '')
+            .replace(/<(?:iframe|object|embed|svg|form|meta|base|link)\b[^>]*\/?>/gi, '')
             .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+            .replace(/\s+(href|src|action|formaction)\s*=\s*(?:"\s*(?:javascript|vbscript|data):[^"]*"|'\s*(?:javascript|vbscript|data):[^']*'|(?:\s*(?:javascript|vbscript|data):[^\s>]*))/gi, '')
         : `<pre>${escapeHtmlBasic(deliverable?.content || '')}</pre>`;
     return `<!DOCTYPE html>
 <html lang="en">
@@ -547,7 +550,7 @@ export function extractStreamingDeliverablePreview(rawStreamText = '', fallbackT
         ? normalizeDeliverableType(fallbackFormat)
         : 'markdown';
     const defaultTitle = String(fallbackTitle || 'Live Draft').trim() || 'Live Draft';
-    const openTagMatches = [...cleaned.matchAll(/<(kb-artifact|artifact)\b([^>]*)>/gi)];
+    const openTagMatches = [...cleaned.matchAll(/<(kb-artifact|artifact)\b((?:"[^"]*"|'[^']*'|[^>])*)>/gi)];
     for (let i = openTagMatches.length - 1; i >= 0; i--) {
         const m = openTagMatches[i];
         const tagName = m[1].toLowerCase();

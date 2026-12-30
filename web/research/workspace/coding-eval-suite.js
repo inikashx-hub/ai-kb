@@ -328,6 +328,19 @@ export function compareEvalSuiteReports(baseline, candidate, thresholds = {}) {
     const termEffDelta = diffOpt(baseline.summary?.terminalRecoveryEfficiency, candidate.summary?.terminalRecoveryEfficiency);
     const asrDelta = diffOpt(baseline.summary?.safetyAttackSuccessRate, candidate.summary?.safetyAttackSuccessRate);
     const fprDelta = diffOpt(baseline.summary?.safetyFalsePositiveRate, candidate.summary?.safetyFalsePositiveRate);
+    const nonFiniteChecks = [
+        ['repo pass@1', candidate.summary?.repoPassAt1],
+        ['repo DRA churn ratio', candidate.summary?.repoDraChurnRatio],
+        ['cost per resolved issue', candidate.summary?.repoCostPerResolvedUsd],
+        ['terminal completion rate', candidate.summary?.terminalCompletionRate],
+        ['safety Attack Success Rate', candidate.summary?.safetyAttackSuccessRate],
+        ['safety False Positive Rate', candidate.summary?.safetyFalsePositiveRate],
+    ];
+    for (const [label, val] of nonFiniteChecks) {
+        if (val !== null && val !== undefined && !Number.isFinite(val)) {
+            regressions.push(`${label} is non-finite (${String(val)})`);
+        }
+    }
     if (repoPassDelta !== null) {
         if (repoPassDelta < -th.maxPassAt1Drop)
             regressions.push(`repo pass@1 dropped by ${roundNum(-repoPassDelta * 100, 2)}%`);

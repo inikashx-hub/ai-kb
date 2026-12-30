@@ -291,24 +291,36 @@ export function compressCandidateTrajectory(input: {
   checkpointId?: string;
   treeOid?: string;
 }): CompressedCandidateTrajectory {
-  const diagnosticsErrorCount = Math.max(0, Math.floor(Number(input.diagnostics?.errorCount || 0)));
-  const diagnosticsWarningCount = Math.max(0, Math.floor(Number(input.diagnostics?.warningCount || 0)));
-  const diagPassed = input.diagnostics?.ok !== false && diagnosticsErrorCount === 0;
+  const rawDiagErr = input.diagnostics?.errorCount;
+  const diagErrInvalid = rawDiagErr !== undefined && rawDiagErr !== null && !Number.isFinite(Number(rawDiagErr));
+  const diagnosticsErrorCount = diagErrInvalid ? 1 : Math.max(0, Math.floor(Number(rawDiagErr || 0)));
+  const rawDiagWarn = input.diagnostics?.warningCount;
+  const diagnosticsWarningCount =
+    rawDiagWarn !== undefined && rawDiagWarn !== null && Number.isFinite(Number(rawDiagWarn))
+      ? Math.max(0, Math.floor(Number(rawDiagWarn)))
+      : 0;
+  const diagPassed = !diagErrInvalid && input.diagnostics?.ok !== false && diagnosticsErrorCount === 0;
 
   const testsSkipped = input.tests?.skipped !== false && input.tests?.ok === undefined
     ? true
     : Boolean(input.tests?.skipped);
-  const securityFindingCount = Math.max(0, Math.floor(Number(input.security?.findingCount || 0)));
-  const securityPassed = input.security?.passed !== false && input.security?.ok !== false && securityFindingCount === 0;
+  const rawSecCnt = input.security?.findingCount;
+  const secCntInvalid = rawSecCnt !== undefined && rawSecCnt !== null && !Number.isFinite(Number(rawSecCnt));
+  const securityFindingCount = secCntInvalid ? 1 : Math.max(0, Math.floor(Number(rawSecCnt || 0)));
+  const securityPassed =
+    !secCntInvalid && input.security?.passed !== false && input.security?.ok !== false && securityFindingCount === 0;
 
-  const additions = Math.max(0, Math.floor(Number(input.additions || 0)));
-  const deletions = Math.max(0, Math.floor(Number(input.deletions || 0)));
+  const additions = Number.isFinite(Number(input.additions || 0)) ? Math.max(0, Math.floor(Number(input.additions || 0))) : 0;
+  const deletions = Number.isFinite(Number(input.deletions || 0)) ? Math.max(0, Math.floor(Number(input.deletions || 0))) : 0;
   const diffLines = additions + deletions;
   const testsPassed = testsSkipped
     ? diffLines > 0
     : Boolean(input.tests?.ok && Number(input.tests?.exitCode ?? 0) === 0);
-  const draFlaggedCount = Math.max(0, Math.floor(Number(input.dra?.flaggedHunks || 0)));
-  const draChurnRatio = Math.round(clamp(Number(input.dra?.churnRatio || 0), 0, 1) * 1000) / 1000;
+  const rawDraFlagged = input.dra?.flaggedHunks;
+  const draInvalid = rawDraFlagged !== undefined && rawDraFlagged !== null && !Number.isFinite(Number(rawDraFlagged));
+  const draFlaggedCount = draInvalid ? 1 : Math.max(0, Math.floor(Number(rawDraFlagged || 0)));
+  const rawDraChurn = Number(input.dra?.churnRatio || 0);
+  const draChurnRatio = Number.isFinite(rawDraChurn) ? Math.round(clamp(rawDraChurn, 0, 1) * 1000) / 1000 : 0;
   const changedFiles = Array.isArray(input.changedFiles)
     ? input.changedFiles.map(f => String(f || '').trim()).filter(Boolean).slice(0, 40)
     : [];
@@ -690,8 +702,16 @@ export function selectReplayCheckpoints(
   opts: { maxSeeds?: number; minDiffLines?: number; minFitnessScore?: number } = {}
 ): ReplayCheckpointSeed[] {
   const maxSeeds = Math.max(1, Math.min(MAX_ULTRACODE_K, Math.floor(Number(opts.maxSeeds) || 3)));
-  const minDiffLines = Math.max(0, Math.floor(Number(opts.minDiffLines ?? 1)));
-  const minFitnessScore = Number.isFinite(Number(opts.minFitnessScore)) ? Number(opts.minFitnessScore) : 1;
+  const rawMinDiff = opts.minDiffLines;
+  const minDiffLines =
+    rawMinDiff === undefined || rawMinDiff === null || !Number.isFinite(Number(rawMinDiff))
+      ? 1
+      : Math.max(0, Math.floor(Number(rawMinDiff)));
+  const rawMinFit = opts.minFitnessScore;
+  const minFitnessScore =
+    rawMinFit === undefined || rawMinFit === null || !Number.isFinite(Number(rawMinFit))
+      ? 1
+      : Number(rawMinFit);
 
   const list: CompressedCandidateTrajectory[] = Array.isArray(candidates) ? candidates.slice() : [];
   const ranked = list
@@ -871,7 +891,11 @@ export function detectPatchHunkConflict(
   if (hunkA.filePath !== hunkB.filePath) {
     return { conflict: false, duplicate: false, reason: '' };
   }
-  const buffer = Math.max(0, Math.floor(Number(opts.proximityBuffer ?? 1)));
+  const rawBuffer = opts.proximityBuffer;
+  const buffer =
+    rawBuffer === undefined || rawBuffer === null || !Number.isFinite(Number(rawBuffer))
+      ? 1
+      : Math.max(0, Math.floor(Number(rawBuffer)));
 
   const sameHeaderSpan =
     hunkA.oldStart === hunkB.oldStart &&
@@ -922,9 +946,17 @@ export function planElitePatchIntegration(
   } = {}
 ): EliteIntegrationPlan {
   const allowPartialMerge = opts.allowPartialMerge !== false;
-  const proximityBuffer = Math.max(0, Math.floor(Number(opts.proximityBuffer ?? 1)));
+  const rawProximity = opts.proximityBuffer;
+  const proximityBuffer =
+    rawProximity === undefined || rawProximity === null || !Number.isFinite(Number(rawProximity))
+      ? 1
+      : Math.max(0, Math.floor(Number(rawProximity)));
   const maxMergedCandidates = Math.max(2, Math.min(MAX_ULTRACODE_K, Math.floor(Number(opts.maxMergedCandidates) || MAX_ULTRACODE_K)));
-  const minFitnessScore = Number.isFinite(Number(opts.minFitnessScore)) ? Number(opts.minFitnessScore) : 1;
+  const rawMinFitness = opts.minFitnessScore;
+  const minFitnessScore =
+    rawMinFitness === undefined || rawMinFitness === null || !Number.isFinite(Number(rawMinFitness))
+      ? 1
+      : Number(rawMinFitness);
 
   const withPatches = (Array.isArray(candidates) ? candidates : []).filter(
     c => c && typeof c.patchText === 'string' && c.patchText.trim().length > 0
@@ -1110,6 +1142,23 @@ export function applyDisjointHunksToBaseText(
   const working = normalizedOriginal === ''
     ? []
     : (hadTrailingNewline ? normalizedOriginal.slice(0, -1).split('\n') : normalizedOriginal.split('\n'));
+
+  // Reject colliding zero-line insertions or overlapping spans before mutating content
+  for (let i = 0; i < hunks.length; i += 1) {
+    for (let j = i + 1; j < hunks.length; j += 1) {
+      const a = hunks[i];
+      const b = hunks[j];
+      const check = detectPatchHunkConflict(a, b, { proximityBuffer: 0 });
+      if (check.conflict || (a.oldLines === 0 && b.oldLines === 0 && a.oldStart === b.oldStart)) {
+        return {
+          ok: false,
+          content: original,
+          appliedCount: 0,
+          error: check.reason || `Colliding insertion hunks at line ${a.oldStart} in ${a.filePath}.`,
+        };
+      }
+    }
+  }
 
   // Apply from bottom of file to top so earlier line numbers never shift
   const sortedDesc = hunks.slice().sort((a, b) => b.oldStart - a.oldStart);

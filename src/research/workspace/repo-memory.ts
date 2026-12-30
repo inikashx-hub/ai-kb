@@ -370,7 +370,7 @@ export function evaluateRepoPolicies(
     prBody?: string;
     checksPassed?: string[];
     diagnostics?: { ok?: boolean; errorCount?: number };
-    testRun?: { ok?: boolean };
+    testRun?: { ok?: boolean; skipped?: boolean };
     lintPassed?: boolean;
   } = {}
 ): RepoPolicyEvaluationResult {
@@ -436,8 +436,10 @@ export function evaluateRepoPolicies(
   }
 
   if (policies?.requireLintCheck || lintPassed === false) {
-    const lintOk = lintPassed !== false && (!diagnostics || (diagnostics.ok !== false && Number(diagnostics.errorCount || 0) === 0));
-    recordCheck(lintOk, 'required_lint', lintOk ? '' : `Lint/diagnostics reported errors (${Number(diagnostics?.errorCount || 0)} error(s)).`);
+    const errCount = Number(diagnostics?.errorCount ?? 0);
+    const errValid = Number.isFinite(errCount);
+    const lintOk = lintPassed !== false && (!diagnostics || (diagnostics.ok !== false && errValid && errCount === 0));
+    recordCheck(lintOk, 'required_lint', lintOk ? '' : `Lint/diagnostics reported errors (${errValid ? `${errCount} error(s)` : 'invalid errorCount'}).`);
   }
 
   if (policies?.requireConventionalCommit) {
@@ -467,7 +469,7 @@ export function evaluateRepoPolicies(
       warnings.push(`Required check not recorded as passing: "${reqCheck}".`);
     }
   }
-  if (testRun && testRun.ok === false) {
+  if (testRun && !testRun.skipped && testRun.ok === false) {
     recordCheck(false, 'test_run', `Test run exited with failure for "${commitMessage || prTitle || 'session'}".`);
   }
 
@@ -642,7 +644,8 @@ export function computeRewindPreview(activeNodes: any[] = [], checkpoints: any[]
   if (!target) {
     return { ok: false, error: `Checkpoint "${id || 'unknown'}" not found.`, target: null, keptNodes: nodes, droppedCount: 0 };
   }
-  let keepCount = Math.max(0, Math.min(nodes.length, Number(target.nodeCount ?? nodes.length)));
+  const rawKeepCount = Number(target.nodeCount ?? nodes.length);
+  let keepCount = Math.max(0, Math.min(nodes.length, Number.isFinite(rawKeepCount) ? rawKeepCount : nodes.length));
   if (target.lastNodeId) {
     const idx = nodes.findIndex(n => String(n?.id || '') === String(target.lastNodeId));
     if (idx >= 0) keepCount = idx + 1;
@@ -686,11 +689,12 @@ export function parseLoopIntervalMs(raw = ''): number {
   if (!m) return 0;
   const n = Number(m[1]);
   if (!Number.isFinite(n) || n <= 0) return 0;
+  const MAX_LOOP_INTERVAL_MS = 86_400_000;
   const unit = m[2] || 's';
-  if (unit === 'ms') return Math.round(n);
-  if (unit.startsWith('h')) return Math.round(n * 3_600_000);
-  if (unit.startsWith('m')) return Math.round(n * 60_000);
-  return Math.round(n * 1000);
+  if (unit === 'ms') return Math.min(MAX_LOOP_INTERVAL_MS, Math.round(n));
+  if (unit.startsWith('h')) return Math.min(MAX_LOOP_INTERVAL_MS, Math.round(n * 3_600_000));
+  if (unit.startsWith('m')) return Math.min(MAX_LOOP_INTERVAL_MS, Math.round(n * 60_000));
+  return Math.min(MAX_LOOP_INTERVAL_MS, Math.round(n * 1000));
 }
 
 export function parseGoalCommandArg(raw = '') {

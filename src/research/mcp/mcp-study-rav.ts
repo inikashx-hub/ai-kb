@@ -684,7 +684,29 @@ export function parseRavVlmCriticResponse(
       .replace(/^```json\s*/i, '')
       .replace(/^```\s*/i, '')
       .replace(/\s*```$/i, '');
-    const parsed = JSON.parse(clean) as Record<string, unknown>;
+    const parsedRaw: unknown = JSON.parse(clean);
+    if (!parsedRaw || typeof parsedRaw !== 'object' || Array.isArray(parsedRaw)) {
+      return {
+        used: false,
+        model: modelName,
+        verdict: 'revise',
+        visualScore: 0,
+        summary: 'VLM output was not a JSON object; relied on deterministic DOM & bounding-box critic.',
+        findings: [],
+      };
+    }
+    const parsed = parsedRaw as Record<string, unknown>;
+    const rawVerdict = typeof parsed.verdict === 'string' ? parsed.verdict.trim().toLowerCase() : '';
+    if (rawVerdict !== 'pass' && rawVerdict !== 'revise' && rawVerdict !== 'fail' && rawVerdict !== 'reject') {
+      return {
+        used: false,
+        model: modelName,
+        verdict: 'revise',
+        visualScore: 0,
+        summary: 'VLM output omitted or returned an unrecognized verdict; relied on deterministic DOM & bounding-box critic.',
+        findings: [],
+      };
+    }
     const rawFindings = Array.isArray(parsed.findings) ? parsed.findings : [];
     const findings: StudyRavVlmFinding[] = [];
     const validChecklist = new Set<StudyRavChecklistId>([
@@ -706,7 +728,7 @@ export function parseRavVlmCriticResponse(
         fixSuggestion: cleanRavString(obj.fixSuggestion || 'Adjust layout spacing', 140),
       });
     }
-    const verdict = parsed.verdict === 'revise' ? 'revise' : 'pass';
+    const verdict: 'pass' | 'revise' = rawVerdict === 'pass' ? 'pass' : 'revise';
     const visualScore = Math.round(clampRavNumber(parsed.visualScore, 0, 100, verdict === 'pass' ? 92 : 68));
     return {
       used: true,

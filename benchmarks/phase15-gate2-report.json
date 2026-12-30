@@ -1,0 +1,137 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 15,
+  "gate": 2,
+  "timestamp": "2026-12-30T02:06:00.000Z",
+  "verdict": "SIMPLIFY_DEFERRED",
+  "immutableGate1Baseline": "benchmarks/phase15-gate1-report.json",
+  "immutableGate1Sha256": "a2f08074436926e1388681e232616816ce7a0d16a06067a414c644d451fafda9",
+  "gate1RetestReport": "benchmarks/phase15-gate1-retest-report.json",
+  "gate1RetestSha256": "66f6696b2b1af4c73ecbc181b30ed37066a8cf52d4ac2f20bfd1bfd07f7bcecc",
+  "legacyGate1BugIds": [],
+  "strictV1AuditBugsClosed": [
+    {
+      "id": "P15-B01",
+      "severity": "P0",
+      "foundInGate": "gate1-v1-retest",
+      "module": "src/research/mcp/web-search-normalize.ts",
+      "symbol": "canonicalizeWebSearchUrl",
+      "status": "fixed"
+    },
+    {
+      "id": "P15-B02",
+      "severity": "P0",
+      "foundInGate": "gate1-v1-retest",
+      "module": "src/research/mcp/web-search-normalize.ts",
+      "symbol": "sanitizeWebEvidenceField",
+      "status": "fixed"
+    },
+    {
+      "id": "P15-B03",
+      "severity": "P1",
+      "foundInGate": "gate1-v1-retest",
+      "module": "src/research/mcp/web-search-ingest.ts",
+      "symbol": "extractBiTemporalFactsFromText",
+      "status": "fixed"
+    },
+    {
+      "id": "P15-B04",
+      "severity": "P1",
+      "foundInGate": "gate1-v1-retest",
+      "module": "src/research/mcp/web-search-ingest.ts",
+      "symbol": "filterBiTemporalFactsForQuery",
+      "status": "fixed"
+    },
+    {
+      "id": "P15-B05",
+      "severity": "P1",
+      "foundInGate": "gate1-v1-retest",
+      "module": "src/research/mcp/mcp-study-rav.ts",
+      "symbol": "parseRavVlmCriticResponse",
+      "status": "fixed"
+    },
+    {
+      "id": "P15-B06",
+      "severity": "P2",
+      "foundInGate": "gate1-v1-retest",
+      "module": "src/research/mcp/web-search-ingest.ts",
+      "symbol": "normalizeTemporalDateIso",
+      "status": "fixed"
+    },
+    {
+      "id": "P15-B07",
+      "severity": "P1",
+      "foundInGate": "gate1-v1-retest",
+      "module": "src/research/mcp/mcp-study-trace.ts",
+      "symbol": "interpolateTraceFrame",
+      "status": "fixed"
+    },
+    {
+      "id": "P15-B08",
+      "severity": "P2",
+      "foundInGate": "gate1-v1-retest",
+      "module": "src/research/mcp/web-search-layout.ts",
+      "symbol": "extractLayoutAwarePdfDocument",
+      "status": "fixed"
+    },
+    {
+      "id": "P15-B09",
+      "severity": "P2",
+      "foundInGate": "gate1-v1-retest",
+      "module": "src/research/mcp/web-search-planning.ts",
+      "symbol": "stripSearchOperatorsForPublicApis",
+      "status": "fixed"
+    }
+  ],
+  "closedGate1BugIds": [],
+  "noteOnLegacyBugIds": "Untouched legacy benchmarks/phase15-gate1-report.json recorded 0 named bugs. All 9 bugs (P15-B01..P15-B09) were discovered during the strict aikb-3gate-audit-v1 Gate-1 re-audit (pre-fix 6/15 -> post-fix 15/15) and are not falsely attributed to the legacy JSON.",
+  "openP0P1Count": 0,
+  "gate1RetestDeterministic": {
+    "preFix": "6/15",
+    "postFix": "15/15"
+  },
+  "unitAndSafetyTests": {
+    "passed": 52,
+    "failed": 0,
+    "suites": [
+      "src/research/mcp/mcp-study-rav.test.ts",
+      "src/research/mcp/mcp-study-trace.test.ts",
+      "src/research/mcp/web-search-mcp.test.ts",
+      "scripts/audit-phase15-gate1.test.ts",
+      "scripts/audit-phase15-gate2.test.ts"
+    ]
+  },
+  "researchTscCompile": "0 errors",
+  "qualityRatchet": {
+    "passed": false,
+    "newDriftIntroducedByPhase15": 0,
+    "preExistingBeforeTurn": {
+      "silentReturnCatch": "57 > 55 (+2)",
+      "topSingletons": "110 > 108 (+2)"
+    },
+    "afterTurn": {
+      "silentReturnCatch": "57 > 55 (+2)",
+      "topSingletons": "110 > 108 (+2)"
+    }
+  },
+  "physicalCleanup": {
+    "archived": [],
+    "deleted": [],
+    "barrelParity": "12/12 required exports present in src/research/mcp/web-search-mcp.ts"
+  },
+  "moduleLoc": {
+    "src/research/mcp/web-search-normalize.ts": { "preTurn": 2432, "postFix": 2431, "delta": -1 },
+    "src/research/mcp/web-search-verify.ts": { "preTurn": 2195, "postFix": 2195, "delta": 0 },
+    "src/research/mcp/web-search-evidence.ts": { "preTurn": 2304, "postFix": 2304, "delta": 0 },
+    "src/research/mcp/web-search-planning.ts": { "preTurn": 1718, "postFix": 1718, "delta": 0 },
+    "src/research/mcp/web-search-ingest.ts": { "preTurn": 981, "postFix": 1003, "delta": 22 },
+    "src/research/mcp/web-search-layout.ts": { "preTurn": 598, "postFix": 606, "delta": 8 },
+    "src/research/mcp/web-search-mcp.ts": { "preTurn": 78, "postFix": 78, "delta": 0 },
+    "src/research/mcp/pyq-current-affairs.ts": { "preTurn": 3633, "postFix": 3633, "delta": 0 },
+    "src/research/mcp/mcp-study-rav.ts": { "preTurn": 749, "postFix": 771, "delta": 22 },
+    "src/research/mcp/mcp-study-trace.ts": { "preTurn": 964, "postFix": 970, "delta": 6 }
+  },
+  "totalLocPreTurn": 15652,
+  "totalLocPostFix": 15709,
+  "netDeltaFromPreTurn": 57
+}

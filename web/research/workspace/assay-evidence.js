@@ -133,6 +133,9 @@ export function normalizeAssayLedger(raw) {
  * Replaces any older record for the same `(kind, command)` slot so status stays current.
  */
 export function recordAssayEvidence(ledger, input, opts = {}) {
+    if (!VALID_CHECK_KINDS.includes(input.kind)) {
+        throw new Error(`Invalid Assay check kind: "${String(input.kind)}".`);
+    }
     const cur = normalizeAssayLedger(ledger);
     const maxRecords = Math.max(8, Math.min(100, Math.floor(Number(opts.maxRecords) || DEFAULT_MAX_ASSAY_RECORDS)));
     const nowIso = String(input.nowIso || new Date().toISOString());

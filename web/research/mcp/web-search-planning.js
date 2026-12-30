@@ -285,7 +285,7 @@ export function extractSeekAnchorTerms(hitsOrCandidates = [], prefetchedPassages
  */
 export function stripSearchOperatorsForPublicApis(query = "") {
     return String(query || "")
-        .replace(/(?:^|\s)-?site:[^\s]+/gi, " ")
+        .replace(/(?:^|\s)-?site:[^\s]*/gi, " ")
         .replace(/\s+/g, " ")
         .trim();
 }

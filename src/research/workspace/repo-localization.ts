@@ -231,7 +231,8 @@ function buildNormalizedFileAdjacency(
     const a = resolveFilePath(aRaw, nodeMap);
     const b = resolveFilePath(bRaw, nodeMap);
     if (!a || !b || a === b || !nodeMap.has(a) || !nodeMap.has(b)) return;
-    const baseW = (edgeWeights[kind] ?? 0.5) * Math.max(0.05, weightScale);
+    const safeScale = Number.isFinite(weightScale) ? weightScale : 1;
+    const baseW = (edgeWeights[kind] ?? 0.5) * Math.max(0.05, safeScale);
 
     const record = (from: string, to: string, w: number): void => {
       const bucket = neighbors.get(from);
@@ -271,7 +272,8 @@ function buildNormalizedFileAdjacency(
     const b = String(ce?.b || ce?.to || '').trim();
     if (!a || !b) continue;
     const rawCount = Number(ce?.count ?? ce?.weight ?? 1);
-    const normWeight = Math.min(2.5, Math.max(0.4, Math.log2(1 + Math.max(1, rawCount))));
+    const safeCount = Number.isFinite(rawCount) ? Math.max(1, rawCount) : 1;
+    const normWeight = Math.min(2.5, Math.max(0.4, Math.log2(1 + safeCount)));
     addUndirectedFileEdge(a, b, 'co_change', normWeight, undefined, 1.0);
   }
 
@@ -473,7 +475,9 @@ export function runPersonalizedPageRank(
     let totalW = 0;
     if (nbrs) {
       for (const edge of nbrs.values()) {
-        totalW += Math.max(0, edge.weight);
+        if (Number.isFinite(edge.weight)) {
+          totalW += Math.max(0, edge.weight);
+        }
       }
     }
     outWeight.set(id, totalW);
@@ -507,7 +511,7 @@ export function runPersonalizedPageRank(
       const nbrs = neighbors.get(id);
       if (!nbrs) continue;
       for (const [tgt, edge] of nbrs.entries()) {
-        if (edge.weight <= 0 || !next.has(tgt)) continue;
+        if (!Number.isFinite(edge.weight) || edge.weight <= 0 || !next.has(tgt)) continue;
         next.set(tgt, (next.get(tgt) || 0) + share * edge.weight);
       }
     }
@@ -534,9 +538,14 @@ export function fuseRankingsRrf(
   k = 60
 ): Map<string, number> {
   const fused = new Map<string, number>();
-  const rrfK = Math.max(1, Number(k) || 60);
+  const rrfK = Math.max(1, Number.isFinite(Number(k)) && Number(k) > 0 ? Number(k) : 60);
   for (const ranking of rankings) {
-    const w = ranking.weight === undefined ? 1 : Math.max(0, ranking.weight);
+    const w =
+      ranking.weight === undefined
+        ? 1
+        : Number.isFinite(ranking.weight)
+          ? Math.max(0, ranking.weight)
+          : 0;
     if (w <= 0) continue;
     for (let i = 0; i < ranking.ids.length; i++) {
       const id = ranking.ids[i];

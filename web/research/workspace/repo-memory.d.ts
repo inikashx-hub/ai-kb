@@ -83,6 +83,7 @@ export declare function evaluateRepoPolicies(policies?: Partial<CompiledRepoPoli
     };
     testRun?: {
         ok?: boolean;
+        skipped?: boolean;
     };
     lintPassed?: boolean;
 }): RepoPolicyEvaluationResult;

@@ -168,10 +168,10 @@ export function normalizeAuditDecisionEntry(raw: any = {}) {
     source: String(src.source || 'prospective').slice(0, 48),
     focusState: String(src.focusState || 'idle').slice(0, 32),
     decision,
-    netValue: Number(Number(src.netValue ?? 0).toFixed(3)),
-    expectedUtility: Number(Number(src.expectedUtility ?? 0).toFixed(3)),
-    interruptionCost: Number(Number(src.interruptionCost ?? 0).toFixed(3)),
-    optionValueOfWaiting: Number(Number(src.optionValueOfWaiting ?? 0).toFixed(3)),
+    netValue: Number((Number.isFinite(Number(src.netValue)) ? Number(src.netValue) : 0).toFixed(3)),
+    expectedUtility: Number((Number.isFinite(Number(src.expectedUtility)) ? Number(src.expectedUtility) : 0).toFixed(3)),
+    interruptionCost: Number((Number.isFinite(Number(src.interruptionCost)) ? Number(src.interruptionCost) : 0).toFixed(3)),
+    optionValueOfWaiting: Number((Number.isFinite(Number(src.optionValueOfWaiting)) ? Number(src.optionValueOfWaiting) : 0).toFixed(3)),
     staleReason: String(src.staleReason || '').slice(0, 80),
     rationale: String(src.rationale || '').slice(0, 320),
     contentHash: String(src.contentHash || '').slice(0, 80),
@@ -271,8 +271,10 @@ export function evaluateProactiveIntervention({
     return false;
   });
 
-  const baseUtility = Math.max(0, Math.min(1, Number(cand.expectedUtility ?? 0.72)));
-  const confidence = Math.max(0.2, Math.min(1, Number(cand.confidence ?? 0.85)));
+  const rawBaseUtil = Number(cand.expectedUtility);
+  const rawConf = Number(cand.confidence);
+  const baseUtility = Math.max(0, Math.min(1, Number.isFinite(rawBaseUtil) ? rawBaseUtil : 0.72));
+  const confidence = Math.max(0.2, Math.min(1, Number.isFinite(rawConf) ? rawConf : 0.85));
   const expectedUtility = Number((baseUtility * (0.7 + 0.3 * confidence) * (0.65 + 0.35 * cal.trustScore)).toFixed(3));
 
   const focusBaseCost =
@@ -456,7 +458,7 @@ export function evaluateCueMatch(intention: any, studyState: any = {}, nowMs = D
     const matchingEvents = ingestedEvents.filter((ev: any) => {
       if (!ev || ev.sourceKind !== intention.triggerType) return false;
       const ageMs = nowMs - (Number(ev.ingestedAtMs) || Date.parse(ev.occurredAt || '') || nowMs);
-      if (ageMs > lookbackMs) return false;
+      if (ageMs < 0 || ageMs > lookbackMs) return false;
       const hay = `${ev.title || ''} ${ev.summary || ''} ${ev.subject || ''} ${ev.sourceId || ''} ${ev.slotId || ''} ${(ev.topicTags || []).join(' ')}`;
       return !re || re.test(hay);
     });
@@ -524,7 +526,10 @@ export function normalizeStudyTelemetrySnapshot(raw: any = {}, nowMs = Date.now(
             section: String(m.section || '').slice(0, 60),
             subject: String(m.subject || '').slice(0, 60),
             weakest_area: String(m.weakest_area || '').slice(0, 80),
-            accuracyPct: Number(m.accuracyPct ?? m.accuracy ?? m.scorePct ?? m.score ?? 100),
+            accuracyPct: (() => {
+              const v = Number(m.accuracyPct ?? m.accuracy ?? m.scorePct ?? m.score ?? 100);
+              return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : 100;
+            })(),
           }
         : null
     )
@@ -539,13 +544,13 @@ export function normalizeStudyTelemetrySnapshot(raw: any = {}, nowMs = Date.now(
           ? {
               topic: String(t[0] || '').slice(0, 80),
               subject: String(t[0] || '').split('->')[0]?.trim() || '',
-              count: Number(t[1] || 0),
+              count: Number.isFinite(Number(t[1])) ? Math.max(0, Number(t[1])) : 0,
             }
           : t && typeof t === 'object'
             ? {
                 topic: String(t.topic || '').slice(0, 80),
                 subject: String(t.subject || '').slice(0, 60),
-                count: Number(t.count || 0),
+                count: Number.isFinite(Number(t.count)) ? Math.max(0, Number(t.count)) : 0,
               }
             : null
     )
@@ -558,7 +563,7 @@ export function normalizeStudyTelemetrySnapshot(raw: any = {}, nowMs = Date.now(
         ? {
             mode: String(c.mode || 'Calc').slice(0, 40),
             topic: String(c.topic || '').slice(0, 80),
-            accuracyPct: Number(c.accuracyPct ?? 0),
+            accuracyPct: Number.isFinite(Number(c.accuracyPct)) ? Math.max(0, Math.min(100, Number(c.accuracyPct))) : 0,
           }
         : null
     )

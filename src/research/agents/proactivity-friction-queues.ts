@@ -34,7 +34,7 @@ export interface SocraticFrictionEvaluation {
 
 const SOCRATIC_DIRECT_ANSWER_BYPASS_RE = /\b(?:just\s+(?:give|show|tell|fix|write)|skip\s+(?:the\s+)?(?:question|hint|check|friction)|direct\s+answer|no\s+(?:hints?|questions?)|full\s+(?:solution|code|steps?)\s+now|answer\s+directly)\b/i;
 const SOCRATIC_NEG_BEFORE_RE = /(?:do\s+not|don['’]?t|never|without|not\s+to|no)\s+(?:\w+\s+){0,3}$/i;
-const SOCRATIC_HINGLISH_NEG_AFTER_RE = /^\s*(?:mat|nahi|nahin|na)\b/i;
+const SOCRATIC_HINGLISH_NEG_AFTER_RE = /^\s*(?:mat|nahi|nahin|na|nhi)(?:\s+(?:chahiye|dena|do|batao|batana))?\b/i;
 function isDirectAnswerBypassRequested(query = ''): boolean {
   const s = String(query || '');
   const re = new RegExp(SOCRATIC_DIRECT_ANSWER_BYPASS_RE.source, 'gi');
@@ -292,7 +292,7 @@ export function distillRecurringMistakeViewpoints({
   for (const sig of signals) {
     const normTopic = sig.topic.toLowerCase().replace(/[^a-z0-9./]+/g, ' ').trim();
     const normSubj = sig.subject.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    const clusterKey = `${sig.mode}:${normTopic || normSubj || 'general'}`;
+    const clusterKey = `${sig.mode}:${normSubj || 'general'}:${normTopic || 'general'}`;
     let cur = clusters.get(clusterKey);
     if (!cur) {
       cur = {
@@ -737,8 +737,14 @@ export function computeProactiveQueueStateHash({
     .sort();
 
   const lowMocks = (Array.isArray(studyState?.mocks) ? studyState.mocks : [])
-    .filter((m: any) => Number(m?.accuracyPct ?? m?.accuracy ?? m?.scorePct ?? m?.score ?? 100) < 75)
-    .map((m: any) => `${m?.title || m?.exam || ''}:${Math.round(Number(m?.accuracyPct ?? m?.accuracy ?? m?.score ?? 0))}`.toLowerCase())
+    .filter((m: any) => {
+      const acc = Number(m?.accuracyPct ?? m?.accuracy ?? m?.scorePct ?? m?.score ?? 100);
+      return !Number.isFinite(acc) || acc < 75;
+    })
+    .map((m: any) => {
+      const acc = Number(m?.accuracyPct ?? m?.accuracy ?? m?.score ?? 0);
+      return `${m?.title || m?.exam || ''}:${Number.isFinite(acc) ? Math.round(acc) : 'invalid'}`.toLowerCase();
+    })
     .sort();
 
   const codingFailures = (Array.isArray(codingSession?.recentFailures) ? codingSession.recentFailures : [])

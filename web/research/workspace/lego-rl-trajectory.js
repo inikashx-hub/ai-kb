@@ -105,10 +105,11 @@ function normalizeLegoRlTestOutcome(raw = null) {
     if (status === 'unknown') {
         if (raw.skipped === true)
             status = 'skipped';
-        else if (raw.passed === true || raw.ok === true || raw.exitCode === 0)
-            status = 'passed';
         else if (raw.passed === false || raw.ok === false || (typeof raw.exitCode === 'number' && raw.exitCode !== 0)) {
             status = 'failed';
+        }
+        else if (raw.passed === true || raw.ok === true || raw.exitCode === 0) {
+            status = 'passed';
         }
     }
     return {
@@ -504,10 +505,12 @@ export function analyzeTrajectoryForRoutingTuning(trajectories) {
     let flashLiteCount = 0;
     let frontierRewardSum = 0;
     let frontierCount = 0;
+    const finiteOrFallback = (v, fb) => typeof v === 'number' && Number.isFinite(v) ? v : fb;
     for (const traj of list) {
+        const trajReward = finiteOrFallback(traj.reward, 0);
         if (traj.resolved)
             resolvedCount += 1;
-        rewardSumAll += Number(traj.reward || 0);
+        rewardSumAll += trajReward;
         const steps = Array.isArray(traj.steps) ? traj.steps : [];
         totalSteps += steps.length;
         const seenModelsInTraj = new Set();
@@ -539,20 +542,21 @@ export function analyzeTrajectoryForRoutingTuning(trajectories) {
                 agg.runs += 1;
                 if (traj.resolved)
                     agg.resolvedRuns += 1;
-                agg.draChurnSum += Number(traj.finalDiff?.draChurnRatio || 0);
+                agg.draChurnSum += finiteOrFallback(traj.finalDiff?.draChurnRatio, 0);
             }
+            const stepReward = finiteOrFallback(st.reward, trajReward);
             agg.steps += 1;
-            agg.rewardSum += Number(st.reward ?? traj.reward ?? 0);
-            agg.latSum += Number(st.routing?.latencyMs || 0);
-            agg.costSum += Number(st.routing?.estimatedCostUsd || 0);
+            agg.rewardSum += stepReward;
+            agg.latSum += finiteOrFallback(st.routing?.latencyMs, 0);
+            agg.costSum += finiteOrFallback(st.routing?.estimatedCostUsd, 0);
             if (st.classifierVerdict?.decision === 'deny')
                 agg.blockedSteps += 1;
             if (tier === 'flash_lite') {
-                flashLiteRewardSum += Number(traj.reward || 0);
+                flashLiteRewardSum += trajReward;
                 flashLiteCount += 1;
             }
             else if (tier === 'frontier') {
-                frontierRewardSum += Number(traj.reward || 0);
+                frontierRewardSum += trajReward;
                 frontierCount += 1;
             }
             const role = String(st.routing?.stepRole || 'general_reasoning');
@@ -564,7 +568,7 @@ export function analyzeTrajectoryForRoutingTuning(trajectories) {
             }
             rm.count += 1;
             rm.passSum += traj.resolved ? 1 : 0;
-            rm.rewardSum += Number(st.reward ?? traj.reward ?? 0);
+            rm.rewardSum += stepReward;
         }
     }
     const modelStats = [];

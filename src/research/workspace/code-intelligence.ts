@@ -85,8 +85,9 @@ export function parseLspConfigJson(rawJson = '', sourcePath = '.lsp.json'): Pars
     if (!cleanId || !rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue;
     const entry = rawEntry as Record<string, unknown>;
     const cmd = String(entry.command || '').trim();
+    const hasBadPath = cmd.includes('\0') || cmd.split(/[\\/]/).some(seg => seg === '..');
     const baseCmd = cmd.split(/[\\/]/).pop() || cmd;
-    if (!SAFE_LSP_COMMANDS.has(baseCmd)) {
+    if (hasBadPath || !SAFE_LSP_COMMANDS.has(baseCmd)) {
       rejected.push({ id: cleanId, reason: `Command "${cmd}" is not in the allowlisted LSP server binaries.` });
       continue;
     }
@@ -280,9 +281,16 @@ export function runStaticSecurityAudit(
   const findings: SecurityFinding[] = [];
   const counts = { critical: 0, high: 0, medium: 0, low: 0 };
 
-  const stripCommentsFromLine = (line: string, state: { inBlock: boolean }): string => {
+  const stripCommentsFromLine = (line: string, state: { inBlock: boolean }, filePath = ''): string => {
     const trimmed = line.trimStart();
-    if (!state.inBlock && trimmed.startsWith('#') && !trimmed.startsWith('#!')) return '';
+    const isHashCommentFile =
+      /\.(?:py|sh|bash|zsh|ya?ml|toml|rb|pl|r|ini|cfg|conf|env|mk|properties|txt)$/i.test(filePath) ||
+      /(?:^|\/)(?:Makefile|Dockerfile)$/i.test(filePath);
+    const isJsPrivateMember = /^#[A-Za-z_$][\w$]*\s*[=(:{]/.test(trimmed);
+    const isJsLikeFile = /\.[cm]?[jt]sx?$/i.test(filePath);
+    if (!state.inBlock && trimmed.startsWith('#') && !trimmed.startsWith('#!') && !isJsPrivateMember && (isHashCommentFile || !isJsLikeFile)) {
+      return '';
+    }
     let out = '';
     let inQuote: string | null = null;
     for (let j = 0; j < line.length; j++) {
@@ -326,7 +334,7 @@ export function runStaticSecurityAudit(
     const commentState = { inBlock: false };
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      const codeLine = stripCommentsFromLine(line, commentState);
+      const codeLine = stripCommentsFromLine(line, commentState, filePath);
       for (const rule of SECURITY_RULES) {
         const target = rule.category === 'secret' ? line : codeLine;
         if (!target) continue;
@@ -397,7 +405,7 @@ export function buildInlineReviewComment({
     comment: {
       id: `cmt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       path: cleanPath,
-      line: Math.max(1, Math.round(Number(line) || 1)),
+      line: Number.isFinite(Number(line)) ? Math.max(1, Math.round(Number(line))) : 1,
       severity: normSev,
       body: cleanBody.slice(0, 2000),
       layerSha: String(layerSha || '').trim(),
@@ -450,23 +458,39 @@ export function buildShipChecklistSummary(input: ShipChecklistInput = {}) {
     prBody = '',
   } = input || {};
 
+  const isValidNonNegCount = (v: unknown): boolean => {
+    if (v === undefined || v === null) return true;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0;
+  };
+  const diagErrorsValid = !diagnostics || isValidNonNegCount(diagnostics.errorCount);
+  const diagErrorsNum = diagnostics && diagErrorsValid ? Number(diagnostics.errorCount ?? 0) : NaN;
   const diagnosticsOk =
     input.diagnosticsOk !== undefined
       ? Boolean(input.diagnosticsOk)
       : diagnostics
-        ? Number(diagnostics.errorCount || 0) === 0
+        ? diagErrorsValid && diagErrorsNum === 0
         : true;
   const diagnosticsSummary =
     input.diagnosticsSummary ||
     (diagnostics
-      ? `${Number(diagnostics.errorCount || 0)} error(s), ${Number(diagnostics.warningCount || 0)} warning(s)`
+      ? diagErrorsValid
+        ? `${diagErrorsNum} error(s), ${Number.isFinite(Number(diagnostics.warningCount ?? 0)) ? Number(diagnostics.warningCount ?? 0) : 0} warning(s)`
+        : 'Invalid diagnostics errorCount'
       : '');
 
+  const secCountsValid =
+    !security || (isValidNonNegCount(security?.counts?.critical) && isValidNonNegCount(security?.counts?.high));
   const securityPassed =
     input.securityPassed !== undefined
       ? Boolean(input.securityPassed)
       : security
-        ? Boolean(security.passed !== false && Number(security?.counts?.critical || 0) === 0 && Number(security?.counts?.high || 0) === 0)
+        ? Boolean(
+            security.passed !== false &&
+              secCountsValid &&
+              Number(security?.counts?.critical ?? 0) === 0 &&
+              Number(security?.counts?.high ?? 0) === 0
+          )
         : true;
   const securitySummary = input.securitySummary || String(security?.summary || '');
 
@@ -496,7 +520,8 @@ export function buildShipChecklistSummary(input: ShipChecklistInput = {}) {
   const previewOk = input.previewOk !== undefined ? Boolean(input.previewOk) : true;
   const previewSkipped = input.previewSkipped !== undefined ? Boolean(input.previewSkipped) : true;
   const previewSummary = input.previewSummary || '';
-  const unresolvedBlockers = Number(input.unresolvedBlockers || 0);
+  const blockersValid = isValidNonNegCount(input.unresolvedBlockers);
+  const unresolvedBlockers = blockersValid ? Number(input.unresolvedBlockers ?? 0) : NaN;
 
   const steps = [
     {
@@ -538,22 +563,32 @@ export function buildShipChecklistSummary(input: ShipChecklistInput = {}) {
   ];
 
   if (input.draFlaggedHunks !== undefined || input.draSummary) {
-    const draFlagged = Math.max(0, Number(input.draFlaggedHunks || 0));
+    const draValid = isValidNonNegCount(input.draFlaggedHunks);
+    const draFlagged = draValid ? Math.max(0, Number(input.draFlaggedHunks ?? 0)) : NaN;
     const blockOnDra = Boolean(input.blockOnDraResidue);
     steps.push({
       id: 'dra',
       label: 'Delta residue attribution',
-      status: draFlagged === 0 ? 'pass' : blockOnDra ? 'fail' : 'warn',
-      summary: String(input.draSummary || (draFlagged === 0 ? '0 residue hunks' : `${draFlagged} residue hunk(s) flagged`)),
+      status: !draValid ? 'fail' : draFlagged === 0 ? 'pass' : blockOnDra ? 'fail' : 'warn',
+      summary: String(
+        input.draSummary ||
+          (!draValid
+            ? 'Invalid DRA flaggedHunks count'
+            : draFlagged === 0
+              ? '0 residue hunks'
+              : `${draFlagged} residue hunk(s) flagged`)
+      ),
     });
   }
 
-  if (unresolvedBlockers > 0) {
+  if (!blockersValid || unresolvedBlockers > 0) {
     steps.push({
       id: 'review',
       label: 'Inline review blockers',
       status: 'fail',
-      summary: `${unresolvedBlockers} unresolved blocker comment(s)`,
+      summary: !blockersValid
+        ? 'Invalid unresolvedBlockers count'
+        : `${unresolvedBlockers} unresolved blocker comment(s)`,
     });
   }
 

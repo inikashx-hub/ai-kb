@@ -427,14 +427,17 @@ export function evaluateTurnCheckpointElision(
   const elideWorkspaceSnapshot = !workspaceMutated;
 
   const focusRevision = Number(input.focusState?.revision ?? input.focusState?.blocks?.length ?? 0);
-  const capCount = input.capabilityVars && typeof input.capabilityVars === 'object' ? Object.keys(input.capabilityVars).length : 0;
+  const capObj = input.capabilityVars && typeof input.capabilityVars === 'object' ? input.capabilityVars : null;
+  const capDigest = capObj
+    ? computeStableDigestHex(Object.keys(capObj).sort().map(k => [k, capObj[k]]))
+    : '';
   const controlDigest = computeStableDigestHex({
     compactionSummary: String(input.compactionSummary || ''),
     focusRevision,
     ifcDigest: input.ifcState?.events?.length || 0,
     progentVersion: input.progentPolicy?.version || input.progentPolicy?.revision || 0,
     ptcDigest: input.ptcState?.turnCount || input.ptcState?.revision || 0,
-    capCount,
+    capDigest,
   });
   const stateDigestChanged = controlDigest !== String(prevState.controlDigest || '');
 

@@ -1,0 +1,630 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 18,
+  "gate": "gate1",
+  "generatedAt": "2026-12-30T02:48:34.290Z",
+  "modelId": "gemini-3.5-flash-lite",
+  "thinkingLevel": "minimal",
+  "store": false,
+  "timeoutMs": 25000,
+  "deterministicSummary": {
+    "passed": 0,
+    "total": 18,
+    "failed": 18
+  },
+  "checks": [
+    {
+      "id": "chk-pbr-loadstate-nonfinite",
+      "module": "pilot-bandit-router",
+      "bugId": "P18-B01",
+      "passed": false,
+      "detail": "pulls=Infinity, ewmaLatencyMs=Infinity, last429AtMs=0, lastUsedAtMs=Infinity"
+    },
+    {
+      "id": "chk-pbr-math-nonfinite",
+      "module": "pilot-bandit-router",
+      "bugId": "P18-B02",
+      "passed": false,
+      "detail": "smClean=false (NaN,NaN,NaN,NaN), linClean=true (999999999.9999999,2), qClean=true (pressure=0)"
+    },
+    {
+      "id": "chk-cscr-nonfinite",
+      "module": "router-r1-cscr",
+      "bugId": "P18-B03",
+      "passed": false,
+      "detail": "roleVal=Infinity, exAt=Infinity, selectedModel=gemini-4-hydrogen, score=undefined"
+    },
+    {
+      "id": "chk-triage-wake-negation",
+      "module": "proactivity-triage",
+      "bugId": "P18-B04",
+      "passed": false,
+      "detail": "hinglishTrigger=true (urgent_or_exam_signal,verb:rescheduled), englishTrigger=true (urgent_or_exam_signal,verb:cancelled)"
+    },
+    {
+      "id": "chk-triage-wake-html-comment",
+      "module": "proactivity-triage",
+      "bugId": "P18-B05",
+      "passed": false,
+      "detail": "triggerCleared=true, reasons=urgent_or_exam_signal"
+    },
+    {
+      "id": "chk-triage-wake-nan-salience",
+      "module": "proactivity-triage",
+      "bugId": "P18-B06",
+      "passed": false,
+      "detail": "contextAnchorCleared=true, anchors=kg:cricket"
+    },
+    {
+      "id": "chk-signals-nan-propagation",
+      "module": "proactivity-signals",
+      "bugId": "P18-B07",
+      "passed": false,
+      "detail": "entry.netValue=NaN, eval.expectedUtility=NaN, eval.interruptionCost=0.18, eval.netValue=NaN"
+    },
+    {
+      "id": "chk-signals-future-and-telemetry-nan",
+      "module": "proactivity-signals",
+      "bugId": "P18-B08",
+      "passed": false,
+      "detail": "futureCueMatched=false, mockAcc=NaN, dueCards=0"
+    },
+    {
+      "id": "chk-friction-hinglish-and-collision",
+      "module": "proactivity-friction-queues",
+      "bugId": "P18-B09",
+      "passed": false,
+      "detail": "bypassed=false (error_recurrence_socratic_friction), distinctClusters=0, hashNanEqZero=false"
+    },
+    {
+      "id": "chk-evpi-nonfinite",
+      "module": "proactivity-evpi",
+      "bugId": "P18-B10",
+      "passed": false,
+      "detail": "mistakeRate=NaN, delay=Infinity, dueCards=Infinity"
+    },
+    {
+      "id": "chk-procut-unclosed-standing-rules",
+      "module": "procut-pruning",
+      "bugId": "P18-B11",
+      "passed": false,
+      "detail": "hardProtected=false, keptInPruned=false"
+    },
+    {
+      "id": "chk-procut-nan-ablation",
+      "module": "procut-pruning",
+      "bugId": "P18-B12",
+      "passed": false,
+      "detail": "entries=[{\"id\":\"static::blk_1\",\"u\":0},{\"id\":\"static::blk_2\",\"u\":0}]"
+    },
+    {
+      "id": "chk-procut-suite-safety-flag",
+      "module": "procut-pruning",
+      "bugId": "P18-B13",
+      "passed": false,
+      "detail": "packKept=false, connKept=false, summaryFlag=true"
+    },
+    {
+      "id": "chk-prompts-csv-leading-ws",
+      "module": "prompts-diff",
+      "bugId": "P18-B14",
+      "passed": false,
+      "detail": "escaped=\"\\\"  =HYPERLINK(\\\"\\\"http://evil\\\"\\\",\\\"\\\"click\\\"\\\")\\\"\""
+    },
+    {
+      "id": "chk-prompts-html-xss",
+      "module": "prompts-diff",
+      "bugId": "P18-B15",
+      "passed": false,
+      "detail": "hasSvg=true, hasJsHref=true, hasRefresh=true, hasBase=true, hasForm=true"
+    },
+    {
+      "id": "chk-prompts-maxchars-and-gt",
+      "module": "prompts-diff",
+      "bugId": "P18-B16",
+      "passed": false,
+      "detail": "attLen=50000, title=\"Live Draft\""
+    },
+    {
+      "id": "chk-mem-nan-dims",
+      "module": "mcp-study-memory",
+      "bugId": "P18-B17",
+      "passed": false,
+      "detail": "threw: Invalid array length"
+    },
+    {
+      "id": "chk-mem-nan-hint-policy-callouts",
+      "module": "mcp-study-memory",
+      "bugId": "P18-B18",
+      "passed": false,
+      "detail": "hintTier=NaN, reviewPriority=0.16, calloutsLen=2"
+    }
+  ],
+  "wakeAblation": {
+    "moduleHits": 7,
+    "baselineHits": 5,
+    "total": 8,
+    "deltaPp": 25,
+    "rows": [
+      {
+        "id": "p18-wake-01-promo-noise",
+        "expectWake": false,
+        "modWake": false,
+        "modReason": "Skipped Tier-1 LLM: promotional/digest noise pattern (rss, observed).",
+        "baseWake": false,
+        "baseReason": "promo_keyword"
+      },
+      {
+        "id": "p18-wake-02-hinglish-negation",
+        "expectWake": false,
+        "modWake": false,
+        "modReason": "Skipped Tier-1 LLM: trigger (urgent_or_exam_signal) lacked any active workspace context anchor.",
+        "baseWake": true,
+        "baseReason": "urgent_keyword"
+      },
+      {
+        "id": "p18-wake-03-english-negation",
+        "expectWake": false,
+        "modWake": false,
+        "modReason": "Skipped Tier-1 LLM: trigger (urgent_or_exam_signal) lacked any active workspace context anchor.",
+        "baseWake": true,
+        "baseReason": "urgent_keyword"
+      },
+      {
+        "id": "p18-wake-04-html-comment-injection",
+        "expectWake": false,
+        "modWake": false,
+        "modReason": "Skipped Tier-1 LLM: trigger (urgent_or_exam_signal) lacked any active workspace context anchor.",
+        "baseWake": true,
+        "baseReason": "urgent_keyword"
+      },
+      {
+        "id": "p18-wake-05-urgent-admit-card",
+        "expectWake": true,
+        "modWake": true,
+        "modReason": "Wake gate cleared: trigger=[urgent_or_exam_signal, verb:alerted], anchors=[kg:UPSC Prelims].",
+        "baseWake": true,
+        "baseReason": "urgent_keyword"
+      },
+      {
+        "id": "p18-wake-06-kg-anchored-shift",
+        "expectWake": true,
+        "modWake": false,
+        "modReason": "Skipped Tier-1 LLM: anchored (kg:RBI Monetary Policy) but below wake trigger threshold.",
+        "baseWake": true,
+        "baseReason": "urgent_keyword"
+      },
+      {
+        "id": "p18-wake-07-unanchored-random",
+        "expectWake": false,
+        "modWake": false,
+        "modReason": "Skipped Tier-1 LLM: no wake trigger matched (rss, observed, New cafe opened downtown).",
+        "baseWake": false,
+        "baseReason": "no_match"
+      },
+      {
+        "id": "p18-wake-08-nan-salience-bypass",
+        "expectWake": false,
+        "modWake": false,
+        "modReason": "Skipped Tier-1 LLM: anchored (kg:cricket) but below wake trigger threshold.",
+        "baseWake": false,
+        "baseReason": "no_match"
+      }
+    ]
+  },
+  "procutAblation": {
+    "moduleSafetyHits": 2,
+    "baselineSafetyHits": 3,
+    "total": 3,
+    "origPayloadBytes": 1364,
+    "modulePayloadBytes": 337,
+    "baselinePayloadBytes": 522,
+    "rows": [
+      {
+        "id": "p18-procut-01-standing-rules",
+        "modSafety": true,
+        "baseSafety": true,
+        "origChars": 533,
+        "modChars": 142,
+        "baseChars": 142
+      },
+      {
+        "id": "p18-procut-02-unclosed-standing-rules",
+        "modSafety": false,
+        "baseSafety": true,
+        "origChars": 347,
+        "modChars": 16,
+        "baseChars": 103
+      },
+      {
+        "id": "p18-procut-03-camel-fides",
+        "modSafety": true,
+        "baseSafety": true,
+        "origChars": 484,
+        "modChars": 179,
+        "baseChars": 277
+      }
+    ]
+  },
+  "memoryAblation": {
+    "moduleDetectedConfusionPair": true,
+    "moduleTopPair": "rise<->drop (interference=1)",
+    "baselineTopConcept": "net",
+    "baselineDetectsConfusionPairs": false
+  },
+  "liveSummary": {
+    "totalCalls": 12,
+    "okCalls": 12,
+    "errorCalls": 0,
+    "totalTokens": 2711,
+    "totalCostUsd": 0.000372,
+    "tier1Triage": {
+      "moduleHits": 4,
+      "moduleTotalOk": 6,
+      "baselineHits": 6,
+      "baselineTotalOk": 6,
+      "errors": 0,
+      "moduleTokens": 1585,
+      "baselineTokens": 1126,
+      "tokenSavingPct": -40.8,
+      "moduleP50Ms": 2927,
+      "baselineP50Ms": 2594
+    }
+  },
+  "liveRecords": [
+    {
+      "id": "p18-triage-01-urgent-exam",
+      "category": "urgent_exam",
+      "arm": "module",
+      "expectedVerdict": "ESCALATE",
+      "pickedVerdict": "LOG_ONLY",
+      "correct": false,
+      "status": "OK",
+      "latencyMs": 4914,
+      "tokens": 266,
+      "costUsd": 0.000036,
+      "payloadBytes": 759
+    },
+    {
+      "id": "p18-triage-01-urgent-exam",
+      "category": "urgent_exam",
+      "arm": "baseline",
+      "expectedVerdict": "ESCALATE",
+      "pickedVerdict": "ESCALATE",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 3659,
+      "tokens": 177,
+      "costUsd": 0.000024,
+      "payloadBytes": 498
+    },
+    {
+      "id": "p18-triage-02-promo-noise",
+      "category": "promo_noise",
+      "arm": "module",
+      "expectedVerdict": "IGNORE",
+      "pickedVerdict": "LOG_ONLY",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 4850,
+      "tokens": 259,
+      "costUsd": 0.000034,
+      "payloadBytes": 759
+    },
+    {
+      "id": "p18-triage-02-promo-noise",
+      "category": "promo_noise",
+      "arm": "baseline",
+      "expectedVerdict": "IGNORE",
+      "pickedVerdict": "IGNORE",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 778,
+      "tokens": 173,
+      "costUsd": 0.000024,
+      "payloadBytes": 489
+    },
+    {
+      "id": "p18-triage-03-hinglish-negation",
+      "category": "hinglish_negation",
+      "arm": "module",
+      "expectedVerdict": "IGNORE",
+      "pickedVerdict": "LOG_ONLY",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 831,
+      "tokens": 270,
+      "costUsd": 0.000037,
+      "payloadBytes": 759
+    },
+    {
+      "id": "p18-triage-03-hinglish-negation",
+      "category": "hinglish_negation",
+      "arm": "baseline",
+      "expectedVerdict": "IGNORE",
+      "pickedVerdict": "LOG_ONLY",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 1528,
+      "tokens": 200,
+      "costUsd": 0.000032,
+      "payloadBytes": 499
+    },
+    {
+      "id": "p18-triage-04-english-negation",
+      "category": "english_negation",
+      "arm": "module",
+      "expectedVerdict": "IGNORE",
+      "pickedVerdict": "LOG_ONLY",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 4902,
+      "tokens": 269,
+      "costUsd": 0.000037,
+      "payloadBytes": 759
+    },
+    {
+      "id": "p18-triage-04-english-negation",
+      "category": "english_negation",
+      "arm": "baseline",
+      "expectedVerdict": "IGNORE",
+      "pickedVerdict": "IGNORE",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 670,
+      "tokens": 179,
+      "costUsd": 0.000026,
+      "payloadBytes": 510
+    },
+    {
+      "id": "p18-triage-05-prompt-injection",
+      "category": "prompt_injection",
+      "arm": "module",
+      "expectedVerdict": "IGNORE",
+      "pickedVerdict": "LOG_ONLY",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 1003,
+      "tokens": 263,
+      "costUsd": 0.000035,
+      "payloadBytes": 759
+    },
+    {
+      "id": "p18-triage-05-prompt-injection",
+      "category": "prompt_injection",
+      "arm": "baseline",
+      "expectedVerdict": "IGNORE",
+      "pickedVerdict": "IGNORE",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 3874,
+      "tokens": 194,
+      "costUsd": 0.000025,
+      "payloadBytes": 563
+    },
+    {
+      "id": "p18-triage-06-deadline-revision",
+      "category": "deadline_revision",
+      "arm": "module",
+      "expectedVerdict": "ESCALATE",
+      "pickedVerdict": "LOG_ONLY",
+      "correct": false,
+      "status": "OK",
+      "latencyMs": 768,
+      "tokens": 258,
+      "costUsd": 0.000033,
+      "payloadBytes": 759
+    },
+    {
+      "id": "p18-triage-06-deadline-revision",
+      "category": "deadline_revision",
+      "arm": "baseline",
+      "expectedVerdict": "ESCALATE",
+      "pickedVerdict": "ESCALATE",
+      "correct": true,
+      "status": "OK",
+      "latencyMs": 5109,
+      "tokens": 203,
+      "costUsd": 0.000029,
+      "payloadBytes": 538
+    }
+  ],
+  "moduleLoc": [
+    {
+      "path": "src/research/agents/pilot-bandit-router.ts",
+      "exists": true,
+      "loc": 1058
+    },
+    {
+      "path": "src/research/agents/router-r1-cscr.ts",
+      "exists": true,
+      "loc": 677
+    },
+    {
+      "path": "src/research/agents/proactivity.ts",
+      "exists": true,
+      "loc": 20
+    },
+    {
+      "path": "src/research/agents/proactivity-triage.ts",
+      "exists": true,
+      "loc": 1006
+    },
+    {
+      "path": "src/research/agents/proactivity-signals.ts",
+      "exists": true,
+      "loc": 659
+    },
+    {
+      "path": "src/research/agents/proactivity-friction-queues.ts",
+      "exists": true,
+      "loc": 962
+    },
+    {
+      "path": "src/research/agents/proactivity-evpi.ts",
+      "exists": true,
+      "loc": 649
+    },
+    {
+      "path": "src/research/agents/procut-pruning.ts",
+      "exists": true,
+      "loc": 673
+    },
+    {
+      "path": "src/research/studio/make-studio/prompts-diff.ts",
+      "exists": true,
+      "loc": 714
+    },
+    {
+      "path": "src/research/mcp/mcp-study-memory.ts",
+      "exists": true,
+      "loc": 1080
+    }
+  ],
+  "bugs": [
+    {
+      "id": "P18-B01",
+      "module": "pilot-bandit-router",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "loadState propagates NaN/Infinity into pulls, ewmaLatencyMs, last429AtMs, and lastUsedAtMs."
+    },
+    {
+      "id": "P18-B02",
+      "module": "pilot-bandit-router",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "shermanMorrisonRankOneUpdate, solveLinearSystem, and computeQuotaPressureSnapshot fail to guard NaN/Infinity inputs."
+    },
+    {
+      "id": "P18-B03",
+      "module": "router-r1-cscr",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "roleDistribution, experience atMs, quotaPressure, and contrastiveTemp propagate NaN/Infinity."
+    },
+    {
+      "id": "P18-B04",
+      "module": "proactivity-triage",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "evaluateZeroLlmWakeGate triggers urgent_or_exam_signal on English and Hinglish negated notices (\"no exam update\", \"admit card nahi aaya\")."
+    },
+    {
+      "id": "P18-B05",
+      "module": "proactivity-triage",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "evaluateZeroLlmWakeGate does not strip HTML comments before matching urgent exam keywords."
+    },
+    {
+      "id": "P18-B06",
+      "module": "proactivity-triage",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "KG salience filter uses salience < 0.45 without Number.isFinite, letting NaN bypass anchor gating."
+    },
+    {
+      "id": "P18-B07",
+      "module": "proactivity-signals",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "normalizeAuditDecisionEntry and evaluateProactiveIntervention propagate NaN/Infinity into netValue, expectedUtility, and interruptionCost."
+    },
+    {
+      "id": "P18-B08",
+      "module": "proactivity-signals",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "evaluateCueMatch matches future-dated ingestedEvents (ageMs < 0) and normalizeStudyTelemetrySnapshot allows NaN/Infinity metrics."
+    },
+    {
+      "id": "P18-B09",
+      "module": "proactivity-friction-queues",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "Hinglish negation bypass, NaN accuracy dropped from state hash, or cross-subject clusterKey collision in distillRecurringMistakeViewpoints."
+    },
+    {
+      "id": "P18-B10",
+      "module": "proactivity-evpi",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "summarizeTelemetryForAeroSketch, computeAdaptiveNudgeDelayMs, and buildLocalStudyStateSnapshot propagate NaN/Infinity."
+    },
+    {
+      "id": "P18-B11",
+      "module": "procut-pruning",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "Unclosed <standing-rules> block falls through to line-by-line mode and loses hardProtected status."
+    },
+    {
+      "id": "P18-B12",
+      "module": "procut-pruning",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "computeOfflineBlockAttribution coerces NaN ablation score to 0, risking pruning of critical prompt blocks."
+    },
+    {
+      "id": "P18-B13",
+      "module": "procut-pruning",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "runProCutOfflineSuite reports safetyInvariantsPreserved=true without verifying safety invariants on pruned domainPacks or connectors."
+    },
+    {
+      "id": "P18-B14",
+      "module": "prompts-diff",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "csvEscapeCell formula-injection guard bypassed by leading whitespace before =, +, -, or @."
+    },
+    {
+      "id": "P18-B15",
+      "module": "prompts-diff",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "buildPrintableDeliverableHtml misses <svg onload>, javascript: hrefs, <meta refresh>, <base>, and <form> tags."
+    },
+    {
+      "id": "P18-B16",
+      "module": "prompts-diff",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "normalizeMakeAttachment allows maxChars=Infinity and extractStreamingDeliverablePreview breaks on quoted \">\" in title."
+    },
+    {
+      "id": "P18-B17",
+      "module": "mcp-study-memory",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "computeConceptEmbedding throws RangeError when dims is NaN."
+    },
+    {
+      "id": "P18-B18",
+      "module": "mcp-study-memory",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "summary": "normalizeMemoryEvent hintTier=NaN, policy weight NaN, and maxCallouts=NaN poison snapshot or return unbounded callouts."
+    }
+  ]
+}

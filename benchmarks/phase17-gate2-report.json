@@ -1,0 +1,121 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 17,
+  "gate": "gate2",
+  "generatedAt": "2026-12-30T02:39:15.000Z",
+  "verdict": "SIMPLIFY_DEFERRED",
+  "baselineReport": "benchmarks/phase17-gate1-report.json",
+  "baselineSha256": "76e07bbe43a159899135ed3f578f01ff9f01f101e16a292a36f60b36605f5fa5",
+  "retestReport": "benchmarks/phase17-gate1-retest-report.json",
+  "retestSha256": "b58c45d85f1921ac0e796931b41903b800fe58b5722c62c2203f296aec1ab3f7",
+  "physicalCleanup": {
+    "deletedFiles": [
+      {
+        "path": "src/research/workspace/code-pack-connectors.ts",
+        "gate1Loc": 353,
+        "reason": "100% duplicated verbatim in src/research/studio/domain-packs.ts (0 runtime imports; even code-pack-connectors.test.ts imports domain-packs)",
+        "prunedBuildArtifacts": [
+          "web/research/workspace/code-pack-connectors.d.ts",
+          "web/research/workspace/code-pack-connectors.d.ts.map",
+          "web/research/workspace/code-pack-connectors.js",
+          "web/research/workspace/code-pack-connectors.js.map"
+        ],
+        "grepCheck": "ZERO_REFS across src, lib, server*.mjs, web (excluding *.map)"
+      }
+    ],
+    "archivedFiles": []
+  },
+  "closedGate1BugIds": [
+    "P17-B01",
+    "P17-B02",
+    "P17-B03",
+    "P17-B04",
+    "P17-B05",
+    "P17-B06",
+    "P17-B07",
+    "P17-B08",
+    "P17-B09",
+    "P17-B10",
+    "P17-B11",
+    "P17-B12",
+    "P17-B13",
+    "P17-B14",
+    "P17-B15",
+    "P17-B16",
+    "P17-B17",
+    "P17-B18",
+    "P17-B20"
+  ],
+  "nonCountedGate1BugIds": [
+    {
+      "id": "P17-B19",
+      "note": "Check p17-ces-02 passed in the immutable Gate-1 baseline run (caughtBy=[], blocked=false); NOT claimed as a closed Gate-1 bug."
+    }
+  ],
+  "retestSummary": {
+    "deterministicPassed": 24,
+    "deterministicTotal": 24,
+    "deterministicFailed": 0,
+    "localizationAblation": {
+      "total": 6,
+      "moduleHits": 6,
+      "baselineHits": 4,
+      "deltaPp": 33
+    },
+    "liveTrials": {
+      "modelId": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "totalCalls": 16,
+      "okCalls": 16,
+      "errorCalls": 0,
+      "totalTokens": 8250,
+      "totalCostUsd": 0.000917,
+      "siftJudge": {
+        "moduleHits": 4,
+        "baselineHits": 4,
+        "status": "INCONCLUSIVE (saturated)",
+        "moduleTokens": 1606,
+        "baselineTokens": 1273,
+        "tokenSavingPct": -26.2,
+        "moduleP50Ms": 3091,
+        "baselineP50Ms": 2901
+      },
+      "rtvVote": {
+        "moduleHits": 4,
+        "baselineHits": 4,
+        "status": "INCONCLUSIVE (saturated)",
+        "moduleTokens": 3025,
+        "baselineTokens": 2346,
+        "tokenSavingPct": -28.9,
+        "moduleP50Ms": 2660,
+        "baselineP50Ms": 1312
+      }
+    }
+  },
+  "verification": {
+    "unitTestsPassed": 39,
+    "unitTestsTotal": 39,
+    "makeStudioTestsPassed": 16,
+    "makeStudioTestsTotal": 16,
+    "preExistingResolved": ["PRE-05"],
+    "gate2SafetyTestsPassed": 8,
+    "gate2SafetyTestsTotal": 8,
+    "totalTestsPassed": 63,
+    "totalTestsTotal": 63,
+    "buildVerified": "220 artifacts, 0 orphaned outputs",
+    "qualityRatchet": {
+      "newDrift": 0,
+      "silentReturnCatch": { "current": 57, "baseline": 55, "deltaFromPreTurn": 0 },
+      "topSingletons": { "current": 109, "baseline": 108, "deltaFromPreTurn": -1 }
+    }
+  },
+  "simplifyDeferredModules": [
+    { "module": "coding-eval-suite.ts", "gate2Loc": 1606, "unusedExportsPct": 15, "callers": 2 },
+    { "module": "repo-localization.ts", "gate2Loc": 1256, "unusedExportsPct": 100, "callers": 0 },
+    { "module": "ultracode-scaling.ts", "gate2Loc": 1218, "unusedExportsPct": 29, "callers": 1 },
+    { "module": "lego-rl-trajectory.ts", "gate2Loc": 1112, "unusedExportsPct": 62, "callers": 8 },
+    { "module": "harness-evolution.ts", "gate2Loc": 966, "unusedExportsPct": 35, "callers": 1 },
+    { "module": "code-intelligence.ts", "gate2Loc": 617, "unusedExportsPct": 0, "callers": 3 }
+  ]
+}

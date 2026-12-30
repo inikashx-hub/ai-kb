@@ -1,0 +1,32 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 16,
+  "gate": "gate3",
+  "status": "PENDING_DOGFOOD",
+  "dependable": false,
+  "generatedAt": "2026-12-29T18:25:30.000Z",
+  "dogfoodSessions": [],
+  "blindAbJudge": {
+    "status": "NOT_APPLICABLE",
+    "reason": "All Phase 16 fixes and comparisons were scored deterministically or via token/hit ground truth; no subjective LLM-judge calls run."
+  },
+  "subtractionSummary": {
+    "gate1TotalLoc": 5945,
+    "gate2TotalLoc": 5981,
+    "gate3TotalLoc": 5981,
+    "netDelta": 36,
+    "note": "Net +36 LOC added solely for surgical fail-closed security/NaN guards closing P16-B01..P16-B13 (zero speculative abstractions). Physical subtraction pass on 6 SIMPLIFY_DEFERRED modules remains open for Gate 3."
+  },
+  "modules": [
+    { "module": "repo-memory", "gate1Loc": 765, "gate2Loc": 769, "gate3Loc": 769, "netDelta": 4 },
+    { "module": "episodic-commit-memory", "gate1Loc": 752, "gate2Loc": 754, "gate3Loc": 754, "netDelta": 2 },
+    { "module": "stratum-memory", "gate1Loc": 704, "gate2Loc": 708, "gate3Loc": 708, "netDelta": 4 },
+    { "module": "ace-playbook", "gate1Loc": 491, "gate2Loc": 497, "gate3Loc": 497, "netDelta": 6 },
+    { "module": "delta-residue", "gate1Loc": 719, "gate2Loc": 728, "gate3Loc": 728, "netDelta": 9 },
+    { "module": "deltabox-checkpoints", "gate1Loc": 277, "gate2Loc": 277, "gate3Loc": 277, "netDelta": 0 },
+    { "module": "checkpoint-elision", "gate1Loc": 680, "gate2Loc": 683, "gate3Loc": 683, "netDelta": 3 },
+    { "module": "patch-verification", "gate1Loc": 527, "gate2Loc": 529, "gate3Loc": 529, "netDelta": 2 },
+    { "module": "mutation-verify", "gate1Loc": 608, "gate2Loc": 611, "gate3Loc": 611, "netDelta": 3 },
+    { "module": "assay-evidence", "gate1Loc": 422, "gate2Loc": 425, "gate3Loc": 425, "netDelta": 3 }
+  ]
+}
