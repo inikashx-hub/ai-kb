@@ -3,8 +3,9 @@ import { computeQuotaPressureSnapshot, } from "./quota-pressure.js";
 import { accumulateUsageMetadata, detectProviderForModel, } from "./gemini-usage.js";
 import { logSwallowed } from "../error-log.js";
 export { computeQuotaPressureSnapshot, accumulateUsageMetadata, detectProviderForModel, };
-export const DEFAULT_PRIMARY_TEXT_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_PRIMARY_TEXT_MODEL = 'gemini-helium';
 export const DEFAULT_FALLBACK_TEXT_MODELS = [
+    'gemini-4-hydrogen',
     'gemini-3.8-flash',
     'gemini-3.6-flash',
     'gemini-3.5-flash-lite',
@@ -87,7 +88,7 @@ export function resolveThinkingPolicyForModel(requestedLevel, model) {
 export function resolveThinkingConfigForModel({ requestedLevel = 'HIGH', model = DEFAULT_PRIMARY_TEXT_MODEL, maxOutputTokens, shortTask = false, } = {}) {
     const policy = resolveThinkingPolicyForModel(requestedLevel, model);
     const cleanModel = String(model || '').trim().toLowerCase();
-    const isFlashFamily = /flash/.test(cleanModel);
+    const isFlashFamily = /flash/.test(cleanModel) && cleanModel !== 'gemini-helium' && !/^gemini-4-/.test(cleanModel);
     const rawMax = maxOutputTokens !== undefined && maxOutputTokens !== null ? Number(maxOutputTokens) : NaN;
     const hasExplicitMax = Number.isFinite(rawMax) && rawMax > 0;
     const isShortCall = shortTask || (hasExplicitMax && rawMax <= 64);

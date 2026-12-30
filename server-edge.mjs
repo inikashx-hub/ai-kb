@@ -79,7 +79,7 @@ import {
   pruneStaleProactiveQueueItems,
   recordInterventionFeedback,
   runHistoricalReplayCheck,
-  runTier1TriageWithCascade,
+  runTier1TriageWithDecisions,
   summarizeTelemetryForAeroSketch,
 } from './web/lib/proactivity-core.mjs';
 import { buildObservationFromQuotaToday } from './web/lib/aerosketch-core.mjs';
@@ -143,9 +143,10 @@ import {
 } from './server-onepassword.mjs';
 import { normalizeStandingRuleAuditLog } from './web/lib/standing-rules-core.mjs';
 import {
-  FINAL_FILTER_LEVEL,
-  FINAL_FILTER_MODEL,
+  SEARCH_DECISIONS_MODEL,
+  buildSearchRelevanceDecisionsPayload,
   decomposeQueryClauses,
+  fuseSearchRelevanceDecisionsVerdicts,
   shouldRunDualOrderFilter,
 } from './web/lib/search-core.mjs';
 import {
@@ -1764,7 +1765,7 @@ export function createLocalEdgeRouter({
           const byokKey = await authService.getWorkspaceByokKey(cleanWs).catch(() => '');
           const baseKeys = typeof getGeminiKeys === 'function' ? getGeminiKeys() : [];
           const keys = [...(byokKey ? [byokKey] : []), ...(Array.isArray(baseKeys) ? baseKeys : [])];
-          tier1Verdict = await runTier1TriageWithCascade({
+          tier1Verdict = await runTier1TriageWithDecisions({
             event: norm,
             intentions,
             keys,
@@ -2854,43 +2855,53 @@ export function createLocalEdgeRouter({
     return null;
   };
 
-  const callEdgeGeminiJson = async ({ prompt, responseSchema, model = FINAL_FILTER_MODEL, thinkingLevel = FINAL_FILTER_LEVEL, signal = null }) => {
+  const callEdgeDecisions = async ({ payload, signal = null, timeoutMs = 12_000 }) => {
     const keys = await getEffectiveWorkspaceGeminiKeys();
     if (!keys.length) return null;
+    const wireBody = {
+      model: String(payload?.model || SEARCH_DECISIONS_MODEL).replace(/^models\//, ''),
+      input: payload?.input,
+      questions: payload?.questions,
+    };
+    const boundedMs = Math.max(500, Math.min(25_000, Number(timeoutMs) || 12_000));
+    let lastError = null;
     for (const apiKey of keys.slice(0, 3)) {
-      const effLevel = resolveThinkingLevelForModel(thinkingLevel, model);
-      const genConfig = {
-        thinkingConfig: { thinkingLevel: effLevel },
-        responseMimeType: 'application/json',
-      };
-      if (responseSchema) genConfig.responseSchema = responseSchema;
-      const bodyObj = {
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: genConfig,
-      };
-      const attempt = useVertex =>
-        fetchImpl(buildLocalGeminiUrl(model, 'generateContent', apiKey, { useVertex }), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal,
-          body: JSON.stringify(bodyObj),
-        });
+      const ac = new AbortController();
+      const onOuterAbort = () => ac.abort();
+      if (signal?.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError');
+      if (signal && typeof signal.addEventListener === 'function') {
+        signal.addEventListener('abort', onOuterAbort, { once: true });
+      }
+      const timer = setTimeout(() => ac.abort(new Error(`Decisions API timed out after ${boundedMs}ms`)), boundedMs);
       try {
-        let resp = await attempt(false);
-        if (!resp?.ok && isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(Number(resp?.status))) {
-          resp = await attempt(true);
-        }
-        if (!resp?.ok) continue;
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/decisions?key=${encodeURIComponent(apiKey)}`;
+        const resp = await fetchImpl(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'User-Agent': 'aistudio-build' },
+          signal: ac.signal,
+          body: JSON.stringify(wireBody),
+        });
         const data = await resp.json().catch(() => null);
-        const rawText = (data?.candidates?.[0]?.content?.parts || [])
-          .filter(p => !p?.thought && typeof p?.text === 'string')
-          .map(p => p.text)
-          .join('')
-          .trim();
-        if (!rawText) continue;
-        return { parsed: JSON.parse(rawText), model, thinkingLevel: effLevel };
+        if (!resp?.ok) {
+          lastError = new Error(`Decisions HTTP ${resp?.status || 500}: ${data?.error?.message || resp?.statusText || 'unknown'}`);
+          logSwallowed('server-edge:callEdgeDecisions', lastError);
+          continue;
+        }
+        if (!data || typeof data !== 'object' || !data.answers || typeof data.answers !== 'object') {
+          lastError = new Error(`Decisions response missing answers${data?.prompt_feedback ? ` (prompt_feedback: ${JSON.stringify(data.prompt_feedback)})` : ''}`);
+          logSwallowed('server-edge:callEdgeDecisions', lastError);
+          continue;
+        }
+        return data;
       } catch (err) {
-        if (signal?.aborted || err?.name === 'AbortError') throw err;
+        if (signal?.aborted) throw err;
+        lastError = err;
+        logSwallowed('server-edge:callEdgeDecisions', err);
+      } finally {
+        clearTimeout(timer);
+        if (signal && typeof signal.removeEventListener === 'function') {
+          signal.removeEventListener('abort', onOuterAbort);
+        }
       }
     }
     return null;
@@ -2955,44 +2966,23 @@ export function createLocalEdgeRouter({
         if (valid.length) queryVecs = valid;
       }
       const filterCandidates = rerank && keys.length > 0
-        ? async ({ dual, decision, signal: sig }) => {
-            const filterPlan = shouldRunDualOrderFilter(decision?.borderline || []);
+        ? async ({ candidates: allCandidates, decision, signal: sig }) => {
+            const borderline = Array.isArray(decision?.borderline) ? decision.borderline : [];
+            const filterPlan = shouldRunDualOrderFilter(borderline);
             if (!filterPlan.runFilter) return null;
-            if (!filterPlan.dualOrder) {
-              const useDualEnd = filterPlan.selectionMode === 'dual_end' && Boolean(dual?.dualEnd);
-              const singlePayload = useDualEnd ? dual.dualEnd : dual.forward;
-              const singleMode = useDualEnd ? 'dual_end' : 'listwise';
-              const singleRes = await callEdgeGeminiJson({
-                prompt: singlePayload.prompt,
-                responseSchema: singlePayload.responseSchema,
-                thinkingLevel: filterPlan.thinkingLevel || 'LOW',
-                signal: sig,
-              });
-              const parsed = singleRes?.parsed;
-              if (!parsed || typeof parsed !== 'object') return null;
-              return {
-                ...parsed,
-                selectionMode: singleMode,
-                debiasedConsensus: false,
-                model: singleRes?.model || FINAL_FILTER_MODEL,
-                thinkingLevel: singleRes?.thinkingLevel || filterPlan.thinkingLevel || 'LOW',
-              };
-            }
-            const [fwdRes, revRes] = await Promise.allSettled([
-              callEdgeGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema, thinkingLevel: 'HIGH', signal: sig }),
-              callEdgeGeminiJson({ prompt: dual.reverse.prompt, responseSchema: dual.reverse.responseSchema, thinkingLevel: 'HIGH', signal: sig }),
-            ]);
-            const forward = fwdRes.status === 'fulfilled' ? fwdRes.value?.parsed : null;
-            const reverse = revRes.status === 'fulfilled' ? revRes.value?.parsed : null;
-            if (!forward && !reverse) return null;
-            const used = fwdRes.status === 'fulfilled' && fwdRes.value ? fwdRes.value : revRes.value;
+            const decPayload = buildSearchRelevanceDecisionsPayload(cleanQuery, borderline, { intent: 'tutor' });
+            const decRes = await callEdgeDecisions({ payload: decPayload, signal: sig, timeoutMs: 12_000 });
+            if (!decRes) return null;
+            const fused = fuseSearchRelevanceDecisionsVerdicts(allCandidates, borderline, decRes);
+            if (!fused.used) return null;
             return {
-              forward,
-              reverse,
-              debiasedConsensus: Boolean(forward && reverse),
-              selectionMode: 'listwise',
-              model: used?.model || FINAL_FILTER_MODEL,
-              thinkingLevel: used?.thinkingLevel || FINAL_FILTER_LEVEL,
+              candidates: fused.candidates,
+              used: fused.used,
+              reason: 'decision2_independent',
+              model: SEARCH_DECISIONS_MODEL,
+              thinkingLevel: 'NONE',
+              kept: fused.kept,
+              dropped: fused.dropped,
             };
           }
         : null;

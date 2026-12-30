@@ -1,6 +1,6 @@
 import { allocateSearchAndContextBudgets, extractQueryHardnessFeatures, normalizeQbatConfig, } from "../qbat.js";
 import { evaluateKbItemPolicy } from "../../security/security-core.js";
-import { BM25_PLUS_DELTA, FINAL_FILTER_LEVEL, FINAL_FILTER_MODEL, bm25fScore, decomposeQueryClauses, decomposeQueryClausesDetailed, extractLexicalSubClauses, normalizeCommaNumsJs, prepItemBm25, tokenizeQuery, } from "./lexical.js";
+import { BM25_PLUS_DELTA, FINAL_FILTER_LEVEL, FINAL_FILTER_MODEL, bm25fScore, decomposeQueryClauses, decomposeQueryClausesDetailed, extractLexicalSubClauses, normalizeCommaNumsJs, prepItemBm25, stripNegatedClausesForLexical, tokenizeQuery, } from "./lexical.js";
 import { FDE_FACET_BUCKETS, RABITQ_ROT_SEED, computeVectorRocchioShift, itemMatchesSubjectPredicate, matchesSearchPredicates, normalizeSearchPredicates, packBinarySignWords, parseIsoDateMs, prepareShardDocVecs, projectQueryVecRae, } from "./vectors-predicates.js";
 import { matchesCurriculumPredicates, normalizeCurriculumExam } from "./curriculum.js";
 import { QuadRankBitVec, hydrateFdeRouterBinarySlab, queryFlixShard, } from "./succinct-flix.js";
@@ -200,7 +200,9 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
     });
     const sessions = Array.isArray(boot.sessions) ? boot.sessions : (catalog.sessions || []);
     const qLow = normalizeCommaNumsJs((qAnchor || query).toLowerCase());
-    const qTokObj = tokenizeQuery(tokenizeText.toLowerCase());
+    const posLexQuery = stripNegatedClausesForLexical(qAnchor || query);
+    const posTokenizeText = stripNegatedClausesForLexical(tokenizeText);
+    const qTokObj = tokenizeQuery(posTokenizeText.toLowerCase());
     const tokens = qTokObj.allTokens;
     const sessLexByTopic = params.sessLexByTopic || computeSessionLexicalScores(sessions, qTokObj);
     let queryVecs = params.queryVecs !== undefined ? params.queryVecs : null;
@@ -708,7 +710,7 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         const itemRecords = [];
         stage2AvgDocLen = avgDocLen;
         stage2IdfMap = idfMap;
-        const qSubClauses = extractLexicalSubClauses(qLow);
+        const qSubClauses = extractLexicalSubClauses(normalizeCommaNumsJs(posLexQuery.toLowerCase()));
         batchEntries = rawItems.map(({ it, idx, vecSlot, vecsPath, vecData, decodedVecs, liveVec, viaGraph, graphReason, viaBridge, bridgeReason, bridgeTokens, flixRes, flixIdx, flixLexHit }) => {
             let bm;
             if (flixRes && !flixLexHit && tokens.length > 0) {

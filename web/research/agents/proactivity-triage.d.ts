@@ -1,4 +1,5 @@
 export declare const TIER1_TRIAGE_MODEL = "gemini-3.5-flash-lite";
+export declare const TIER1_TRIAGE_DECISIONS_MODEL = "gemini-decision-2";
 export declare const TIER1_TRIAGE_THINKING_LEVEL = "LOW";
 export declare const ZERO_LLM_WAKE_GATE_TIER = "zero_llm_wake_gate";
 export declare function buildTier1EventTriagePayload(event?: any, intentions?: any[], _opts?: any): {
@@ -57,6 +58,97 @@ export declare function parseTier1EventTriageResult(raw?: any): {
     reason: string;
     entities: any;
 } | null;
+/**
+ * Build a zero-output-token Gemini Decision 2 request for Tier-1 event triage & role routing.
+ */
+export declare function buildTier1EventTriageDecisionsPayload(event?: any, intentions?: any[]): {
+    model: string;
+    input: {
+        type: string;
+        text: string;
+    }[];
+    questions: {
+        triage_verdict: {
+            type: string;
+            instructions: string;
+            criteria: {
+                escalate: string;
+                ignore: string;
+                log_only: string;
+                other: string;
+            };
+        };
+        suggested_role: {
+            type: string;
+            instructions: string;
+            criteria: {
+                coordinator: string;
+                critic: string;
+                english: string;
+                other: string;
+                quant: string;
+                reasoning: string;
+                synthesizer: string;
+                worker: string;
+            };
+        };
+        urgency_level: {
+            type: string;
+            instructions: string;
+            criteria: string[];
+        };
+        needs_specialist: {
+            type: string;
+            instructions: string;
+            criteria: {
+                true_description: string;
+                false_description: string;
+            };
+        };
+    };
+};
+/**
+ * Parse a Gemini Decision 2 Tier-1 triage response. Returns null when answers are missing/malformed.
+ */
+export declare function parseTier1EventTriageDecisionsResult(result?: any): {
+    verdict: string;
+    urgency: string;
+    suggestedRole: string;
+    expectedUtility: number;
+    confidence: number;
+    urgencyTopProb: number;
+    needsSpecialistProbability: number;
+    reason: string;
+    entities: any[];
+} | null;
+export declare function runTier1TriageWithDecisions({ event, intentions, keys, cooldownTracker, callDecisionsFn, fetchImpl, timeoutMs, signal, nowMs, }?: any): Promise<{
+    verdict: string;
+    urgency: string;
+    suggestedRole: string;
+    expectedUtility: number;
+    confidence: number;
+    urgencyTopProb: number;
+    needsSpecialistProbability: number;
+    reason: string;
+    entities: any[];
+    triageTier: string;
+    triageModel: string;
+    keyIndex: number;
+} | {
+    verdict: string;
+    urgency: string;
+    suggestedRole: string;
+    expectedUtility: number;
+    confidence: number;
+    reason: string;
+    entities: any[];
+    triageTier: string;
+    triageModel: string;
+    fallbackUsed: boolean;
+    fallbackReason: string;
+    failedAttempts: number;
+    triageError?: string | undefined;
+}>;
 export declare function runTier1TriageWithCascade({ event, intentions, keys, cooldownTracker, callGeminiFn, fetchImpl, timeoutMs, signal, nowMs, }?: any): Promise<{
     verdict: string;
     urgency: string;

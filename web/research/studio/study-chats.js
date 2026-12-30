@@ -754,7 +754,10 @@ export async function searchStudyChatsHybrid({ query = '', chunks = [], chunkVec
             catch (err) {
                 if (err?.name === 'AbortError' || signal?.aborted)
                     throw err;
-                filterInfo = { used: false, reason: 'filter_error', kept: 0, dropped: 0 };
+                const errMsg = String(err?.message || err);
+                const errStatus = typeof err?.status === 'number' || typeof err?.status === 'string' ? err.status : null;
+                logSwallowed('study-chats:filter-candidates', err);
+                filterInfo = { used: false, reason: 'filter_error', error: errMsg, status: errStatus, kept: 0, dropped: 0 };
             }
         }
         else {
@@ -955,15 +958,6 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
             return 0;
         const existingRows = sql.all('SELECT chunk_id, body_text, vec_f32, vec_b1 FROM study_chat_chunks WHERE thread_id = ?', threadId);
         const existingByChunk = new Map(existingRows.map((r) => [r.chunk_id, r]));
-        sql.run('DELETE FROM study_chat_chunks WHERE thread_id = ?', threadId);
-        if (ftsAvailable) {
-            try {
-                sql.run('DELETE FROM study_chat_fts WHERE thread_id = ?', threadId);
-            }
-            catch (err) {
-                console.warn('[study-chats] Failed to clear FTS rows for thread:', String(err?.message || err));
-            }
-        }
         const chunks = chunkStudyThreadForSearch(thread, { org, nowIso });
         const newChunkIdSet = new Set(chunks.map(c => c.chunkId));
         const mvccMutations = [];
@@ -975,60 +969,87 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
                 deltaLogRows.push({ threadId, chunkId: old.chunk_id, op: 'delete' });
             }
         }
-        for (const ch of chunks) {
-            const prev = existingByChunk.get(ch.chunkId);
-            const keepVec = prev && prev.body_text === ch.bodyText && prev.vec_f32;
-            const vecBlob = keepVec ? prev.vec_f32 : null;
-            const vecB1 = keepVec ? String(prev.vec_b1 || '') : '';
-            const tagsText = (ch.tags || []).join(' ');
-            const qJson = JSON.stringify(ch.questions || []);
-            const hJson = JSON.stringify(ch.hooks || []);
-            sql.run(`INSERT INTO study_chat_chunks (
-          chunk_id, thread_id, chunk_idx, title, subject, folder, tags_text,
-          questions_json, hooks_json, summary, body_text, vec_f32, vec_b1, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ch.chunkId, threadId, ch.chunkIdx, ch.title, ch.subject, ch.folder, tagsText, qJson, hJson, ch.summary, ch.bodyText, vecBlob, vecB1, ch.updatedAt);
+        const canExecTx = typeof sql.exec === 'function';
+        if (canExecTx)
+            sql.exec('BEGIN');
+        try {
+            sql.run('DELETE FROM study_chat_chunks WHERE thread_id = ?', threadId);
             if (ftsAvailable) {
                 try {
-                    sql.run(`INSERT INTO study_chat_fts (
-              chunk_id, thread_id, subject, folder, tags, title, questions, body_text
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, ch.chunkId, threadId, ch.subject, ch.folder, tagsText, ch.title, (ch.questions || []).join('\n'), ch.bodyText);
+                    sql.run('DELETE FROM study_chat_fts WHERE thread_id = ?', threadId);
                 }
                 catch (err) {
-                    console.warn('[study-chats] Failed to update FTS row:', String(err?.message || err));
+                    console.warn('[study-chats] Failed to clear FTS rows for thread:', String(err?.message || err));
                 }
             }
-            const decodedVec = keepVec ? decodeFloat32VecBlob(vecBlob) : null;
-            mvccMutations.push({
-                op: 'upsert',
-                key: makeArtChunkKey(threadId, ch.chunkId),
-                value: {
-                    chunk: {
-                        chunkId: ch.chunkId,
-                        threadId,
-                        chunkIdx: Number(ch.chunkIdx || 0),
-                        doc_id: `chat://${threadId}`,
-                        url: `chat://${threadId}#chunk-${Number(ch.chunkIdx || 0)}`,
-                        part_idx: Number(ch.chunkIdx || 0) + 1,
-                        total_parts: 1,
-                        kind: 'study_chat',
-                        title: ch.title,
-                        subject: ch.subject || 'General',
-                        folder: ch.folder || 'General',
-                        tags: Array.isArray(ch.tags) ? ch.tags : [],
-                        archived: Boolean(org?.archived),
-                        pinned: Boolean(org?.pinned),
-                        turnCount,
-                        questions: Array.isArray(ch.questions) ? ch.questions : [],
-                        hooks: Array.isArray(ch.hooks) ? ch.hooks : [],
-                        archetypes: [ch.subject, ch.folder, ...(ch.tags || [])].filter(Boolean),
-                        summary: ch.summary || '',
-                        bodyText: ch.bodyText || '',
-                        updatedAt: ch.updatedAt || nowIso,
+            for (const ch of chunks) {
+                const prev = existingByChunk.get(ch.chunkId);
+                const keepVec = prev && prev.body_text === ch.bodyText && prev.vec_f32;
+                const vecBlob = keepVec ? prev.vec_f32 : null;
+                const vecB1 = keepVec ? String(prev.vec_b1 || '') : '';
+                const tagsText = (ch.tags || []).join(' ');
+                const qJson = JSON.stringify(ch.questions || []);
+                const hJson = JSON.stringify(ch.hooks || []);
+                sql.run(`INSERT INTO study_chat_chunks (
+            chunk_id, thread_id, chunk_idx, title, subject, folder, tags_text,
+            questions_json, hooks_json, summary, body_text, vec_f32, vec_b1, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ch.chunkId, threadId, ch.chunkIdx, ch.title, ch.subject, ch.folder, tagsText, qJson, hJson, ch.summary, ch.bodyText, vecBlob, vecB1, ch.updatedAt);
+                if (ftsAvailable) {
+                    try {
+                        sql.run(`INSERT INTO study_chat_fts (
+                chunk_id, thread_id, subject, folder, tags, title, questions, body_text
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, ch.chunkId, threadId, ch.subject, ch.folder, tagsText, ch.title, (ch.questions || []).join('\n'), ch.bodyText);
+                    }
+                    catch (err) {
+                        console.warn('[study-chats] Failed to update FTS row:', String(err?.message || err));
+                    }
+                }
+                const decodedVec = keepVec ? decodeFloat32VecBlob(vecBlob) : null;
+                mvccMutations.push({
+                    op: 'upsert',
+                    key: makeArtChunkKey(threadId, ch.chunkId),
+                    value: {
+                        chunk: {
+                            chunkId: ch.chunkId,
+                            threadId,
+                            chunkIdx: Number(ch.chunkIdx || 0),
+                            doc_id: `chat://${threadId}`,
+                            url: `chat://${threadId}#chunk-${Number(ch.chunkIdx || 0)}`,
+                            part_idx: Number(ch.chunkIdx || 0) + 1,
+                            total_parts: 1,
+                            kind: 'study_chat',
+                            title: ch.title,
+                            subject: ch.subject || 'General',
+                            folder: ch.folder || 'General',
+                            tags: Array.isArray(ch.tags) ? ch.tags : [],
+                            archived: Boolean(org?.archived),
+                            pinned: Boolean(org?.pinned),
+                            turnCount,
+                            questions: Array.isArray(ch.questions) ? ch.questions : [],
+                            hooks: Array.isArray(ch.hooks) ? ch.hooks : [],
+                            archetypes: [ch.subject, ch.folder, ...(ch.tags || [])].filter(Boolean),
+                            summary: ch.summary || '',
+                            bodyText: ch.bodyText || '',
+                            updatedAt: ch.updatedAt || nowIso,
+                        },
+                        vec: decodedVec,
                     },
-                    vec: decodedVec,
-                },
-            });
-            deltaLogRows.push({ threadId, chunkId: ch.chunkId, op: 'upsert' });
+                });
+                deltaLogRows.push({ threadId, chunkId: ch.chunkId, op: 'upsert' });
+            }
+            if (canExecTx)
+                sql.exec('COMMIT');
+        }
+        catch (err) {
+            if (canExecTx) {
+                try {
+                    sql.exec('ROLLBACK');
+                }
+                catch (rbErr) {
+                    logSwallowed('study-chats:write-chunks-rollback', rbErr);
+                }
+            }
+            throw err;
         }
         if (mvccMutations.length) {
             const batchRes = mvccArt.applyBatch(mvccMutations);
@@ -1134,12 +1155,16 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
         }
         if (!row)
             return null;
-        let threadObj = {};
+        let threadObj = null;
         try {
             threadObj = JSON.parse(row.data_json);
         }
-        catch (_err) {
-            logSwallowed('study-chats:organize-parse-thread', _err);
+        catch (err) {
+            logSwallowed('study-chats:organize-parse-thread', err);
+            throw new Error(`Refusing to overwrite corrupted thread payload for ${id}: ${String(err?.message || err)}`);
+        }
+        if (!threadObj || typeof threadObj !== 'object' || Array.isArray(threadObj)) {
+            throw new Error(`Refusing to overwrite non-object thread payload for ${id}`);
         }
         let curTags = [];
         try {

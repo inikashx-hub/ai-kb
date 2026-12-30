@@ -2,7 +2,7 @@
  * Minimal Gemini-only usage accounting & shared tool/model types.
  * Replaced `provider-escalation.ts` (1,019 LOC) when running AI-KB in Gemini-only mode.
  */
-export const DEFAULT_EXPLORATION_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_EXPLORATION_MODEL = 'gemini-helium';
 export function detectProviderForModel(_model = '') {
     return 'gemini';
 }

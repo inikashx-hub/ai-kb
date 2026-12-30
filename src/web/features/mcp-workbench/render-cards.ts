@@ -391,8 +391,8 @@ export function renderOverviewKpis(): void {
   if (badgeEl) {
     const idNote = gwSummary?.googleIdentity?.authenticated
       ? gwSummary.googleIdentity.email || "Google Linked"
-      : "Gateway Ready";
-    badgeEl.textContent = `${idNote} · ${Number(gwSummary?.googleSsoCount || 0)} SSO · ${Number(gwSummary?.governedPct ?? 100)}% governed · ${Number(gwSummary?.autonomousReadyCount || 0)}/${Number(gwSummary?.totalConnectors || 0)} agent-ready`;
+      : "Not linked";
+    badgeEl.textContent = `${idNote} · ${Number(gwSummary?.googleSsoCount || 0)} SSO · ${Number(gwSummary?.autonomousReadyCount || 0)}/${Number(gwSummary?.totalConnectors || 0)} ready`;
   }
   if (!grid) return;
   const metrics = summarizeMcpWorkspaceMetrics(

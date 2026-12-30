@@ -1,4 +1,4 @@
-export const DEFAULT_EXPLORATION_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_EXPLORATION_MODEL = 'gemini-helium';
 function isPrivateOrLocalHost(hostname) {
     const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
     if (!h || h === 'localhost' || h === '::1' || h === '0.0.0.0' || h.endsWith('.local') || h.endsWith('.internal')) {

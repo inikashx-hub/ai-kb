@@ -22,6 +22,9 @@ export const STEP_ROLES = Object.freeze({
 } as const);
 
 export const DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES: Record<string, number[]> = {
+  'gemini-helium': [
+    0.9, 0.91, 0.48, 0.42, 0.9, 0.56, 0.9, 0.88, 0.84, 0.68, 0.9, 0.34,
+  ],
   'gemini-4-hydrogen': [
     0.92, 0.94, 0.25, 0.2, 0.95, 0.35, 0.95, 0.92, 0.85, 0.55, 0.94, 0.1,
   ],
@@ -384,7 +387,7 @@ export function createCscrRouter({
           ? DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-3.5-flash-lite']
           : arm.tier === 'flash'
             ? DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-3.8-flash']
-            : DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-4-hydrogen']);
+            : DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-helium']);
       prototypes.set(arm.model, l2Normalize(rawProto));
     }
   };
@@ -454,7 +457,7 @@ export function createCscrRouter({
           ? DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-3.5-flash-lite']
           : info.tier === 'flash'
             ? DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-3.8-flash']
-            : DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-4-hydrogen']);
+            : DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-helium']);
       prototypes.set(model, l2Normalize(base));
     }
     return prototypes.get(model)!;
@@ -464,7 +467,7 @@ export function createCscrRouter({
    * Microsecond Cost-Aware Contrastive k-NN Routing.
    */
   const routeStep = ({
-    primaryModel = 'gemini-4-hydrogen',
+    primaryModel = 'gemini-helium',
     fallbackModels = [],
     skippedModels = null,
     stepRoleInfo = null,

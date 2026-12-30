@@ -1114,7 +1114,9 @@ export function renderTasksView(opts: { skipReconcile?: boolean } = {}): void {
 
   const obCount = domEl("tasksOutboxCountLabel");
   const obList = domEl("tasksOutboxList");
+  const obClear = domEl<HTMLButtonElement>("tasksOutboxClearBtn");
   if (obCount) obCount.textContent = `(${outbox.length})`;
+  if (obClear) obClear.disabled = outbox.length === 0;
   if (obList) {
     obList.innerHTML = outbox.length
       ? outbox.map((item: any) => `<div class="card duet-outbox-card"><strong>${escapeHtml(item.title || "Deliverable")}</strong><div class="meta">${escapeHtml(item.summary || "")}</div></div>`).join("")

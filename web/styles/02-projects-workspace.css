@@ -43,6 +43,24 @@
   display: none;
 }
 
+.tutor-routing-role {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tutor-routing-role strong {
+  font-size: 13.5px;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.tutor-routing-role .meta {
+  font-size: 12px;
+  line-height: 1.35;
+}
+
 .tutor-hashrope-popover {
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
@@ -704,10 +722,14 @@
   }
 
   .tutor-hashrope-meta-btn {
-    padding: 4px 10px;
-    font-size: 11.5px;
+    padding: 0 8px;
+    font-size: 12px;
     font-family: var(--font-sans);
+    font-weight: 500;
     line-height: 1.2;
+    background: transparent;
+    border-color: transparent;
+    color: #93c5fd;
     flex-shrink: 0;
     white-space: nowrap;
   }
@@ -892,7 +914,35 @@
   }
 
   .tutor-composer.tools-open .tutor-composer-meta {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    align-items: stretch;
+    max-height: 204px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding-right: 2px;
+  }
+
+  .tutor-composer.tools-open .tutor-composer-meta > select {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .tutor-composer.tools-open .tutor-composer-meta > .checkbox-label {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 6px 10px;
+    justify-content: flex-start;
+  }
+
+  .tutor-composer.tools-open .tutor-composer-meta > button {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 6px 8px;
   }
 
   .tutor-dynamic-strip {
@@ -1003,9 +1053,23 @@
     gap: 10px;
     flex-wrap: wrap;
     margin: 0 -12px 10px;
-    padding: 12px 14px 10px;
+    padding: 18px 14px 10px;
     background: var(--bg-elevated);
     border-bottom: 1px solid var(--border);
+  }
+
+  .tutor-routing-popover > .tutor-routing-head::before,
+  .tutor-edge-popover > .tutor-routing-head::before,
+  .tutor-library-hub > .tutor-library-head::before {
+    content: "";
+    position: absolute;
+    top: 7px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--border-strong);
   }
 
   .tutor-routing-popover > .tutor-routing-head > div:first-child,
@@ -1053,7 +1117,7 @@
 
   #tutorRoutingCloseBtn {
     position: absolute;
-    top: 12px;
+    top: 16px;
     right: 14px;
     padding: 8px 14px;
     font-size: 12.5px;
@@ -1121,5 +1185,226 @@
 @media (max-width: 899px) {
   .tutor-sheet-backdrop:not(.hidden) {
     display: block;
+  }
+}
+
+/* Landscape phone compaction for Home workspace */
+@media (max-width: 959px) and (max-height: 500px) and (orientation: landscape) {
+  .tutor-header-bar {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 2px 0;
+    margin-bottom: 4px;
+  }
+
+  .tutor-header-left {
+    width: auto;
+    flex: 1 1 auto;
+    min-width: 0;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .tutor-title-row {
+    min-width: 0;
+    flex: 0 1 auto;
+    gap: 6px;
+  }
+
+  #tutorActiveThreadTitle {
+    font-size: 13.5px;
+  }
+
+  .tutor-status-meta-row {
+    display: none;
+  }
+
+  .tutor-header-controls {
+    width: auto;
+    flex: 0 0 auto;
+    gap: 4px;
+  }
+
+  #tutorDepthSelect {
+    flex: 0 0 auto;
+    width: auto;
+    min-height: 32px;
+    padding: 4px 6px;
+    font-size: 12px;
+  }
+
+  #tutorActionsMoreBtn,
+  #tutorNewThreadBtn {
+    min-height: 32px;
+    padding: 4px 9px;
+    font-size: 12px;
+  }
+
+  .home-priority-deck {
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+
+  .home-brief-strip,
+  .home-approvals-feed {
+    padding: 3px 8px;
+  }
+
+  .home-brief-summary-main {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+
+  #homeBriefHeadline {
+    -webkit-line-clamp: 1;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  #homeBriefRefreshBtn,
+  #homeBriefToggleBtn {
+    min-height: 30px;
+    padding: 3px 9px;
+    font-size: 11.5px;
+  }
+
+  .tutor-mobile-tabs {
+    margin-bottom: 4px;
+    padding: 2px;
+  }
+
+  .tutor-mobile-tabs .seg-btn {
+    min-height: 32px;
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+
+  .tutor-chat-stage {
+    gap: 4px;
+    padding: 0;
+  }
+
+  .tutor-empty {
+    padding: 2px 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: nowrap;
+  }
+
+  .tutor-empty .title {
+    font-size: 13px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .tutor-empty .meta {
+    display: none;
+  }
+
+  .tutor-empty .tutor-starters {
+    margin-top: 0 !important;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .tutor-starters .tutor-starter-btn {
+    min-height: 30px;
+    padding: 3px 9px;
+    font-size: 12px;
+  }
+
+  .tutor-composer {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+
+  .tutor-dynamic-strip {
+    display: none;
+  }
+
+  .tutor-composer-tools-toggle {
+    min-height: 28px;
+    padding: 2px 8px;
+    font-size: 11.5px;
+  }
+
+  .tutor-context-budget {
+    min-height: 28px;
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+
+  .tutor-input-row {
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 6px;
+  }
+
+  .tutor-composer textarea {
+    min-height: 36px;
+    height: 36px;
+    padding: 6px 9px;
+    font-size: 14px;
+  }
+
+  .tutor-send-col {
+    width: auto;
+    flex: 0 0 auto;
+    gap: 6px;
+  }
+
+  .tutor-send-col > button {
+    flex: 0 0 auto;
+    min-height: 36px;
+    padding: 4px 12px;
+    font-size: 12.5px;
+  }
+
+  .tutor-routing-popover,
+  .tutor-library-hub,
+  .tutor-edge-popover {
+    max-height: calc(100dvh - 16px);
+  }
+}
+
+@media (max-width: 360px) {
+  .tutor-dynamic-strip {
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    font-size: 11px;
+  }
+
+  .tutor-dynamic-summary {
+    flex: 1 1 auto;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  .tutor-context-budget {
+    padding: 2px 7px;
+    font-size: 10.5px;
+  }
+
+  .tutor-header-controls {
+    gap: 4px;
+  }
+
+  .tutor-header-controls select {
+    min-width: 0;
+    padding-left: 6px;
+    padding-right: 22px;
+    font-size: 13px;
+  }
+
+  .tutor-header-controls > button {
+    padding-left: 8px;
+    padding-right: 8px;
+    font-size: 12px;
   }
 }

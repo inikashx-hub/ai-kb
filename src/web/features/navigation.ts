@@ -90,6 +90,9 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
   }
   appState.activeMode = m;
   appState.currentMode = m;
+  if (typeof document !== "undefined" && document.body) {
+    document.body.dataset.activeMode = m;
+  }
 
   if (pushHistory) {
     if (!appState.navHistory) appState.navHistory = [];

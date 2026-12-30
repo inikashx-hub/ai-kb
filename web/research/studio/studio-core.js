@@ -490,10 +490,11 @@ export function addDaysIso(dateStr, days = 0) {
 export function scheduleCardSM2(prevState, rating, todayStr) {
     const parsedToday = parseIsoCalendarDate(todayStr);
     const today = parsedToday ? parsedToday.toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
-    const rawReps = Number(prevState?.reps);
-    const rawInterval = Number(prevState?.intervalDays);
-    const rawEase = Number(prevState?.easeFactor);
-    const rawLapses = Number(prevState?.lapses);
+    const numOrNaN = (v) => (v === null || v === undefined || v === '' ? Number.NaN : Number(v));
+    const rawReps = numOrNaN(prevState?.reps);
+    const rawInterval = numOrNaN(prevState?.intervalDays);
+    const rawEase = numOrNaN(prevState?.easeFactor);
+    const rawLapses = numOrNaN(prevState?.lapses);
     const prev = {
         reps: Number.isFinite(rawReps) ? Math.max(0, Math.floor(rawReps)) : 0,
         intervalDays: Number.isFinite(rawInterval) ? Math.min(MAX_SM2_INTERVAL_DAYS, Math.max(0, rawInterval)) : 0,

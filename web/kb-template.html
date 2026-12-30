@@ -2886,7 +2886,7 @@
       box.innerHTML = `
         <div class="rubric-head">
           <div>
-            <div class="title">Calibrated Rubric Evaluation (${esc(payload.model || "gemini-decision-1")})</div>
+            <div class="title">Calibrated Rubric Evaluation (${esc(payload.model || "gemini-decision-2")})</div>
             <div class="meta">${esc(payload.title || "Practice Drill")} · Onset: ${payload.onsetDelaySec ?? "-"}s · Dur: ${payload.durationSec ?? "-"}s</div>
           </div>
           <div class="rubric-score-pill">${esc(Number(payload.overallScore5 || 0).toFixed(2))}/5.0</div>
@@ -2910,7 +2910,7 @@
       const box = document.getElementById("aiFeedbackBox");
       const btn = document.getElementById("decisionScoreBtn");
       box.classList.remove("hidden", "rubric-mode");
-      box.textContent = "Scoring audio against calibrated rubric (gemini-decision-1)...";
+      box.textContent = "Scoring audio against calibrated rubric (gemini-decision-2)...";
       btn.disabled = true;
       try {
         const list = DATA.interview_scenarios || [];
@@ -2948,7 +2948,7 @@
       const box = document.getElementById("aiFeedbackBox");
       const btn = document.getElementById("decisionBlitzBtn");
       box.classList.remove("hidden", "rubric-mode");
-      box.textContent = `Scoring ${blitzNotes.length} Blitz clip(s) on calibrated rubric (gemini-decision-1)...`;
+      box.textContent = `Scoring ${blitzNotes.length} Blitz clip(s) on calibrated rubric (gemini-decision-2)...`;
       btn.disabled = true;
       try {
         const clips = [];
@@ -2989,7 +2989,7 @@
         box.innerHTML = `
           <div class="rubric-head">
             <div>
-              <div class="title">Blitz Calibrated Audit (${esc(data.clipCount)} clips · ${esc(data.model || "gemini-decision-1")})</div>
+              <div class="title">Blitz Calibrated Audit (${esc(data.clipCount)} clips · ${esc(data.model || "gemini-decision-2")})</div>
               <div class="meta">Probability-weighted average across all recorded clips</div>
             </div>
             <div class="rubric-score-pill">${esc(Number(data.averageScore5 || 0).toFixed(2))}/5.0</div>

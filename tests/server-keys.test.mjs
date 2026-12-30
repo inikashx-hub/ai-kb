@@ -35,7 +35,9 @@ test("collectGeminiApiKeys parses comma, newline, semicolon, and numbered env va
   ]);
 });
 
-test("resolveThinkingLevelForModel preserves XHIGH on Gemini 4 Hydrogen and downgrades to HIGH on Gemini 3.x fallbacks", () => {
+test("resolveThinkingLevelForModel preserves XHIGH on Gemini Helium/Hydrogen and downgrades to HIGH on Gemini 3.x fallbacks", () => {
+  assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-helium"), "XHIGH");
+  assert.equal(resolveThinkingLevelForModel("MINIMAL", "gemini-helium"), "MINIMAL");
   assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-4-hydrogen"), "XHIGH");
   assert.equal(resolveThinkingLevelForModel("xhigh", "gemini-4-hydrogen"), "XHIGH");
   assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-3.8-flash"), "HIGH");
@@ -48,9 +50,9 @@ test("resolveThinkingLevelForModel preserves XHIGH on Gemini 4 Hydrogen and down
   assert.equal(resolveThinkingLevelForModel("MINIMAL", "gemini-3.5-flash-lite"), "MINIMAL");
   assert.equal(resolveThinkingLevelForModel("MINIMAL", "gemini-3.6-flash"), "MINIMAL");
   assert.equal(resolveThinkingLevelForModel("MINIMAL", "gemini-4-hydrogen"), "LOW");
-  assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-4-neon"), "HIGH");
-  assert.equal(resolveThinkingLevelForModel("unknown", "gemini-4-hydrogen"), "HIGH");
-  assert.equal(resolveThinkingLevelForModel(undefined, "gemini-4-hydrogen"), "HIGH");
+  assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-4-neon"), "XHIGH");
+  assert.equal(resolveThinkingLevelForModel("unknown", "gemini-helium"), "HIGH");
+  assert.equal(resolveThinkingLevelForModel(undefined, "gemini-helium"), "HIGH");
 });
 
 test("error classifiers distinguish nested 503 overload, 404 unavailable models, 429 quota, auth, and schema errors", () => {
@@ -104,8 +106,9 @@ test("error classifiers distinguish nested 503 overload, 404 unavailable models,
 });
 
 test("buildTextModelAttemptSequence cascades in requested free-tier order and skips cached unavailable models", () => {
-  assert.equal(DEFAULT_PRIMARY_TEXT_MODEL, "gemini-4-hydrogen");
+  assert.equal(DEFAULT_PRIMARY_TEXT_MODEL, "gemini-helium");
   assert.deepEqual(DEFAULT_FALLBACK_TEXT_MODELS, [
+    "gemini-4-hydrogen",
     "gemini-3.8-flash",
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
@@ -116,8 +119,10 @@ test("buildTextModelAttemptSequence cascades in requested free-tier order and sk
   assert.deepEqual(
     twoKeyPlan.map(s => [s.model, s.idx, s.isFallbackModel]),
     [
-      ["gemini-4-hydrogen", 1, false],
-      ["gemini-4-hydrogen", 0, false],
+      ["gemini-helium", 1, false],
+      ["gemini-helium", 0, false],
+      ["gemini-4-hydrogen", 1, true],
+      ["gemini-4-hydrogen", 0, true],
       ["gemini-3.8-flash", 1, true],
       ["gemini-3.8-flash", 0, true],
       ["gemini-3.6-flash", 1, true],
@@ -137,7 +142,8 @@ test("buildTextModelAttemptSequence cascades in requested free-tier order and sk
   assert.deepEqual(
     skippedPlan.map(s => s.model),
     [
-      "gemini-4-hydrogen",
+      "gemini-helium",
+      "gemini-helium",
       "gemini-4-hydrogen",
       "gemini-3.8-flash",
       "gemini-3.5-flash-lite",
@@ -145,20 +151,20 @@ test("buildTextModelAttemptSequence cascades in requested free-tier order and sk
     ]
   );
 
-  // Cooling down (gemini-4-hydrogen, key 0) puts key 1 first while keeping key 0 as backup
+  // Cooling down (gemini-helium, key 0) puts key 1 first while keeping key 0 as backup
   const cooledPlan = buildTextModelAttemptSequence({
     keys: ["K1", "K2"],
-    cooldownPairs: new Set(["gemini-4-hydrogen:0"]),
+    cooldownPairs: new Set(["gemini-helium:0"]),
   });
   assert.deepEqual(
     cooledPlan.slice(0, 2).map(s => [s.model, s.idx]),
     [
-      ["gemini-4-hydrogen", 1],
-      ["gemini-4-hydrogen", 0],
+      ["gemini-helium", 1],
+      ["gemini-helium", 0],
     ]
   );
 
-  // Primary model (gemini-4-hydrogen) routes across all pooled keys in quick succession even on 503;
+  // Primary model (gemini-helium) routes across all pooled keys in quick succession even on 503;
   // secondary fallback models jump past same-model keys on 503/404.
   assert.equal(findNextCascadeIndex(twoKeyPlan, 0, { status: 503, message: "UNAVAILABLE" }), 1);
   assert.equal(findNextCascadeIndex(twoKeyPlan, 1, { status: 503, message: "UNAVAILABLE" }), 2);
@@ -169,19 +175,19 @@ test("buildTextModelAttemptSequence cascades in requested free-tier order and sk
   assert.equal(findNextCascadeIndex(twoKeyPlan, 1, { status: 403, message: "PERMISSION_DENIED" }), -1);
   assert.equal(findNextCascadeIndex(twoKeyPlan, 0, { status: 400, message: "Invalid contents schema" }), -1);
 
-  // 7-key quick-succession routing on gemini-4-hydrogen before falling back to secondary models
+  // 7-key quick-succession routing on gemini-helium before falling back to secondary models
   const sevenKeys = ["K1", "K2", "K3", "K4", "K5", "K6", "K7"];
   const sevenPlan = buildTextModelAttemptSequence({ keys: sevenKeys });
   assert.deepEqual(
     sevenPlan.slice(0, 7).map(s => [s.model, s.idx, s.delayMs]),
     [
-      ["gemini-4-hydrogen", 0, 0],
-      ["gemini-4-hydrogen", 1, 40],
-      ["gemini-4-hydrogen", 2, 40],
-      ["gemini-4-hydrogen", 3, 40],
-      ["gemini-4-hydrogen", 4, 40],
-      ["gemini-4-hydrogen", 5, 40],
-      ["gemini-4-hydrogen", 6, 40],
+      ["gemini-helium", 0, 0],
+      ["gemini-helium", 1, 40],
+      ["gemini-helium", 2, 40],
+      ["gemini-helium", 3, 40],
+      ["gemini-helium", 4, 40],
+      ["gemini-helium", 5, 40],
+      ["gemini-helium", 6, 40],
     ]
   );
   for (let i = 0; i < 6; i++) {
@@ -194,7 +200,7 @@ test("buildTextModelAttemptSequence cascades in requested free-tier order and sk
     findNextCascadeIndex(sevenPlan, 6, { status: 503, message: "UNAVAILABLE" }),
     7
   );
-  assert.equal(sevenPlan[7].model, "gemini-3.8-flash");
+  assert.equal(sevenPlan[7].model, "gemini-4-hydrogen");
 
   assert.equal(isVertexExpressKey("AQ.fakeExpressKey"), true);
   assert.equal(isVertexExpressKey("AIzaFakeStandardKey"), false);
@@ -216,14 +222,14 @@ test("buildTextModelAttemptSequence cascades in requested free-tier order and sk
     keys: fiveKeys,
     disabledKeys: new Set([0, 1, 2, 3]),
   });
-  assert.equal(prioritizedPlan[0].model, "gemini-4-hydrogen");
+  assert.equal(prioritizedPlan[0].model, "gemini-helium");
   assert.equal(prioritizedPlan[0].idx, 4);
   assert.equal(prioritizedPlan.every(s => s.idx === 4), true);
-  const firstFallbackIdx = prioritizedPlan.findIndex(s => s.model === "gemini-3.8-flash");
+  const firstFallbackIdx = prioritizedPlan.findIndex(s => s.model === "gemini-4-hydrogen");
   assert.equal(prioritizedPlan[firstFallbackIdx].idx, 4);
 
   // Within a single request: AQ.fake1..4 fail with 403, AIzaFake5 hits 503 on primary,
-  // and cascade must skip already-failed AQ.fake1..4 to reach AIzaFake5 on gemini-3.8-flash.
+  // and cascade must skip already-failed AQ.fake1..4 to reach AIzaFake5 on gemini-4-hydrogen.
   const freshFivePlan = buildTextModelAttemptSequence({ keys: fiveKeys });
   const failedKeys = new Set([0, 1, 2, 3]);
   const overloadJump = findNextCascadeIndex(
@@ -233,10 +239,10 @@ test("buildTextModelAttemptSequence cascades in requested free-tier order and sk
     failedKeys
   );
   assert.notEqual(overloadJump, -1);
-  assert.equal(freshFivePlan[overloadJump].model, "gemini-3.8-flash");
+  assert.equal(freshFivePlan[overloadJump].model, "gemini-4-hydrogen");
   assert.equal(freshFivePlan[overloadJump].idx, 4);
 
-  // 8-key pool: if keys 0..6 fail auth and key 7 hits 504 timeout on gemini-4-hydrogen,
+  // 8-key pool: if keys 0..6 fail auth and key 7 hits 504 timeout on gemini-helium,
   // fallback models must still include key 7 instead of returning -1.
   const eightKeys = ["K1", "K2", "K3", "K4", "K5", "K6", "K7", "K8"];
   const eightPlan = buildTextModelAttemptSequence({ keys: eightKeys });
@@ -244,17 +250,17 @@ test("buildTextModelAttemptSequence cascades in requested free-tier order and sk
   const timeoutJump = findNextCascadeIndex(
     eightPlan,
     7,
-    Object.assign(new Error("Gemini (gemini-4-hydrogen) timed out under high demand"), {
+    Object.assign(new Error("Gemini (gemini-helium) timed out under high demand"), {
       name: "TimeoutError",
       status: 504,
     }),
     failedSeven
   );
   assert.notEqual(timeoutJump, -1);
-  assert.equal(eightPlan[timeoutJump].model, "gemini-3.8-flash");
+  assert.equal(eightPlan[timeoutJump].model, "gemini-4-hydrogen");
   assert.equal(eightPlan[timeoutJump].idx, 7);
 
-  // Transient 429 on key 7 must skip disabled keys 0..6 on gemini-3.8-flash and land on key 7.
+  // Transient 429 on key 7 must skip disabled keys 0..6 on gemini-4-hydrogen and land on key 7.
   const quotaJump = findNextCascadeIndex(
     eightPlan,
     7,
@@ -262,6 +268,6 @@ test("buildTextModelAttemptSequence cascades in requested free-tier order and sk
     failedSeven
   );
   assert.notEqual(quotaJump, -1);
-  assert.equal(eightPlan[quotaJump].model, "gemini-3.8-flash");
+  assert.equal(eightPlan[quotaJump].model, "gemini-4-hydrogen");
   assert.equal(eightPlan[quotaJump].idx, 7);
 });

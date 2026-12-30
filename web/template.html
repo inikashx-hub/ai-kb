@@ -117,32 +117,92 @@
             <div class="tutor-actions-backdrop hidden" id="tutorActionsBackdrop" aria-hidden="true"></div>
             <div class="tutor-actions-more-menu hidden" id="tutorActionsMoreMenu" role="menu" aria-label="Thread actions">
               <div class="tutor-actions-sheet-head">
-                <strong>Thread Actions</strong>
-                <button type="button" class="batch-btn tutor-actions-sheet-close" id="tutorActionsCloseBtn" aria-label="Close thread actions">Done</button>
+                <span class="nav-more-handle" aria-hidden="true"></span>
+                <div class="tutor-actions-sheet-title-row">
+                  <strong>Thread Actions</strong>
+                  <button type="button" class="batch-btn tutor-actions-sheet-close" id="tutorActionsCloseBtn" aria-label="Close thread actions">Done</button>
+                </div>
               </div>
-              <button type="button" class="nav-more-item" id="tutorMenuNewChatBtn" role="menuitem">New Chat</button>
-              <button type="button" class="nav-more-item" id="tutorMenuTempChatBtn" aria-checked="false" role="menuitemcheckbox">Temporary Chat</button>
-              <button type="button" class="nav-more-item tutor-menu-mobile-only" id="tutorMenuRoutingBtn" role="menuitem">Routing</button>
-              <button type="button" class="nav-more-item tutor-menu-mobile-only" id="tutorMenuLibraryBtn" role="menuitem">Library</button>
-              <button type="button" class="nav-more-item tutor-menu-mobile-only" id="tutorMenuNotifBtn" role="menuitem">Alerts</button>
-              <button type="button" class="nav-more-item" id="tutorDeleteChatMenuBtn" role="menuitem">Delete Chat</button>
-              <button type="button" class="nav-more-item" id="tutorBriefBtn" aria-expanded="false" aria-controls="homeBriefStrip" role="menuitem">Brief</button>
-              <button type="button" class="nav-more-item" id="tutorPinThreadBtn" aria-checked="false" role="menuitemcheckbox">Pin Thread</button>
-              <button type="button" class="nav-more-item" id="tutorOrganizeThreadBtn" aria-expanded="false" aria-controls="tutorChatOrganizeBox" role="menuitem">Organize Chat</button>
-              <button type="button" class="nav-more-item" id="tutorRemindBtn" aria-expanded="false" aria-controls="tutorRemindPopover" role="menuitem">Remind</button>
-              <button type="button" class="nav-more-item" id="tutorShareBtn" aria-expanded="false" aria-controls="tutorSharePopover" role="menuitem">Share Link</button>
-              <button type="button" class="nav-more-item" id="tutorToggleSideBtn" aria-expanded="false" role="menuitem">/btw Side Q</button>
-              <button type="button" class="nav-more-item" id="tutorForkThreadBtn" role="menuitem">Fork Thread</button>
-              <button type="button" class="nav-more-item" id="tutorResolveBtn" role="menuitem">Resolve</button>
-              <button type="button" class="nav-more-item" id="tutorSynthesizeBtn" role="menuitem">Synthesize Workers</button>
-              <button type="button" class="nav-more-item" id="tutorExportThreadBtn" role="menuitem">Export .md</button>
+              <div class="tutor-actions-group">
+                <span class="tutor-actions-group-label">Thread</span>
+                <button type="button" class="nav-more-item tutor-menu-desktop-only" id="tutorMenuNewChatBtn" role="menuitem">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                  <span>New Chat</span>
+                </button>
+                <button type="button" class="nav-more-item" id="tutorMenuTempChatBtn" aria-checked="false" role="menuitemcheckbox">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M12 7v5l3 2"/><path d="M17 3h4v4"/></svg>
+                  <span>Temporary Chat</span>
+                </button>
+                <button type="button" class="nav-more-item" id="tutorPinThreadBtn" aria-checked="false" role="menuitemcheckbox">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 17 0 5M9 10.8 7 15h10l-2-4.2V6h1V4H8v2h1z"/></svg>
+                  <span>Pin Thread</span>
+                </button>
+                <button type="button" class="nav-more-item" id="tutorOrganizeThreadBtn" aria-expanded="false" aria-controls="tutorChatOrganizeBox" role="menuitem">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                  <span>Organize Chat</span>
+                </button>
+                <button type="button" class="nav-more-item" id="tutorForkThreadBtn" role="menuitem">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="18" r="2.5"/><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M12 15.5V12m0 0c-3 0-6-1.5-6-3.5m6 3.5c3 0 6-1.5 6-3.5"/></svg>
+                  <span>Fork Thread</span>
+                </button>
+                <button type="button" class="nav-more-item" id="tutorResolveBtn" role="menuitem">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
+                  <span>Resolve</span>
+                </button>
+              </div>
+              <div class="tutor-actions-group">
+                <span class="tutor-actions-group-label">Tools &amp; Panels</span>
+                <button type="button" class="nav-more-item tutor-menu-mobile-only" id="tutorMenuRoutingBtn" role="menuitem">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h14"/><circle cx="18" cy="12" r="2"/></svg>
+                  <span>Routing</span>
+                </button>
+                <button type="button" class="nav-more-item tutor-menu-mobile-only" id="tutorMenuLibraryBtn" role="menuitem">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                  <span>Library</span>
+                </button>
+                <button type="button" class="nav-more-item tutor-menu-mobile-only" id="tutorMenuNotifBtn" role="menuitem">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+                  <span>Alerts</span>
+                </button>
+                <button type="button" class="nav-more-item" id="tutorBriefBtn" aria-expanded="false" aria-controls="homeBriefStrip" role="menuitem">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+                  <span>Brief</span>
+                </button>
+                <button type="button" class="nav-more-item" id="tutorToggleSideBtn" aria-expanded="false" role="menuitem">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  <span>/btw Side Q</span>
+                </button>
+                <button type="button" class="nav-more-item" id="tutorSynthesizeBtn" role="menuitem">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.5 5 5.5.8-4 3.9.9 5.5L12 15.6 7.1 18.2l.9-5.5-4-3.9L9.5 8z"/></svg>
+                  <span>Synthesize Workers</span>
+                </button>
+                <button type="button" class="nav-more-item" id="tutorRemindBtn" aria-expanded="false" aria-controls="tutorRemindPopover" role="menuitem">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M5 3 2 6m20 0-3-3"/></svg>
+                  <span>Remind</span>
+                </button>
+                <button type="button" class="nav-more-item" id="tutorShareBtn" aria-expanded="false" aria-controls="tutorSharePopover" role="menuitem">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1-1"/></svg>
+                  <span>Share Link</span>
+                </button>
+                <button type="button" class="nav-more-item" id="tutorExportThreadBtn" role="menuitem">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/></svg>
+                  <span>Export .md</span>
+                </button>
+              </div>
+              <div class="tutor-actions-group tutor-actions-group-danger">
+                <span class="tutor-actions-group-label">Danger Zone</span>
+                <button type="button" class="nav-more-item tutor-actions-danger" id="tutorDeleteChatMenuBtn" role="menuitem">
+                  <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v6M14 11v6"/></svg>
+                  <span>Delete Chat</span>
+                </button>
+              </div>
             </div>
           </div>
           <button type="button" class="batch-btn hidden" id="tutorSteerBtn" title="Steer or redirect this worker (/steer)">Steer Worker</button>
           <button type="button" class="batch-btn hidden" id="tutorBackToCoordBtn" title="Return to Project Coordinator">&larr; Coordinator</button>
           <button type="button" class="rec-btn hidden" id="tutorRemoveWorkerBtn" title="Delete chat or clear messages (Undo available)">Delete Chat</button>
           <button type="button" class="batch-btn" id="tutorTempChatBtn" aria-pressed="false" title="Start or exit a Temporary Chat (not saved to history or memory)">Temporary Chat</button>
-          <button type="button" class="primary-btn" id="tutorNewThreadBtn" title="Start a new chat">+ New Chat</button>
+          <button type="button" class="batch-btn" id="tutorNewThreadBtn" title="Start a new chat">+ New Chat</button>
         </div>
       </div>
 
@@ -1133,19 +1193,19 @@
               <select id="tutorTopicScope" aria-label="Scope retrieval to topic">
                 <option value="">Auto-Retrieve All Topics</option>
               </select>
-              <label class="checkbox-label" style="min-height:34px;padding:4px 10px;">
+              <label class="checkbox-label">
                 <input type="checkbox" id="tutorArtifactModeCheck" />
                 Artifact Output
               </label>
-              <label class="checkbox-label" style="min-height:34px;padding:4px 10px;" title="Enable visually interactive ui://study/ widgets and SVG explainers (off by default for faster text chat)">
+              <label class="checkbox-label" title="Enable visually interactive ui://study/ widgets and SVG explainers (off by default for faster text chat)">
                 <input type="checkbox" id="tutorVisualArtifactCheck" />
                 Visual Artifacts
               </label>
-              <label class="checkbox-label" style="min-height:34px;padding:4px 10px;" title="Allow parallel workers to search and read the 5-layer KB dynamically">
+              <label class="checkbox-label" title="Allow parallel workers to search and read the 5-layer KB dynamically">
                 <input type="checkbox" id="tutorToolsCheck" checked />
                 Tool Search
               </label>
-              <label class="checkbox-label" style="min-height:34px;padding:4px 10px;" title="Run on Express server or Cloudflare Worker relay so jobs finish even if you reload or close this tab">
+              <label class="checkbox-label" title="Run on Express server or Cloudflare Worker relay so jobs finish even if you reload or close this tab">
                 <input type="checkbox" id="tutorBgModeCheck" />
                 Background
               </label>
@@ -1504,7 +1564,7 @@
         <div class="duet-section-head">
           <div class="section-title">Deliverables Outbox <span class="meta tabular" id="tasksOutboxCountLabel"></span></div>
           <div class="btns">
-            <button type="button" class="batch-btn" id="tasksOutboxClearBtn">Clear Outbox</button>
+            <button type="button" class="batch-btn" id="tasksOutboxClearBtn" disabled>Clear Outbox</button>
           </div>
         </div>
         <div id="tasksOutboxList"></div>
@@ -1517,7 +1577,7 @@
 
       <div id="tasksWorkspaceBlock">
         <div class="duet-section-head">
-          <div class="section-title">Persistent Cloud Workspace (<span class="tabular" id="tasksWorkspaceSummaryLabel">/workspace</span>)</div>
+          <div class="section-title">Cloud Workspace <span class="meta tabular" id="tasksWorkspaceSummaryLabel"></span></div>
           <div class="btns">
             <button type="button" class="batch-btn" id="tasksWorkspaceRefreshBtn">Refresh Files</button>
             <button type="button" class="batch-btn" id="tasksWorkspaceSnapshotBtn">Snapshot Workspace</button>
@@ -1820,7 +1880,7 @@
           <div class="meta">Create briefs, matrices, interactive HTML visualizers, quizzes, and code tools inline — and inspect every finished deliverable in one place.</div>
         </div>
         <div class="btns">
-          <button type="button" class="primary-btn" id="makeToggleComposerBtn" aria-expanded="true" aria-controls="makeCreateCard">+ New Deliverable</button>
+          <button type="button" class="batch-btn" id="makeToggleComposerBtn" aria-expanded="true" aria-controls="makeCreateCard">Hide Composer</button>
           <button type="button" class="batch-btn" id="makeGoTasksRoutinesBtn">Scheduled Routines</button>
           <button type="button" class="batch-btn" id="makeRefreshBtn">Refresh</button>
         </div>
@@ -2037,7 +2097,7 @@
         </div>
         <div class="btns" id="studioExportWrap">
           <button type="button" class="batch-btn hidden" id="studioBackNavBtn">&larr; Back</button>
-          <button type="button" class="batch-btn" id="studioCopyWeakBtn">Copy Weak [TRACK]</button>
+          <button type="button" class="batch-btn" id="studioCopyWeakBtn">Copy Weak Topics</button>
         </div>
       </div>
 
@@ -2150,7 +2210,7 @@
       <div class="toggle-row">
         <div>
           <div class="title" id="liveCoachToggleLabel">Live AI Coach (Optional)</div>
-          <div class="meta">Uses your saved keys from the Keys tab (with automatic 1..N rotation) or server AI fallback. Unlocks 4G SSE Coach, Gemini Live Voice, and Panel Audio Audits.</div>
+          <div class="meta">Uses your saved API keys or built-in server AI to enable real-time voice coaching, low-bandwidth mode, and interview audio feedback.</div>
         </div>
         <label class="switch">
           <input type="checkbox" role="switch" id="liveCoachToggle" aria-labelledby="liveCoachToggleLabel" />
@@ -2175,7 +2235,7 @@
           <select id="coachModeSelect" style="margin-top:4px;">
             <option value="rapid-deck">Rapid-Fire Local Deck (Offline · Batch Audit)</option>
             <option value="lite-4g">4G Ultra-Light Live (~2 KB/turn · Low Latency)</option>
-            <option value="gemini4-live">Gemini Live Voice (Streaming + Hybrid VAD)</option>
+            <option value="gemini4-live">Live Voice (Real-time streaming)</option>
             <option value="phonic-11">Phonic 1.1 Realism (Optional Paid · pcm_8000)</option>
           </select>
 
@@ -2273,7 +2333,7 @@
           <div style="flex:1;min-width:220px;">
             <div class="title">Browser Gemini API Key Pool</div>
             <div class="meta">
-              Keys entered here are saved strictly inside your browser&apos;s <code class="inline-code">localStorage</code> (never uploaded to any repository). Every AI function—Project Coordinator, Parallel Workers, Deep Search, Audio Audit, 4G SSE Coach, and Live Voice—selects and rotates keys 1..N directly from this tab, making GitHub Pages work standalone.
+              Keys entered here are saved strictly inside your browser&apos;s <code class="inline-code">localStorage</code> (never uploaded to any repository). Every AI feature—Project Coordinator, Parallel Workers, Deep Search, Interview Audio Feedback, Low-Bandwidth Coach, and Live Voice—selects and rotates keys 1..N directly from this tab, making GitHub Pages work standalone.
             </div>
           </div>
           <div class="btns" style="align-items:center;">
@@ -2338,7 +2398,7 @@
               type="password"
               id="browserTavilyKeyInput"
               class="key-vault-textarea"
-              style="min-height:auto;padding:8px 10px;margin-top:4px;"
+              style="padding:8px 10px;margin-top:4px;"
               autocomplete="off"
               spellcheck="false"
               placeholder="tvly-..."
@@ -2351,7 +2411,7 @@
               type="password"
               id="browserExaKeyInput"
               class="key-vault-textarea"
-              style="min-height:auto;padding:8px 10px;margin-top:4px;"
+              style="padding:8px 10px;margin-top:4px;"
               autocomplete="off"
               spellcheck="false"
               placeholder="exa-..."
@@ -3467,7 +3527,7 @@
             </div>
             <button type="button" class="batch-btn" id="pgForkBtn">Hide Branch B</button>
             <button type="button" class="batch-btn" id="pgJumpExportBtn">SDK Export</button>
-            <button type="button" class="primary-btn" id="pgSendToTutorBtn">Send to Tutor</button>
+            <button type="button" class="batch-btn" id="pgSendToTutorBtn">Send to Tutor</button>
           </div>
         </div>
 
@@ -4394,11 +4454,26 @@
   </aside>
 
   <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Primary mobile navigation">
-    <button type="button" class="mobile-nav-btn active" data-mode="home">Home</button>
-    <button type="button" class="mobile-nav-btn" data-mode="packs">Packs</button>
-    <button type="button" class="mobile-nav-btn" data-mode="studio">Studio</button>
-    <button type="button" class="mobile-nav-btn" data-mode="make" id="mobileNavMakeBtn">Make</button>
-    <button type="button" class="mobile-nav-btn" id="mobileNavMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="navMoreMenu">More &#9662;</button>
+    <button type="button" class="mobile-nav-btn active" data-mode="home">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/></svg>
+      <span>Home</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-mode="packs">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 4.5-9 4.5-9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>
+      <span>Packs</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-mode="studio">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m9 12 2 2 4-4"/></svg>
+      <span>Studio</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-mode="make" id="mobileNavMakeBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8Z"/></svg>
+      <span>Make</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" id="mobileNavMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="navMoreMenu">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/></svg>
+      <span>More</span>
+    </button>
   </nav>
 
   <div class="nav-more-backdrop hidden" id="navMoreBackdrop" aria-hidden="true"></div>

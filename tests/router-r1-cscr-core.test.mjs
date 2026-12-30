@@ -374,16 +374,16 @@ test('runManagedToolLoop switches model tiers dynamically across multi-round sub
   assert.equal(result.text, 'Final multi-round synthesis complete.');
   assert.equal(modelsSeen.length, 5);
 
-  // Round 0 (planning) -> gemini-4-hydrogen
-  assert.equal(modelsSeen[0].model, 'gemini-4-hydrogen');
+  // Round 0 (planning) -> gemini-helium
+  assert.equal(modelsSeen[0].model, 'gemini-helium');
   // Round 1 (tool_output_parsing) -> flash-lite
   assert.ok(modelsSeen[1].model.includes('flash-lite'), `Round 1 expected flash-lite, got ${modelsSeen[1].model}`);
   // Round 2 (schema_repair) -> flash-lite
   assert.ok(modelsSeen[2].model.includes('flash-lite'), `Round 2 expected flash-lite, got ${modelsSeen[2].model}`);
-  // Round 3 (error_recovery after deep/repeated error) -> escalated back to gemini-4-hydrogen
-  assert.equal(modelsSeen[3].model, 'gemini-4-hydrogen');
-  // Final synthesis -> gemini-4-hydrogen
-  assert.equal(modelsSeen[4].model, 'gemini-4-hydrogen');
+  // Round 3 (error_recovery after deep/repeated error) -> escalated back to gemini-helium
+  assert.equal(modelsSeen[3].model, 'gemini-helium');
+  // Final synthesis -> gemini-helium
+  assert.equal(modelsSeen[4].model, 'gemini-helium');
 
   assert.ok(routedEvents.some(e => e.stepRole === STEP_ROLES.TOOL_OUTPUT_PARSING));
   assert.ok(routedEvents.some(e => e.stepRole === STEP_ROLES.ERROR_RECOVERY || e.stepRole === STEP_ROLES.AGGREGATION_SYNTHESIS));

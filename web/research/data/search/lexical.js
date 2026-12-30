@@ -636,7 +636,7 @@ function clauseTokenSet(text) {
         .split(/[^a-z0-9%₹:\/.+-]+/)
         .filter(t => t.length >= 2 && !LONG_QUERY_FILLER_WORDS_RE.test(t)));
 }
-const CLAUSE_NEGATION_LEAD_RE = /^(?:not|never|without|except(?:\s+(?:for|when))?|excluding|exclude|excludes|omit(?:ting)?|skip(?:ping)?|avoid(?:ing)?|instead\s+of|rather\s+than|other\s+than|apart\s+from|don'?t(?:\s+use|\s+include)?|do\s+not(?:\s+use|\s+include)?|minus)\b/i;
+const CLAUSE_NEGATION_LEAD_RE = /^(?:not|never|without|except(?:\s+(?:for|when))?|excluding|exclude|excludes|omit(?:ting)?|skip(?:ping)?|avoid(?:ing)?(?!\s+(?:kar(?:e|o|na|ne|en|te|ta)|kaise)\b)|instead\s+of|rather\s+than|other\s+than|apart\s+from|don'?t(?:\s+use|\s+include)?|do\s+not(?:\s+use|\s+include)?|minus)\b/i;
 export function detectClausePolarity(clauseText, { isRoot = false, isTrapLens = false } = {}) {
     if (isRoot || isTrapLens)
         return 1;
@@ -694,7 +694,7 @@ export function decomposeQueryClausesDetailed(qText, { maxClauses = 6 } = {}) {
     const subParts = [];
     for (const sent of rawSentences.length ? rawSentences : [cleaned]) {
         const pieces = sent
-            .split(/[,;+]|(?:\s+(?:where|whereas|however|even though|although|provided that|assuming|and|vs\.?|with|but)\s+)|(?:\s+(?=(?:instead\s+of|rather\s+than|other\s+than|apart\s+from|except(?:\s+(?:when|for))?|excluding|exclude[sd]?|omitting|omit|skipping|skip|avoiding|avoid|without|never|don'?t|do\s+not|minus|(?<!\bdo\s)not(?!\s+only\b))\b))/i)
+            .split(/[,;+]|(?:\s+(?:where|whereas|however|even though|although|provided that|assuming|and|vs\.?|with|but)\s+)|(?:\s+(?=(?:instead\s+of|rather\s+than|other\s+than|apart\s+from|except(?:\s+(?:when|for))?|excluding|exclude[sd]?|omitting|omit|skipping|skip|(?<!\b(?:to|kaise)\s)(?<!\bhow\s+to\s)(?:avoiding|avoid)(?!\s+(?:kar(?:e|o|na|ne|en|te|ta)|kaise)\b)|without|never|don'?t|do\s+not|minus|(?<!\bdo\s)not(?!\s+only\b))\b))/i)
             .map(s => s.trim())
             .filter(s => s.length >= 4 && /[a-z0-9]/i.test(s));
         if (pieces.length > 1) {
@@ -792,5 +792,46 @@ export function decomposeQueryClausesDetailed(qText, { maxClauses = 6 } = {}) {
 }
 export function decomposeQueryClauses(qText, maxClauses) {
     return decomposeQueryClausesDetailed(qText, maxClauses !== undefined ? { maxClauses } : {}).clauses;
+}
+/**
+ * Strip excluded (sign === -1) clause terms before lexical BM25F scoring so negated
+ * concepts like "without sports news" are never boosted positively by lexical match.
+ */
+export function stripNegatedClausesForLexical(qText) {
+    const raw = String(qText || "").replace(/\s+/g, " ").trim();
+    if (!raw)
+        return "";
+    const decomp = decomposeQueryClausesDetailed(raw);
+    if (!decomp.hasNegation)
+        return raw;
+    const posClauses = decomp.clauses.filter((_, i) => decomp.signs[i] === 1);
+    const negClauses = decomp.clauses.filter((_, i) => decomp.signs[i] === -1);
+    // Skip index 0 when it is the full raw string so negated terms aren't re-kept
+    const nonRootPos = posClauses.slice(posClauses.length > 1 && posClauses[0] === raw ? 1 : 0);
+    if (!nonRootPos.length)
+        return raw;
+    const posToks = new Set();
+    for (const c of nonRootPos) {
+        for (const w of splitLexWords(c.toLowerCase()))
+            posToks.add(w);
+    }
+    const excludedToks = new Set();
+    for (const c of negClauses) {
+        for (const w of splitLexWords(c.toLowerCase())) {
+            if (w.length >= 2 && !posToks.has(w))
+                excludedToks.add(w);
+        }
+    }
+    if (!excludedToks.size)
+        return nonRootPos.join(" ");
+    return nonRootPos
+        .join(" ")
+        .split(/\s+/)
+        .filter(w => {
+        const low = w.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
+        return !excludedToks.has(low);
+    })
+        .join(" ")
+        .trim() || raw;
 }
 //# sourceMappingURL=lexical.js.map

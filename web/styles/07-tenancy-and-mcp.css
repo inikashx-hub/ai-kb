@@ -944,6 +944,25 @@
     order: -1;
     grid-column: 1 / -1;
   }
+
+  #view-mcp.mcp-locked .mcp-header-actions,
+  #view-mcp.mcp-locked .tutor-mcp-telemetry-grid,
+  #view-mcp.mcp-locked .mcp-nav-row {
+    display: none;
+  }
+
+  #view-mcp.mcp-locked .mcp-locked-cta-card {
+    margin-top: 4px;
+  }
+
+  #view-mcp.mcp-locked .mcp-locked-cta-card .tutor-mcp-card-actions {
+    width: 100%;
+    margin-top: 8px;
+  }
+
+  #view-mcp.mcp-locked #mcpInlineUnlockBtn {
+    width: 100%;
+  }
 }
 
 @media (max-width: 720px) {

@@ -47,14 +47,17 @@ test('all routable models, presets, and defaults exclude Claude and paid Gemini 
   }
 });
 
-test('gemini-4-hydrogen supports XHIGH and coder specialist role is routable', () => {
+test('gemini-helium and gemini-4-hydrogen support XHIGH and coder specialist role is routable', () => {
+  assert.equal(resolveThinkingLevelForModel('XHIGH', 'gemini-helium'), 'XHIGH');
+  assert.equal(resolveThinkingLevelForModel('MINIMAL', 'gemini-helium'), 'MINIMAL');
   assert.equal(resolveThinkingLevelForModel('XHIGH', 'gemini-4-hydrogen'), 'XHIGH');
+  assert.equal(resolveThinkingLevelForModel('MINIMAL', 'gemini-4-hydrogen'), 'LOW');
   assert.equal(resolveThinkingLevelForModel('XHIGH', 'gemini-3.8-flash'), 'HIGH');
   assert.ok(SPECIALIST_ROLE_KEYS.includes('coder'));
   assert.ok(ROLE_ROUTING_ROLES.includes('coordinator'));
 
   const coderDefault = DEFAULT_SPECIALIST_ROLE_ROUTING.coder;
-  assert.equal(coderDefault.model, 'gemini-4-hydrogen');
+  assert.equal(coderDefault.model, 'gemini-helium');
   assert.equal(coderDefault.thinkingLevel, 'XHIGH');
 
   // Legacy/paid model strings must automatically sanitize back to free-tier models
@@ -68,7 +71,7 @@ test('gemini-4-hydrogen supports XHIGH and coder specialist role is routable', (
   assert.equal(FORBIDDEN_MODEL_RE.test(normalized.coder.model), false);
 
   const route = resolveRoleExecutionRoute(DEFAULT_ROLE_ROUTING, 'coder');
-  assert.equal(route.primaryModel, 'gemini-4-hydrogen');
+  assert.equal(route.primaryModel, 'gemini-helium');
   assert.equal(route.thinkingLevel, 'XHIGH');
 });
 

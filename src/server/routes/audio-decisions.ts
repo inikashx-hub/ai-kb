@@ -14,6 +14,8 @@ import {
   unwrapGeminiError,
 } from '../../../server-keys.mjs';
 import {
+  DECISIONS_API_VERSION,
+  DECISIONS_MODEL,
   buildAudioRubricRequest,
   normalizeAudioMimeType,
   parseAudioRubricAnswers,
@@ -23,6 +25,42 @@ import {
 import { handleDecisionApiError } from '../config/env.js';
 import { THINKING_LEVEL_MAP, iterateStreamWithAbort, sleepWithAbort } from '../services/ai-runtime.js';
 import type { ServerRuntimeContext } from '../types.js';
+
+const DECISIONS_REQUEST_TIMEOUT_MS = 15_000;
+
+interface DecisionsClientLike {
+  decisions: {
+    create: (payload: Record<string, unknown>) => Promise<unknown>;
+  };
+}
+
+interface TimeoutErrorWithStatus extends Error {
+  status?: number;
+}
+
+async function callDecisionsWithTimeout(
+  client: DecisionsClientLike,
+  payload: unknown,
+  timeoutMs = DECISIONS_REQUEST_TIMEOUT_MS
+): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const err: TimeoutErrorWithStatus = new Error(`Decisions API (${DECISIONS_MODEL}) timed out after ${timeoutMs}ms`);
+        err.name = 'TimeoutError';
+        err.status = 504;
+        reject(err);
+      }, timeoutMs);
+    });
+    return await Promise.race([
+      Promise.resolve().then(() => client.decisions.create(payload as Record<string, unknown>)),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeContext): void {
   app.post('/api/decisions/score-audio', async (req: Request, res: Response) => {
@@ -45,17 +83,21 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
     let lastErr: any = null;
     for (let pos = 0; pos < orderedKeys.length; pos++) {
       const { idx, apiKey } = orderedKeys[pos];
-      const decisionsAi = await ctx.getServerAiClient({ slotIndex: idx, apiKey, apiVersion: 'v1beta' });
+      const decisionsAi = await ctx.getServerAiClient({ slotIndex: idx, apiKey, apiVersion: DECISIONS_API_VERSION });
       if (!decisionsAi) continue;
       try {
         const payload = buildAudioRubricRequest(checked.value);
-        const result = await decisionsAi.decisions.create(payload);
+        const result = await callDecisionsWithTimeout(decisionsAi, payload);
         const parsed = parseAudioRubricAnswers(result, {
           initiationFocus: checked.value.initiationFocus,
         });
         tracker.setPreferredKeyIndex(idx);
         try {
-          wsCtx?.recordQuotaUsage?.({ kind: 'decisions_audio', model: 'gemini-decision-1', tokensEst: 350 });
+          wsCtx?.recordQuotaUsage?.({
+            kind: 'decisions_audio',
+            model: DECISIONS_MODEL,
+            tokensEst: parsed.usage?.inputTokens ?? 350,
+          });
         } catch {}
         return res.json({
           ...parsed,
@@ -96,13 +138,13 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
     let lastErr: any = null;
     for (let pos = 0; pos < orderedKeys.length; pos++) {
       const { idx, apiKey } = orderedKeys[pos];
-      const decisionsAi = await ctx.getServerAiClient({ slotIndex: idx, apiKey, apiVersion: 'v1beta' });
+      const decisionsAi = await ctx.getServerAiClient({ slotIndex: idx, apiKey, apiVersion: DECISIONS_API_VERSION });
       if (!decisionsAi) continue;
       try {
         const clipResults = await Promise.all(
           checked.value.clips.map(async (clip, index) => {
             const payload = buildAudioRubricRequest(clip);
-            const result = await decisionsAi.decisions.create(payload);
+            const result = await callDecisionsWithTimeout(decisionsAi, payload);
             const parsed = parseAudioRubricAnswers(result, {
               initiationFocus: clip.initiationFocus,
             });
@@ -119,10 +161,14 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
 
         tracker.setPreferredKeyIndex(idx);
         try {
+          const totalInputTokens = clipResults.reduce(
+            (sum, item) => sum + (item.usage?.inputTokens ?? 350),
+            0
+          );
           wsCtx?.recordQuotaUsage?.({
             kind: 'decisions_blitz',
-            model: 'gemini-decision-1',
-            tokensEst: 350 * clipResults.length,
+            model: DECISIONS_MODEL,
+            tokensEst: totalInputTokens,
           });
         } catch {}
         const avgScore5 = Number(
@@ -130,7 +176,7 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
         );
 
         return res.json({
-          model: 'gemini-decision-1',
+          model: DECISIONS_MODEL,
           clipCount: clipResults.length,
           averageScore5: avgScore5,
           recommendedLogScore: Math.max(1, Math.min(5, Math.round(avgScore5))),

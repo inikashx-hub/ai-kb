@@ -78,11 +78,12 @@ import {
   isWorkspaceWriteTool,
 } from '../../../web/lib/workspace-core.mjs';
 import { raceWithAbort } from './ai-runtime.js';
+import { DECISIONS_API_VERSION } from '../../lib/decisions.js';
 import {
-  buildAutoModeIntentClassifierPayload,
+  buildAutoModeDecisionsPayload,
   evaluateDeterministicAutoModePolicy,
   isMutatingToolForAutoMode,
-  parseAutoModeIntentClassifierResult,
+  parseAutoModeDecisionsResult,
   stripClientBypassFlags,
   type AutoModePolicyVerdict,
 } from './auto-mode-classifier.js';
@@ -882,57 +883,32 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
       };
     }
 
-    const reqSpec = buildAutoModeIntentClassifierPayload(evalInput);
+    const decisionsReq = buildAutoModeDecisionsPayload(evalInput);
     const orderedKeys = deps.getOrderedKeyEntries(keyList);
-    let rawJsonText = '';
+    let decisionResult: any = null;
     for (let pos = 0; pos < Math.min(orderedKeys.length, 3); pos += 1) {
       if (signal?.aborted) break;
       const { idx, apiKey } = orderedKeys[pos];
-      const ai = await deps.getServerAiClient({ slotIndex: idx, apiKey });
-      if (!ai) continue;
+      const decisionsAi = await deps.getServerAiClient({ slotIndex: idx, apiKey, apiVersion: DECISIONS_API_VERSION });
+      if (!decisionsAi?.decisions?.create) continue;
 
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(new Error('Auto-Mode classifier timeout')), 4000);
+      const timer = setTimeout(() => ctrl.abort(new Error('Decision 2 safety gate timeout')), 6000);
       const onParent = () => ctrl.abort(signal?.reason || new Error('Aborted'));
       if (signal) {
         if (signal.aborted) onParent();
         else signal.addEventListener('abort', onParent, { once: true });
       }
 
-      const invoke = (client: any) =>
-        raceWithAbort(
-          client.models.generateContent({
-            model: reqSpec.model,
-            contents: [{ role: 'user', parts: [{ text: reqSpec.prompt }] }],
-            config: {
-              systemInstruction: reqSpec.systemInstruction,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              responseMimeType: 'application/json',
-              responseSchema: reqSpec.responseSchema,
-              abortSignal: ctrl.signal,
-            },
-          }),
-          ctrl.signal,
-          'Auto-Mode classifier aborted or timed out'
-        );
-
       try {
-        let resp: any;
-        try {
-          resp = await invoke(ai);
-        } catch (primaryErr: unknown) {
-          if (signal?.aborted) throw primaryErr;
-          const { code: primaryCode } = unwrapGeminiError(primaryErr);
-          const canFallbackVertex = isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
-          if (!canFallbackVertex) throw primaryErr;
-          const vertexAi = await deps.getServerAiClient({ slotIndex: idx, apiKey, useVertex: true });
-          if (!vertexAi) throw primaryErr;
-          resp = await invoke(vertexAi);
-        }
+        decisionResult = await raceWithAbort(
+          decisionsAi.decisions.create(decisionsReq),
+          ctrl.signal,
+          'Decision 2 safety gate aborted or timed out'
+        );
         clearTimeout(timer);
         if (signal) signal.removeEventListener('abort', onParent);
         deps.serverCooldownTracker.markSuccess(idx);
-        rawJsonText = String(resp?.text || '');
         break;
       } catch (err: unknown) {
         clearTimeout(timer);
@@ -949,7 +925,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
       }
     }
 
-    return parseAutoModeIntentClassifierResult(rawJsonText, {
+    return parseAutoModeDecisionsResult(decisionResult, {
       baseVerdict,
       failClosed: true,
     });

@@ -312,6 +312,43 @@ export declare function buildDualOrderFilterPayloads(query: string, borderline?:
 };
 export declare function fuseDualOrderFilterVerdicts(candidates?: any[], forwardVerdict?: any, reverseVerdict?: any, opts?: Record<string, any>): any[];
 export declare function applyFinalFilterVerdicts(candidates?: any[], parsedVerdict?: any): any[];
+export declare const SEARCH_DECISIONS_MODEL = "gemini-decision-2";
+/**
+ * Build a batched zero-output-token Gemini Decision 2 request that evaluates each
+ * borderline search/RAG candidate independently (eliminating listwise order bias).
+ */
+export declare function buildSearchRelevanceDecisionsPayload(query: string, borderline?: any[], opts?: Record<string, any>): {
+    model: string;
+    input: {
+        type: string;
+        text: string;
+    }[];
+    questions: Record<string, any>;
+    candidateIds: string[];
+    items: {
+        keySuffix: string;
+        candidateId: string;
+        title: string;
+        subject: string;
+        snippet: string;
+    }[];
+};
+/**
+ * Fuse independent Gemini Decision 2 per-candidate relevance verdicts with existing RRF ordering.
+ */
+export declare function fuseSearchRelevanceDecisionsVerdicts(candidates?: any[], borderline?: any[], result?: any, opts?: Record<string, any>): {
+    candidates: any[];
+    used: boolean;
+    kept: number;
+    dropped: number;
+    model?: undefined;
+} | {
+    candidates: any[];
+    used: boolean;
+    kept: number;
+    dropped: number;
+    model: string;
+};
 export declare function getBaseDocumentKey(item?: any): string;
 export declare function getCandidateChapterKey(it?: any): string;
 export declare function extractCandidateLexicalTokenSet(candidate: any): Set<string>;

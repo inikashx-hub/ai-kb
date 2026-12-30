@@ -161,7 +161,7 @@ export function renderActiveDomainPackChrome(): void {
     el.classList.toggle("hidden", !scope.showAudioCoach);
   });
   document.querySelectorAll('.mode-btn[data-mode="packs"], .mobile-nav-btn[data-mode="packs"]').forEach(el => {
-    const labelEl = el.querySelector('.mobile-nav-label');
+    const labelEl = el.querySelector('.mobile-nav-label, span');
     if (labelEl) {
       labelEl.textContent = scope.navPacksLabel;
     } else {

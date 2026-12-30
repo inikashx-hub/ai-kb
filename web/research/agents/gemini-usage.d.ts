@@ -3,7 +3,7 @@
  * Replaced `provider-escalation.ts` (1,019 LOC) when running AI-KB in Gemini-only mode.
  */
 export type EscalationProvider = 'gemini';
-export declare const DEFAULT_EXPLORATION_MODEL = "gemini-4-hydrogen";
+export declare const DEFAULT_EXPLORATION_MODEL = "gemini-helium";
 export interface EscalationTarget {
     provider: EscalationProvider;
     model: string;

@@ -174,7 +174,6 @@
   }
 
   #makeToggleComposerBtn {
-    order: -1;
     grid-column: 1 / -1;
   }
 

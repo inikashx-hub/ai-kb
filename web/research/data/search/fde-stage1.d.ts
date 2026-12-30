@@ -8,7 +8,7 @@ export declare function expandStage1GraphHops({ targetTopics, targetGeneral, all
     graphCorroborationByKey: Record<string, any>;
     pprScoresByKey: Record<string, number>;
     pprTraceByKey: Record<string, HippoPprPassageScore>;
-    pprEntityScores: Record<string, number>;
+    pprEntityScores: {};
     pprMeta: HippoPprMeta;
 };
 /**
@@ -91,7 +91,7 @@ export declare function selectStage1Shards({ allTopics, generalShards, fdeEntrie
     graphExpandedGeneralIds: any[];
     graphEdgeReasons: Record<string, string>;
     pprScoresByKey: Record<string, number>;
-    pprEntityScores: Record<string, number>;
+    pprEntityScores: {};
     pprMeta: HippoPprMeta;
     bridgeExpandedTopicKeys: any[] | never[];
     bridgeExpandedGeneralIds: any[] | never[];

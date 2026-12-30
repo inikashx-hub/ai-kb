@@ -19,13 +19,22 @@ export interface PilotArmDefinition {
 
 export const DEFAULT_PILOT_ARMS: PilotArmDefinition[] = [
   {
+    model: 'gemini-helium',
+    tier: 'frontier',
+    unitCost: 0.72,
+    priorQuality: 0.94,
+    latencyPriorMs: 4200,
+    supportsXHigh: true,
+    isFallback: false,
+  },
+  {
     model: 'gemini-4-hydrogen',
     tier: 'frontier',
     unitCost: 1.0,
     priorQuality: 0.94,
     latencyPriorMs: 6500,
     supportsXHigh: true,
-    isFallback: false,
+    isFallback: true,
   },
   {
     model: 'gemini-3.8-flash',
@@ -248,12 +257,12 @@ export function normalizeModelTierInfo(
     };
   }
   return {
-    model: String(model || '').trim() || 'gemini-4-hydrogen',
+    model: String(model || '').trim() || 'gemini-helium',
     tier: 'frontier',
     unitCost: 1.0,
     priorQuality: 0.92,
     latencyPriorMs: 6500,
-    supportsXHigh: /hydrogen/.test(clean),
+    supportsXHigh: /helium|hydrogen/.test(clean),
     isFallback: false,
   };
 }
@@ -337,8 +346,10 @@ export function computeQuotaPressureSnapshot({
         if (c > 0) rpm429Counts[String(m).trim()] = c;
       }
     }
-    if (exhaustedModels.has('gemini-4-hydrogen')) {
+    if (exhaustedModels.has('gemini-helium') && exhaustedModels.has('gemini-4-hydrogen')) {
       todayPressure = Math.max(todayPressure, 0.92);
+    } else if (exhaustedModels.has('gemini-helium')) {
+      todayPressure = Math.max(todayPressure, 0.72);
     }
   }
 
@@ -734,7 +745,7 @@ export function createPilotBanditRouter({
    * Solve the online primal-dual Multi-Choice Knapsack selection across candidate models.
    */
   const selectModelCascade = ({
-    primaryModel = 'gemini-4-hydrogen',
+    primaryModel = 'gemini-helium',
     fallbackModels = [],
     skippedModels = null,
     routingContext = null,

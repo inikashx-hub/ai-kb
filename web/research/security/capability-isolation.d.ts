@@ -10,7 +10,7 @@
  *   6. Quarantined artifact read-back guard (`read_run_artifact` bypass prevention)
  */
 export declare const QUARANTINED_EXTRACTOR_MODEL = "gemini-3.5-flash-lite";
-export declare const PRIVILEGED_PLANNER_MODEL = "gemini-4-hydrogen";
+export declare const PRIVILEGED_PLANNER_MODEL = "gemini-helium";
 export declare const CAPABILITY_VAR_PREFIX = "$cap_var_";
 export declare const CAPABILITY_ARTIFACT_PREFIX = "capart_";
 export declare const CAPABILITY_INTEGRITY_LEVELS: Readonly<{

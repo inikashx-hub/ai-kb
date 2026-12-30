@@ -665,6 +665,9 @@ export function initAndRenderMake(): void {
       if (!card) return;
       const isHidden = card.classList.toggle("hidden");
       e.currentTarget?.setAttribute("aria-expanded", String(!isHidden));
+      if (e.currentTarget) {
+        e.currentTarget.textContent = isHidden ? "+ New Deliverable" : "Hide Composer";
+      }
     });
     domEl("makeGoTasksRoutinesBtn")?.addEventListener("click", () => switchMode("tasks"));
     domEl("makeRefreshBtn")?.addEventListener("click", () => renderMakeCatalogAndViewer());

@@ -5,7 +5,7 @@
 
 export type EscalationProvider = 'gemini';
 
-export const DEFAULT_EXPLORATION_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_EXPLORATION_MODEL = 'gemini-helium';
 
 export interface EscalationTarget {
   provider: EscalationProvider;

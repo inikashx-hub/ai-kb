@@ -152,22 +152,40 @@ export function renderFlashcardsPane(): void {
 
   const card = filtered.find((c: any) => c.id === appState.fcCurrentId) || null;
   if (!card) {
-    stage.innerHTML = `
-      <div class="stage-head">
-        <span class="meta-tag ok">Queue Clear</span>
-        <span class="meta">0 cards remaining for current filter</span>
-      </div>
-      <div class="fc-front">All due cards reviewed for now! Uncheck "Due Only" to browse mastered cards or switch to Timed Quiz / Rapid Calc.</div>
-      <div class="btns" style="margin-top:12px;">
-        <button type="button" class="primary-btn" id="fcShowAllBtn">Show All Cards (${deck.length})</button>
-      </div>
-    `;
-    domEl("fcShowAllBtn")?.addEventListener("click", () => {
-      appState.fcDueOnly = false;
-      const dueCheck = domEl("fcDueOnlyCheck") as HTMLInputElement | null;
-      if (dueCheck) dueCheck.checked = false;
-      renderFlashcardsPane();
-    });
+    const isEmptyDeck = deck.length === 0;
+    stage.innerHTML = isEmptyDeck
+      ? `
+        <div class="stage-head">
+          <span class="meta-tag">No Cards Yet</span>
+          <span class="meta">Flashcards appear after you review drills or briefs</span>
+        </div>
+        <div class="fc-front">No flashcards loaded for this pack yet. Start a Timed Quiz or Rapid Calc sprint to build your deck.</div>
+        <div class="btns" style="margin-top:12px;">
+          <button type="button" class="primary-btn" id="fcStartQuizBtn">Start Timed Quiz</button>
+        </div>
+      `
+      : `
+        <div class="stage-head">
+          <span class="meta-tag ok">Queue Clear</span>
+          <span class="meta">0 cards remaining for current filter</span>
+        </div>
+        <div class="fc-front">All due cards reviewed for now! Uncheck "Due Only" to browse mastered cards or switch to Timed Quiz / Rapid Calc.</div>
+        <div class="btns" style="margin-top:12px;">
+          <button type="button" class="primary-btn" id="fcShowAllBtn">Show All Cards (${deck.length})</button>
+        </div>
+      `;
+    if (isEmptyDeck) {
+      domEl("fcStartQuizBtn")?.addEventListener("click", () => {
+        domEl("tabQuizBtn")?.click();
+      });
+    } else {
+      domEl("fcShowAllBtn")?.addEventListener("click", () => {
+        appState.fcDueOnly = false;
+        const dueCheck = domEl("fcDueOnlyCheck") as HTMLInputElement | null;
+        if (dueCheck) dueCheck.checked = false;
+        renderFlashcardsPane();
+      });
+    }
   } else {
     const st = progress[card.id] || null;
     const intervals = previewSM2Intervals(st, today);

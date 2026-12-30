@@ -357,7 +357,8 @@ export interface RoutableTextModelMeta {
 }
 
 export const ROUTABLE_TEXT_MODELS: RoutableTextModelMeta[] = [
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', shortLabel: 'H4', tier: 'Free · Primary', paid: false, supportsXHigh: true },
+  { id: 'gemini-helium', label: 'Gemini Helium', shortLabel: 'Helium', tier: 'Free · Primary', paid: false, supportsXHigh: true },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', shortLabel: 'H4', tier: 'Free · Frontier Fallback', paid: false, supportsXHigh: true },
   { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', shortLabel: '3.8-Flash', tier: 'Free · Balanced', paid: false, supportsXHigh: false },
   { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', shortLabel: '3.6-Flash', tier: 'Free · Standard', paid: false, supportsXHigh: false },
   { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', shortLabel: '3.5-Lite', tier: 'Free · Fast / Filter', paid: false, supportsXHigh: false },
@@ -365,11 +366,9 @@ export const ROUTABLE_TEXT_MODELS: RoutableTextModelMeta[] = [
 ];
 
 const ROUTABLE_MODEL_MAP = new Map<string, RoutableTextModelMeta>(ROUTABLE_TEXT_MODELS.map(m => [m.id, m]));
-const ROUTABLE_MODEL_ALLOWLIST = new Set<string>([
-  ...ROUTABLE_TEXT_MODELS.map(m => m.id),
-  'gemini-helium',
-]);
+const ROUTABLE_MODEL_ALLOWLIST = new Set<string>(ROUTABLE_TEXT_MODELS.map(m => m.id));
 const FREE_CASCADE_POOL = [
+  'gemini-helium',
   'gemini-4-hydrogen',
   'gemini-3.8-flash',
   'gemini-3.6-flash',
@@ -381,27 +380,27 @@ const DISALLOWED_PAID_OR_EXTERNAL_MODEL_RE =
 const VALID_THINKING_LEVELS = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'];
 
 export const DEFAULT_ROLE_ROUTING = {
-  coordinator: { model: 'gemini-4-hydrogen', thinkingLevel: 'HIGH' },
-  worker: { model: 'gemini-4-hydrogen', thinkingLevel: 'HIGH' },
+  coordinator: { model: 'gemini-helium', thinkingLevel: 'HIGH' },
+  worker: { model: 'gemini-helium', thinkingLevel: 'HIGH' },
   side: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'LOW' },
   filter: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'HIGH', enabled: true },
 };
 
 export const DEFAULT_SPECIALIST_ROLE_ROUTING: Record<string, { model: string; thinkingLevel: string }> = {
-  quant: { model: 'gemini-4-hydrogen', thinkingLevel: 'HIGH' },
-  reasoning: { model: 'gemini-4-hydrogen', thinkingLevel: 'HIGH' },
-  english: { model: 'gemini-4-hydrogen', thinkingLevel: 'MEDIUM' },
-  synthesizer: { model: 'gemini-4-hydrogen', thinkingLevel: 'HIGH' },
-  critic: { model: 'gemini-4-hydrogen', thinkingLevel: 'XHIGH' },
-  coder: { model: 'gemini-4-hydrogen', thinkingLevel: 'XHIGH' },
+  quant: { model: 'gemini-helium', thinkingLevel: 'HIGH' },
+  reasoning: { model: 'gemini-helium', thinkingLevel: 'HIGH' },
+  english: { model: 'gemini-helium', thinkingLevel: 'MEDIUM' },
+  synthesizer: { model: 'gemini-helium', thinkingLevel: 'HIGH' },
+  critic: { model: 'gemini-helium', thinkingLevel: 'XHIGH' },
+  coder: { model: 'gemini-helium', thinkingLevel: 'XHIGH' },
 };
 
 export const ROLE_ROUTING_PRESETS = {
   balanced_free: {
     label: 'Balanced Free',
     routing: {
-      coordinator: { model: 'gemini-4-hydrogen', thinkingLevel: 'HIGH' },
-      worker: { model: 'gemini-4-hydrogen', thinkingLevel: 'HIGH' },
+      coordinator: { model: 'gemini-helium', thinkingLevel: 'HIGH' },
+      worker: { model: 'gemini-helium', thinkingLevel: 'HIGH' },
       side: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'LOW' },
       filter: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'HIGH', enabled: true },
     },
@@ -409,8 +408,8 @@ export const ROLE_ROUTING_PRESETS = {
   deep_free: {
     label: 'Deep Coordinator (Free)',
     routing: {
-      coordinator: { model: 'gemini-4-hydrogen', thinkingLevel: 'XHIGH' },
-      worker: { model: 'gemini-4-hydrogen', thinkingLevel: 'HIGH' },
+      coordinator: { model: 'gemini-helium', thinkingLevel: 'XHIGH' },
+      worker: { model: 'gemini-helium', thinkingLevel: 'HIGH' },
       side: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'LOW' },
       filter: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'HIGH', enabled: true },
     },
@@ -418,7 +417,7 @@ export const ROLE_ROUTING_PRESETS = {
   speed_quota: {
     label: 'Fast Quota-Saver',
     routing: {
-      coordinator: { model: 'gemini-4-hydrogen', thinkingLevel: 'MEDIUM' },
+      coordinator: { model: 'gemini-helium', thinkingLevel: 'MEDIUM' },
       worker: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'MEDIUM' },
       side: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'LOW' },
       filter: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'LOW', enabled: true },
@@ -426,7 +425,7 @@ export const ROLE_ROUTING_PRESETS = {
   },
 };
 
-export function normalizeRoutableModelId(rawModel: any, fallbackModel = 'gemini-4-hydrogen', allowOff = false): string {
+export function normalizeRoutableModelId(rawModel: any, fallbackModel = 'gemini-helium', allowOff = false): string {
   const s = String(rawModel || '').trim();
   if (allowOff && s.toLowerCase() === 'off') return 'off';
   if (ROUTABLE_MODEL_ALLOWLIST.has(s) && !DISALLOWED_PAID_OR_EXTERNAL_MODEL_RE.test(s)) {

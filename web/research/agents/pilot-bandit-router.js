@@ -6,13 +6,22 @@ export const PILOT_ROUTER_VERSION = 1;
 export const PILOT_CONTEXT_DIM = 8;
 export const DEFAULT_PILOT_ARMS = [
     {
+        model: 'gemini-helium',
+        tier: 'frontier',
+        unitCost: 0.72,
+        priorQuality: 0.94,
+        latencyPriorMs: 4200,
+        supportsXHigh: true,
+        isFallback: false,
+    },
+    {
         model: 'gemini-4-hydrogen',
         tier: 'frontier',
         unitCost: 1.0,
         priorQuality: 0.94,
         latencyPriorMs: 6500,
         supportsXHigh: true,
-        isFallback: false,
+        isFallback: true,
     },
     {
         model: 'gemini-3.8-flash',
@@ -224,12 +233,12 @@ export function normalizeModelTierInfo(model, catalog = DEFAULT_PILOT_ARMS) {
         };
     }
     return {
-        model: String(model || '').trim() || 'gemini-4-hydrogen',
+        model: String(model || '').trim() || 'gemini-helium',
         tier: 'frontier',
         unitCost: 1.0,
         priorQuality: 0.92,
         latencyPriorMs: 6500,
-        supportsXHigh: /hydrogen/.test(clean),
+        supportsXHigh: /helium|hydrogen/.test(clean),
         isFallback: false,
     };
 }
@@ -289,8 +298,11 @@ export function computeQuotaPressureSnapshot({ quotaSummary = null, quotaToday =
                     rpm429Counts[String(m).trim()] = c;
             }
         }
-        if (exhaustedModels.has('gemini-4-hydrogen')) {
+        if (exhaustedModels.has('gemini-helium') && exhaustedModels.has('gemini-4-hydrogen')) {
             todayPressure = Math.max(todayPressure, 0.92);
+        }
+        else if (exhaustedModels.has('gemini-helium')) {
+            todayPressure = Math.max(todayPressure, 0.72);
         }
     }
     const peakTotal = Math.max(rollingPressure, todayPressure);
@@ -614,7 +626,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
     /**
      * Solve the online primal-dual Multi-Choice Knapsack selection across candidate models.
      */
-    const selectModelCascade = ({ primaryModel = 'gemini-4-hydrogen', fallbackModels = [], skippedModels = null, routingContext = null, qbatFeatures = null, taskQuery = '', round = 0, isFinalSynthesis = false, hasToolResults = false, promptChars = 0, toolCount = 0, threadRole = 'worker', quotaSummary = null, quotaToday = null, stepRoleInfo = null, cscrDecision = null, } = {}) => {
+    const selectModelCascade = ({ primaryModel = 'gemini-helium', fallbackModels = [], skippedModels = null, routingContext = null, qbatFeatures = null, taskQuery = '', round = 0, isFinalSynthesis = false, hasToolResults = false, promptChars = 0, toolCount = 0, threadRole = 'worker', quotaSummary = null, quotaToday = null, stepRoleInfo = null, cscrDecision = null, } = {}) => {
         const now = nowFn();
         const skipSet = skippedModels instanceof Set
             ? skippedModels

@@ -1,4 +1,50 @@
-export const DECISIONS_MODEL = "gemini-decision-1" as const;
+export const DECISIONS_MODEL = "gemini-decision-2" as const;
+export const DECISIONS_API_VERSION = "v1beta" as const;
+export const MAX_DECISIONS_QUESTIONS = 1000;
+export const DECISION_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+export type DecisionQuestionType = "noul" | "choice" | "score";
+
+export interface DecisionNoulQuestion {
+  type: "noul";
+  instructions: string;
+  criteria?: {
+    true_description: string;
+    false_description: string;
+  };
+}
+
+export interface DecisionChoiceQuestion {
+  type: "choice";
+  instructions: string;
+  criteria: Record<string, string>;
+}
+
+export interface DecisionScoreQuestion {
+  type: "score";
+  instructions: string;
+  criteria: string[];
+}
+
+export type DecisionQuestionSpec =
+  | DecisionNoulQuestion
+  | DecisionChoiceQuestion
+  | DecisionScoreQuestion;
+
+export type DecisionInputBlock =
+  | { type: "text"; text: string }
+  | { type: "audio" | "image" | "video" | "document"; data?: string; uri?: string; mime_type: string; resolution?: "low" | "medium" | "high" | "ultra_high" };
+
+export interface DecisionsRequestPayload {
+  model: typeof DECISIONS_MODEL;
+  input: string | DecisionInputBlock[];
+  questions: Record<string, DecisionQuestionSpec>;
+}
+
+export interface DecisionsUsageSummary {
+  inputTokens: number | null;
+  outputTokens: 0;
+}
 
 export const ALLOWED_AUDIO_MIME_TYPES = new Set<string>([
   "audio/webm",
@@ -122,7 +168,10 @@ export interface AudioRubricDimensionResult {
   label: string;
   rawScore: number;
   score5: number;
+  /** Clustering confidence around `rawScore` on gemini-decision-2 (distinct from topLevelProbability). */
   confidence: number;
+  clusteringConfidence: number;
+  topLevelProbability: number;
   topLevelIndex: number | string | null;
   topLevelLabel: string;
   probabilities: Record<string, number>;
@@ -142,14 +191,99 @@ export interface ParsedAudioRubricResult {
   recommendedLogScore: number;
   dimensions: Record<string, AudioRubricDimensionResult>;
   checks: Record<string, AudioRubricCheckResult>;
+  usage?: DecisionsUsageSummary;
 }
 
 export class DecisionsApiError extends Error {
   statusCode: number;
-  constructor(message: string, statusCode = 502) {
+  promptFeedback?: unknown;
+  constructor(message: string, statusCode = 502, promptFeedback?: unknown) {
     super(message);
     this.statusCode = statusCode;
+    if (promptFeedback !== undefined) this.promptFeedback = promptFeedback;
   }
+}
+
+export function sanitizeDecisionKey(rawKey: string, fallback = "q"): string {
+  const cleaned = String(rawKey || "")
+    .replace(/[^A-Za-z0-9_-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 64);
+  if (cleaned && DECISION_KEY_RE.test(cleaned)) return cleaned;
+  const safeFallback = String(fallback || "q").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
+  return safeFallback || "q";
+}
+
+export function extractScoreTopLevelProbability(probabilities?: Record<string, number> | null): number {
+  const vals = Object.values(probabilities || {}).map(v => Number(v)).filter(v => Number.isFinite(v));
+  if (!vals.length) return 0;
+  return Number(Math.max(...vals).toFixed(4));
+}
+
+export function extractDecisionsUsage(result: any): DecisionsUsageSummary {
+  const u = result?.usage || result?.usageMetadata || result?.usage_metadata;
+  const rawIn = Number(u?.total_input_tokens ?? u?.input_tokens ?? u?.totalInputTokens ?? u?.promptTokenCount);
+  return {
+    inputTokens: Number.isFinite(rawIn) && rawIn >= 0 ? Math.round(rawIn) : null,
+    outputTokens: 0,
+  };
+}
+
+export function buildDecisionsRequest(inputSpec: {
+  input: string | DecisionInputBlock[];
+  questions: Record<string, DecisionQuestionSpec>;
+}): DecisionsRequestPayload {
+  const { input, questions } = inputSpec;
+  const hasInput = typeof input === "string" ? input.trim().length > 0 : Array.isArray(input) && input.length > 0;
+  if (!hasInput) {
+    throw new DecisionsApiError("Decisions API input cannot be empty.", 400);
+  }
+  const entries = Object.entries(questions || {});
+  if (entries.length === 0 || entries.length > MAX_DECISIONS_QUESTIONS) {
+    throw new DecisionsApiError(
+      `Decisions API requires between 1 and ${MAX_DECISIONS_QUESTIONS} questions.`,
+      400
+    );
+  }
+  for (const [key, q] of entries) {
+    if (!DECISION_KEY_RE.test(key)) {
+      throw new DecisionsApiError(`Invalid Decisions API question key: '${key}'.`, 400);
+    }
+    if (!q || typeof q.instructions !== "string" || !q.instructions.trim()) {
+      throw new DecisionsApiError(`Decisions API question '${key}' requires non-empty instructions.`, 400);
+    }
+    if (q.type === "choice") {
+      const optCount = Object.keys(q.criteria || {}).length;
+      if (optCount < 2 || optCount > 255) {
+        throw new DecisionsApiError(`Choice question '${key}' requires 2 to 255 criteria options.`, 400);
+      }
+    } else if (q.type === "score") {
+      if (!Array.isArray(q.criteria) || q.criteria.length < 2 || q.criteria.length > 255) {
+        throw new DecisionsApiError(`Score question '${key}' requires 2 to 255 ordered levels.`, 400);
+      }
+    }
+  }
+  return {
+    model: DECISIONS_MODEL,
+    input,
+    questions,
+  };
+}
+
+export function assertDecisionsAnswersPresent(result: any): Record<string, any> {
+  const answers = result && result.answers;
+  if (!answers || typeof answers !== "object") {
+    const feedback = result && result.prompt_feedback ? JSON.stringify(result.prompt_feedback) : "";
+    throw new DecisionsApiError(
+      feedback
+        ? `Decisions API returned no answers (prompt feedback: ${feedback}).`
+        : "Decisions API returned an empty answers object.",
+      result?.prompt_feedback ? 400 : 502,
+      result?.prompt_feedback
+    );
+  }
+  return answers;
 }
 
 export function normalizeAudioMimeType(rawMime?: string | null): string {
@@ -306,35 +440,32 @@ export function parseAudioRubricAnswers(
   options: { initiationFocus?: boolean } = {}
 ): ParsedAudioRubricResult {
   const initiationFocus = Boolean(options.initiationFocus);
-  const answers = result && result.answers;
-  if (!answers || typeof answers !== "object") {
-    const feedback = result && result.prompt_feedback ? JSON.stringify(result.prompt_feedback) : "";
-    throw new DecisionsApiError(
-      feedback
-        ? `Decisions API returned no answers (prompt feedback: ${feedback}).`
-        : "Decisions API returned an empty answers object.",
-      502
-    );
-  }
+  const answers = assertDecisionsAnswersPresent(result);
 
   const requiredScoreKeys = ["initiation_clarity", "structure_obq_prep", "domain_sharpness"] as const;
   const dimensions: Record<string, AudioRubricDimensionResult> = {};
   for (const key of requiredScoreKeys) {
     const ans = answers[key];
-    if (!ans || ans.type !== "score" || typeof ans.score !== "number") {
+    if (!ans || ans.type !== "score" || typeof ans.score !== "number" || !Number.isFinite(ans.score)) {
       throw new DecisionsApiError(`Decisions API response missing score dimension '${key}'.`, 502);
     }
     const spec = AUDIO_RUBRIC_SPEC[key] as ScoreCriterionSpec;
     const maxIdx = spec.criteria.length - 1;
     const normalized = Math.max(0, Math.min(1, ans.score / maxIdx));
     const score5 = Number((1 + normalized * 4).toFixed(2));
+    const clusteringConfidence = Number(
+      (Number.isFinite(Number(ans.confidence)) ? Number(ans.confidence) : 0).toFixed(3)
+    );
+    const topLevelProbability = extractScoreTopLevelProbability(ans.probabilities);
     const { levelIndex, levelLabel } = pickTopProbEntry(ans.probabilities, ans.legend);
     dimensions[key] = {
       key,
       label: spec.label,
       rawScore: Number(ans.score.toFixed(3)),
       score5,
-      confidence: Number((ans.confidence ?? 0).toFixed(3)),
+      confidence: clusteringConfidence,
+      clusteringConfidence,
+      topLevelProbability,
       topLevelIndex: levelIndex,
       topLevelLabel: levelLabel,
       probabilities: ans.probabilities || {},
@@ -344,7 +475,7 @@ export function parseAudioRubricAnswers(
   const checks: Record<string, AudioRubricCheckResult> = {};
   for (const key of ["excessive_fillers", "direct_answer_first"] as const) {
     const ans = answers[key];
-    if (!ans || ans.type !== "noul" || typeof ans.noul !== "number") {
+    if (!ans || ans.type !== "noul" || typeof ans.noul !== "number" || !Number.isFinite(ans.noul)) {
       throw new DecisionsApiError(`Decisions API response missing binary check '${key}'.`, 502);
     }
     checks[key] = {
@@ -376,5 +507,6 @@ export function parseAudioRubricAnswers(
     recommendedLogScore,
     dimensions,
     checks,
+    usage: extractDecisionsUsage(result),
   };
 }

@@ -22,7 +22,7 @@ import {
 import { enforceComaBudgetOnQuarantineRequest } from './coma-budget.js';
 
 export const QUARANTINED_EXTRACTOR_MODEL = 'gemini-3.5-flash-lite';
-export const PRIVILEGED_PLANNER_MODEL = 'gemini-4-hydrogen';
+export const PRIVILEGED_PLANNER_MODEL = 'gemini-helium';
 export const CAPABILITY_VAR_PREFIX = '$cap_var_';
 export const CAPABILITY_ARTIFACT_PREFIX = 'capart_';
 const CAPABILITY_HANDLE_REGEX = /\$cap_var_[a-zA-Z0-9_]{3,64}/g;

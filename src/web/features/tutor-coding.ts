@@ -631,7 +631,10 @@ export function renderTutorSidebar(): void {
       : "Clear messages in this chat (Undo available)";
   }
   if (deleteMenuBtn) {
-    deleteMenuBtn.textContent = isWorker ? "Delete Chat" : "Clear Chat";
+    const deleteMenuText = isWorker ? "Delete Chat" : "Clear Chat";
+    const deleteMenuLabel = deleteMenuBtn.querySelector("span");
+    if (deleteMenuLabel) deleteMenuLabel.textContent = deleteMenuText;
+    else deleteMenuBtn.textContent = deleteMenuText;
   }
   if (tempBtn) {
     tempBtn.classList.toggle("active", isTemp);
@@ -787,11 +790,16 @@ export function renderTutorConversation(): void {
   if (pinBtn) {
     const pinned = Boolean(active.pinned);
     pinBtn.setAttribute("aria-checked", pinned ? "true" : "false");
-    pinBtn.textContent = "Pin Thread";
+    const pinLabel = pinBtn.querySelector("span");
+    if (pinLabel) pinLabel.textContent = "Pin Thread";
+    else pinBtn.textContent = "Pin Thread";
   }
   const resolveBtn = domEl("tutorResolveBtn");
   if (resolveBtn) {
-    resolveBtn.textContent = active.resolved ? "Reopen" : "Resolve";
+    const resolveText = active.resolved ? "Reopen" : "Resolve";
+    const resolveLabel = resolveBtn.querySelector("span");
+    if (resolveLabel) resolveLabel.textContent = resolveText;
+    else resolveBtn.textContent = resolveText;
   }
 
   const waitBanner = domEl("tutorWaitSteerBanner");
@@ -1278,7 +1286,10 @@ export function renderTutorAlertsUi(): void {
   }
   const menuNotifBtn = domEl("tutorMenuNotifBtn");
   if (menuNotifBtn) {
-    menuNotifBtn.textContent = unread ? `Alerts (${unread})` : "Alerts";
+    const notifText = unread ? `Alerts (${unread})` : "Alerts";
+    const notifLabel = menuNotifBtn.querySelector("span");
+    if (notifLabel) notifLabel.textContent = notifText;
+    else menuNotifBtn.textContent = notifText;
   }
   const alertDot = domEl("tutorActionsAlertDot");
   if (alertDot) {

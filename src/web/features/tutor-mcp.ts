@@ -200,6 +200,7 @@ export function renderMcpSection(): void {
 
   const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
   const isLockedOut = Boolean(appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked);
+  domEl("view-mcp")?.classList.toggle("mcp-locked", isLockedOut && !connectors.length);
   const enabledCount = connectors.filter((c: any) => c.enabled !== false).length;
   const toolTotal = connectors.reduce((acc: number, c: any) => acc + (Array.isArray(c?.tools) ? c.tools.length : 0), 0);
   const resourceCount = Array.isArray(appState.mcpResources) && appState.mcpResources.length
@@ -209,7 +210,7 @@ export function renderMcpSection(): void {
     sumEl.textContent = appState.mcpLoadError
       ? appState.mcpLoadError
       : isLockedOut && !connectors.length
-        ? "Sign in or claim workspace passcode to load live MCP connectors, tools, and benchmarks."
+        ? "Sign in to connect study tools and external apps."
         : `${connectors.length} active · ${enabledCount} enabled · ${toolTotal} tool(s) · ${resourceCount} resource(s)`;
   }
   if (routingSumEl) {
@@ -312,7 +313,7 @@ export function renderMcpSection(): void {
   if (listEl) {
     if (!connectors.length) {
       listEl.innerHTML = isLockedOut
-        ? `<div class="tutor-mcp-card"><div class="tutor-mcp-card-head"><div><div class="tutor-mcp-card-title">Workspace Locked</div><div class="tutor-mcp-card-meta">Sign in or create a workspace passcode to activate built-in study tools, Web Search MCP, and remote connectors.</div></div><div class="tutor-mcp-card-actions"><button type="button" class="primary-btn" id="mcpInlineUnlockBtn">Sign In / Claim Passcode</button></div></div></div>`
+        ? `<div class="tutor-mcp-card mcp-locked-cta-card"><div class="tutor-mcp-card-head"><div><div class="tutor-mcp-card-title">Sign in to connect tools</div><div class="tutor-mcp-card-meta">Unlock built-in study tools, web search, and external app connectors for this workspace.</div></div><div class="tutor-mcp-card-actions"><button type="button" class="primary-btn" id="mcpInlineUnlockBtn">Sign In</button></div></div></div>`
         : `<div class="meta">No custom MCP servers added yet. Connect from Marketplace or + Add Connector above.</div>`;
       domEl("mcpInlineUnlockBtn")?.addEventListener("click", () => {
         domEl("topbarAuthBtn")?.click();

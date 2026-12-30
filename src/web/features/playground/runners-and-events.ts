@@ -456,7 +456,7 @@ export function populateStaticSelectors() {
     const tplSelect = domEl("pgTemplateSelect");
     if (tplSelect) {
         tplSelect.replaceChildren(...(PLAYGROUND_TEMPLATES as Array<{ id: string; title: string; category: string }>).map((t) => {
-            const opt = makeEl("option", "", `${t.title} (${t.category})`);
+            const opt = makeEl("option", "", t.title);
             opt.value = t.id;
             return opt;
         }));

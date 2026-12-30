@@ -1,6 +1,6 @@
 export type EscalationProvider = 'gemini' | 'anthropic' | 'openai';
 
-export const DEFAULT_EXPLORATION_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_EXPLORATION_MODEL = 'gemini-helium';
 
 export interface EscalationTarget {
   provider: EscalationProvider;

@@ -37,7 +37,7 @@ import worker, { WorkspaceDO } from '../workers/worker-workspace/worker.mjs';
 
 test('capability-isolation-core: classifyUntrustedReadSource distinguishes untrusted external reads from trusted tools', () => {
   assert.equal(QUARANTINED_EXTRACTOR_MODEL, 'gemini-3.5-flash-lite');
-  assert.equal(PRIVILEGED_PLANNER_MODEL, 'gemini-4-hydrogen');
+  assert.equal(PRIVILEGED_PLANNER_MODEL, 'gemini-helium');
 
   assert.deepEqual(classifyUntrustedReadSource('web_browse_extract'), {
     untrusted: true,

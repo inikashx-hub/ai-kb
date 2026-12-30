@@ -166,13 +166,22 @@ export interface PilotArmDefinition {
 
 export const DEFAULT_PILOT_ARMS: PilotArmDefinition[] = [
   {
+    model: 'gemini-helium',
+    tier: 'frontier',
+    unitCost: 0.72,
+    priorQuality: 0.94,
+    latencyPriorMs: 12000,
+    supportsXHigh: true,
+    isFallback: false,
+  },
+  {
     model: 'gemini-4-hydrogen',
     tier: 'frontier',
     unitCost: 1.0,
     priorQuality: 0.94,
     latencyPriorMs: 25000,
     supportsXHigh: true,
-    isFallback: false,
+    isFallback: true,
   },
   {
     model: 'gemini-3.8-flash',
@@ -433,12 +442,12 @@ export function normalizeModelTierInfo(
     };
   }
   return {
-    model: String(model || '').trim() || 'gemini-4-hydrogen',
+    model: String(model || '').trim() || 'gemini-helium',
     tier: 'frontier',
     unitCost: 1.0,
     priorQuality: 0.92,
     latencyPriorMs: 6500,
-    supportsXHigh: /hydrogen/.test(clean),
+    supportsXHigh: /helium|hydrogen/.test(clean),
     isFallback: false,
   };
 }
@@ -821,7 +830,7 @@ export function createPilotBanditRouter({
    * Solve the online primal-dual Multi-Choice Knapsack selection across candidate models.
    */
   const selectModelCascade = ({
-    primaryModel = 'gemini-4-hydrogen',
+    primaryModel = 'gemini-helium',
     fallbackModels = [],
     skippedModels = null,
     routingContext = null,
@@ -1265,6 +1274,9 @@ export const STEP_ROLES = Object.freeze({
 } as const);
 
 export const DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES: Record<string, number[]> = {
+  'gemini-helium': [
+    0.9, 0.91, 0.48, 0.42, 0.9, 0.56, 0.9, 0.88, 0.84, 0.68, 0.9, 0.34,
+  ],
   'gemini-4-hydrogen': [
     0.92, 0.94, 0.25, 0.2, 0.95, 0.35, 0.95, 0.92, 0.85, 0.55, 0.94, 0.1,
   ],
@@ -1667,7 +1679,7 @@ export function createCscrRouter({
           ? DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-3.5-flash-lite']
           : arm.tier === 'flash'
             ? DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-3.8-flash']
-            : DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-4-hydrogen']);
+            : DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-helium']);
       prototypes.set(arm.model, l2Normalize(rawProto));
     }
   };
@@ -1738,7 +1750,7 @@ export function createCscrRouter({
           ? DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-3.5-flash-lite']
           : info.tier === 'flash'
             ? DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-3.8-flash']
-            : DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-4-hydrogen']);
+            : DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES['gemini-helium']);
       prototypes.set(model, l2Normalize(base));
     }
     return prototypes.get(model)!;
@@ -1748,7 +1760,7 @@ export function createCscrRouter({
    * Microsecond Cost-Aware Contrastive k-NN Routing.
    */
   const routeStep = ({
-    primaryModel = 'gemini-4-hydrogen',
+    primaryModel = 'gemini-helium',
     fallbackModels = [],
     skippedModels = null,
     stepRoleInfo = null,

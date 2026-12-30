@@ -89,4 +89,9 @@ export declare function decomposeQueryClausesDetailed(qText: unknown, { maxClaus
     maxClauses?: number;
 }): DetailedQueryClauses;
 export declare function decomposeQueryClauses(qText: unknown, maxClauses?: number): string[];
+/**
+ * Strip excluded (sign === -1) clause terms before lexical BM25F scoring so negated
+ * concepts like "without sports news" are never boosted positively by lexical match.
+ */
+export declare function stripNegatedClausesForLexical(qText: unknown): string;
 //# sourceMappingURL=lexical.d.ts.map

@@ -1048,10 +1048,14 @@ export function selectStage1Shards({ allTopics = [], generalShards = [], fdeEntr
             .map((t) => {
             const hay = `${t.title || ""} ${t.subject || ""} ${(t.keywords || []).join(" ")}`.toLowerCase();
             let lexHits = sessLexByTopic[t.topic_key] || 0;
-            origTokens.forEach((tok) => { if (hay.includes(tok))
-                lexHits++; });
-            synTokens.forEach((tok) => { if (hay.includes(tok))
-                lexHits += 0.5; });
+            origTokens.forEach((tok) => {
+                if (hay.includes(tok))
+                    lexHits++;
+            });
+            synTokens.forEach((tok) => {
+                if (hay.includes(tok))
+                    lexHits += 0.5;
+            });
             const fSc = Math.max(0, fdeTopic[t.topic_key] || 0);
             const tDate = t.max_date || t.date || t.min_date || "";
             const recFactor = (effPredicates.recencyBoost > 0 && tDate)

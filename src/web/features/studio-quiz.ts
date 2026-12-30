@@ -107,7 +107,7 @@ function renderQuizSummaryBox(items: any[]): void {
           : `<div class="meta">No missed or slow drills recorded in this attempt.</div>`
       }
       <div class="btns" style="margin-top:10px;">
-        ${trackText ? `<button type="button" class="batch-btn" id="quizCopyTrackBtn">Copy Weak [TRACK]</button>` : ""}
+        ${trackText ? `<button type="button" class="batch-btn" id="quizCopyTrackBtn">Copy Weak Topics</button>` : ""}
         <button type="button" class="primary-btn" id="quizJumpFlashcardsBtn">Drill Mistakes in Flashcards</button>
       </div>
     </div>
