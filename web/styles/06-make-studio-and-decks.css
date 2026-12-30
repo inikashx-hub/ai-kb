@@ -154,3 +154,68 @@
   }
 }
 
+@media (max-width: 899px) {
+  #view-make .duet-view-toolbar > .btns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 8px;
+  }
+
+  #view-make .duet-view-toolbar > .btns > button {
+    width: 100%;
+    min-width: 0;
+    padding-left: 8px;
+    padding-right: 8px;
+    font-size: 12.5px;
+    line-height: 1.25;
+    text-align: center;
+    white-space: normal;
+  }
+
+  #makeToggleComposerBtn {
+    order: -1;
+    grid-column: 1 / -1;
+  }
+
+  #makeFormatStarters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+  }
+
+  #makeFormatStarters > button {
+    width: 100%;
+    min-width: 0;
+    padding: 6px 8px;
+    font-size: 12px;
+    line-height: 1.25;
+    text-align: center;
+    white-space: normal;
+  }
+}
+
+@media (max-width: 759px) {
+  #view-make .make-composer-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #makeCreateTitleInput,
+  #makeCreateFormatSelect,
+  #makeCreateScopeSelect {
+    grid-column: 1 / -1;
+  }
+
+  #view-make .make-bg-toggle {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 6px 10px;
+    gap: 8px;
+    justify-content: flex-start;
+    white-space: normal;
+    line-height: 1.2;
+  }
+}

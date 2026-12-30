@@ -760,9 +760,22 @@ export function renderTutorConversation(): void {
 
   const isCoordActive = Boolean(active.role === "coordinator" || active.isCoordinator);
   if (titleEl) {
-    titleEl.textContent = isCoordActive
+    const fullTitle = isCoordActive
       ? pack?.persona?.coordinatorRoleLabel || "Project Coordinator"
       : active.title || "Worker Thread";
+    const shortTitle = isCoordActive ? fullTitle.split(" · ")[0] || fullTitle : fullTitle;
+    if (fullTitle === shortTitle) {
+      titleEl.textContent = fullTitle;
+    } else {
+      const fullSpan = document.createElement("span");
+      fullSpan.className = "tutor-title-full";
+      fullSpan.textContent = fullTitle;
+      const shortSpan = document.createElement("span");
+      shortSpan.className = "tutor-title-short";
+      shortSpan.textContent = shortTitle;
+      titleEl.replaceChildren(fullSpan, shortSpan);
+    }
+    titleEl.title = fullTitle;
   }
   const runningIds = getRunningThreadIdSet(threads);
   const isRun = runningIds.has(active.id);

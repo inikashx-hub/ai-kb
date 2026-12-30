@@ -38,6 +38,11 @@
   cursor: pointer;
 }
 
+.tutor-title-short,
+.tutor-meta-short {
+  display: none;
+}
+
 .tutor-hashrope-popover {
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
@@ -633,16 +638,18 @@
 @media (max-width: 899px) {
   /* Compact Home chrome so chat and composer sit above the fold */
   .tutor-header-bar {
-    padding: 8px 10px;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 2px 0 4px;
     gap: 6px;
-    margin-bottom: 6px;
-    border-radius: var(--radius);
+    margin-bottom: 4px;
   }
 
   .tutor-header-left {
     width: 100%;
     min-width: 0;
-    gap: 3px;
+    gap: 2px;
   }
 
   .tutor-title-row {
@@ -652,8 +659,18 @@
     min-width: 0;
   }
 
+  .tutor-title-full,
+  .tutor-meta-full {
+    display: none;
+  }
+
+  .tutor-title-short,
+  .tutor-meta-short {
+    display: inline;
+  }
+
   #tutorActiveThreadTitle {
-    font-size: 14.5px;
+    font-size: 15px;
     line-height: 1.25;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -664,8 +681,8 @@
 
   #tutorThreadRoleStatus {
     flex-shrink: 0;
-    font-size: 10.5px;
-    padding: 2px 6px;
+    font-size: 11.5px;
+    padding: 2px 7px;
     white-space: nowrap;
   }
 
@@ -677,7 +694,7 @@
   }
 
   #tutorStatusSummary {
-    font-size: 11px;
+    font-size: 11.5px;
     line-height: 1.25;
     white-space: nowrap;
     overflow: hidden;
@@ -687,9 +704,9 @@
   }
 
   .tutor-hashrope-meta-btn {
-    min-height: 26px;
-    padding: 2px 7px;
-    font-size: 10.5px;
+    padding: 4px 10px;
+    font-size: 11.5px;
+    font-family: var(--font-sans);
     line-height: 1.2;
     flex-shrink: 0;
     white-space: nowrap;
@@ -698,7 +715,7 @@
   .tutor-header-controls {
     width: 100%;
     gap: 6px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
 
   #tutorRoutingBtn,
@@ -733,25 +750,40 @@
 
   .home-brief-strip,
   .home-approvals-feed {
+    background: rgba(255, 255, 255, 0.02);
+    border-radius: var(--radius-sm);
     padding: 6px 10px;
     margin-bottom: 0;
   }
 
   .home-brief-summary-bar {
     flex-wrap: nowrap;
-    gap: 6px;
+    align-items: center;
+    gap: 10px;
   }
 
   .home-brief-summary-main {
     min-width: 0;
     flex: 1 1 auto;
     display: flex;
-    align-items: center;
-    gap: 6px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
     overflow: hidden;
   }
 
   #homeBriefHeadline {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 1.3;
+    color: var(--text-muted);
+    max-width: 100%;
+  }
+
+  .home-brief-strip:has(#homeBriefExpandable.hidden) #homeBriefRefreshBtn {
     display: none;
   }
 
@@ -763,31 +795,49 @@
 
   #homeBriefRefreshBtn,
   #homeBriefToggleBtn {
-    padding: 6px 10px;
+    padding: 6px 12px;
     font-size: 12px;
   }
 
+  .home-brief-kicker {
+    font-size: 11.5px;
+  }
+
   .tutor-mobile-tabs {
-    margin-bottom: 6px;
+    margin-bottom: 4px;
   }
 
   .tutor-chat-stage {
-    padding: 10px;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 2px 0 0;
     gap: 8px;
   }
 
   .tutor-messages,
   .tutor-stream {
-    min-height: 120px;
+    min-height: 0;
     gap: 8px;
   }
 
-  .segmented {
-    scrollbar-width: none;
+  .tutor-empty {
+    padding: 6px 2px 2px;
   }
 
-  .segmented::-webkit-scrollbar {
-    display: none;
+  .tutor-empty .tutor-starters {
+    margin-top: 8px !important;
+  }
+
+  .segmented {
+    padding-bottom: 5px;
+    gap: 3px;
+  }
+
+  .segmented > .seg-btn {
+    padding-left: 10px;
+    padding-right: 10px;
+    font-size: 12.5px;
   }
 
   .tutor-starters {
@@ -849,7 +899,7 @@
     flex-wrap: nowrap;
     padding: 0;
     gap: 6px;
-    font-size: 11px;
+    font-size: 11.5px;
   }
 
   .tutor-dynamic-summary {
@@ -861,15 +911,14 @@
   }
 
   .tutor-context-budget {
-    min-height: 26px;
-    padding: 2px 6px;
-    font-size: 10.5px;
+    padding: 4px 9px;
+    font-size: 11.5px;
     flex-shrink: 0;
     white-space: nowrap;
   }
 
   .tutor-composer textarea {
-    min-height: 54px;
+    min-height: 48px;
     padding: 8px 10px;
   }
 
@@ -887,12 +936,19 @@
 
   .tutor-send-col {
     flex-direction: row;
-    flex-wrap: wrap;
-    justify-content: flex-end;
+    flex-wrap: nowrap;
+    justify-content: stretch;
+    gap: 8px;
+    width: 100%;
   }
 
   .tutor-send-col > button {
-    flex: 1 1 auto;
+    flex: 1 1 0;
+    min-width: 0;
+    padding-left: 8px;
+    padding-right: 8px;
+    font-size: 13px;
+    white-space: nowrap;
   }
 
   /* Bottom-sheet presentation for inline tutor popovers & Library Hub on mobile */
@@ -973,6 +1029,34 @@
     flex-wrap: wrap;
     gap: 6px;
     align-items: center;
+  }
+
+  #tutorRoutingPopover > .tutor-routing-head > div:first-child {
+    padding-right: 76px;
+    flex: 1 1 100%;
+  }
+
+  #tutorRoutingPopover > .tutor-routing-head > .btns {
+    width: 100%;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  #tutorRoutingPopover > .tutor-routing-head > .btns [data-routing-preset] {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 8px 6px;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+
+  #tutorRoutingCloseBtn {
+    position: absolute;
+    top: 12px;
+    right: 14px;
+    padding: 8px 14px;
+    font-size: 12.5px;
   }
 
   .tutor-routing-grid,

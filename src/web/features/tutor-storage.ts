@@ -570,7 +570,15 @@ export function renderTutorHashropeMeta(): void {
   const dedupSaved = Number(stats?.dedupedBytes ?? 0);
   const sharedPrefix = Number(stats?.sharedPrefixTurns ?? stats?.sharedNodes ?? 0);
   if (metaBtn) {
-    metaBtn.textContent = `${hashLabel} · ${activeNodes.length} turns · ${formatBytesCompact(byteLen)}`;
+    const fullLabel = `${hashLabel} · ${activeNodes.length} turns · ${formatBytesCompact(byteLen)}`;
+    const shortLabel = `${activeNodes.length} ${activeNodes.length === 1 ? "turn" : "turns"}`;
+    const fullSpan = document.createElement("span");
+    fullSpan.className = "tutor-meta-full";
+    fullSpan.textContent = fullLabel;
+    const shortSpan = document.createElement("span");
+    shortSpan.className = "tutor-meta-short";
+    shortSpan.textContent = shortLabel;
+    metaBtn.replaceChildren(fullSpan, shortSpan);
   }
   if (sub) {
     sub.textContent = `61-bit Mersenne Hashrope · ${stats?.uniqueNodes || 0} rope nodes · Deduped ${formatBytesCompact(dedupSaved)}`;

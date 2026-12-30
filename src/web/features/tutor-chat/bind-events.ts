@@ -883,9 +883,26 @@ export function initTutorBindings(): void {
     renderTutorSplitPane();
   });
 
+  const syncActionsScrollCue = () => {
+    const menu = domEl("tutorActionsMoreMenu");
+    if (!menu || menu.classList.contains("hidden")) {
+      menu?.classList.remove("has-more-below");
+      return;
+    }
+    const moreBelow = menu.scrollHeight - menu.scrollTop - menu.clientHeight > 6;
+    menu.classList.toggle("has-more-below", moreBelow);
+  };
+
+  domEl("tutorActionsMoreMenu")?.addEventListener("scroll", syncActionsScrollCue, { passive: true });
+  window.addEventListener("resize", () => {
+    if (appState.tutorActionsMoreOpen) syncActionsScrollCue();
+  });
+
   const closeActionsMenu = () => {
     appState.tutorActionsMoreOpen = false;
-    domEl("tutorActionsMoreMenu")?.classList.add("hidden");
+    const menu = domEl("tutorActionsMoreMenu");
+    menu?.classList.add("hidden");
+    menu?.classList.remove("has-more-below");
     domEl("tutorActionsBackdrop")?.classList.add("hidden");
     domEl("tutorActionsMoreBtn")?.setAttribute("aria-expanded", "false");
   };
@@ -899,6 +916,9 @@ export function initTutorBindings(): void {
     domEl("tutorActionsMoreBtn")?.setAttribute("aria-expanded", String(appState.tutorActionsMoreOpen));
     if (appState.tutorActionsMoreOpen && menu) {
       menu.scrollTop = 0;
+      requestAnimationFrame(syncActionsScrollCue);
+    } else {
+      menu?.classList.remove("has-more-below");
     }
   });
   domEl("tutorActionsBackdrop")?.addEventListener("click", (e: Event) => {

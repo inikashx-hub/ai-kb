@@ -91,10 +91,17 @@ export function renderActiveDomainPackChrome(): void {
       quickBar.classList.remove("hidden");
       quickBar.innerHTML = milestones
         .slice(0, 3)
-        .map((m: any) => {
+        .map((m: { label?: string; targetDateIso?: string }) => {
+          const rawLabel = String(m.label || "").trim();
           const days = computeMilestoneDays(m.targetDateIso);
           const badge = days >= 0 ? `${days}d left` : `${Math.abs(days)}d ago`;
-          return `<span class="meta-tag accent tabular">${escapeHtml(m.label)}: ${escapeHtml(badge)}</span>`;
+          const shortBadge = days >= 0 ? `${days}d` : `${Math.abs(days)}d ago`;
+          const escapedPrefix = label.replace(/\s+\d{4}$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const stripped = rawLabel
+            .replace(/\s*\([^)]*\)\s*/g, " ")
+            .replace(escapedPrefix ? new RegExp(`^${escapedPrefix}\\s+`, "i") : /^$/, "")
+            .trim() || rawLabel;
+          return `<span class="meta-tag accent tabular" title="${escapeHtml(`${rawLabel}: ${badge}`)}"><span class="milestone-full">${escapeHtml(rawLabel)}: ${escapeHtml(badge)}</span><span class="milestone-short">${escapeHtml(stripped)} ${escapeHtml(shortBadge)}</span></span>`;
         })
         .join("");
     }

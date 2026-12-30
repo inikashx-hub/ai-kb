@@ -301,12 +301,96 @@
 }
 
 .checkbox-label,
+.make-bg-toggle,
 .ingest-checkbox-row {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  padding: 6px 10px;
   font-size: 12.5px;
+  line-height: 1.25;
   color: var(--text-muted);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.checkbox-label:has(input[type="checkbox"]:checked),
+.make-bg-toggle:has(input[type="checkbox"]:checked),
+.ingest-checkbox-row:has(input[type="checkbox"]:checked) {
+  background: var(--accent-soft);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: var(--text);
+}
+
+.checkbox-label:has(input[type="checkbox"]:focus-visible),
+.make-bg-toggle:has(input[type="checkbox"]:focus-visible),
+.ingest-checkbox-row:has(input[type="checkbox"]:focus-visible) {
+  outline: 2px solid rgba(59, 130, 246, 0.55);
+  outline-offset: 1px;
+}
+
+.checkbox-label input[type="checkbox"],
+.make-bg-toggle input[type="checkbox"],
+.ingest-checkbox-row input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex: 0 0 auto;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--bg);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.checkbox-label input[type="checkbox"]:checked,
+.make-bg-toggle input[type="checkbox"]:checked,
+.ingest-checkbox-row input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.checkbox-label input[type="checkbox"]:checked::after,
+.make-bg-toggle input[type="checkbox"]:checked::after,
+.ingest-checkbox-row input[type="checkbox"]:checked::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 5px;
+  height: 9px;
+  border-right: 2px solid #fff;
+  border-bottom: 2px solid #fff;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.checkbox-label input[type="checkbox"]:focus-visible,
+.make-bg-toggle input[type="checkbox"]:focus-visible,
+.ingest-checkbox-row input[type="checkbox"]:focus-visible {
+  outline: none;
+}
+
+@media (max-width: 899px) {
+  .checkbox-label,
+  .make-bg-toggle,
+  .ingest-checkbox-row {
+    min-height: 44px;
+    padding: 6px 10px;
+  }
+
+  .checkbox-label input[type="checkbox"],
+  .make-bg-toggle input[type="checkbox"],
+  .ingest-checkbox-row input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+  }
 }
 
 .ws-accounts-list {
