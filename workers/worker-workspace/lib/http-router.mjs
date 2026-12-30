@@ -148,17 +148,46 @@ export function createWorkspaceHttpRouter({
       return { token, expiresAtMs, cookieHeader: formatSessionCookieHeader(token, { isSecure: url.protocol === "https:" || url.hostname === "localhost" || url.hostname === "127.0.0.1" }) };
     };
 
-    const allowedOriginsList = [
-      url.origin,
-      ...DEFAULT_ALLOWED_ORIGINS,
-      ...String(this.env.ALLOWED_ORIGINS || "").split(/[\s,]+/).filter(Boolean),
-    ];
+    const isSecureReq = url.protocol === "https:" || url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    const allowedOriginsList = Array.from(
+      new Set([
+        url.origin,
+        ...DEFAULT_ALLOWED_ORIGINS,
+        ...String(this.env.ALLOWED_ORIGINS || "").split(/[\s,]+/).filter(Boolean),
+      ])
+    );
+    const reqOriginHeader = String(request.headers.get("Origin") || "").trim();
+    const isAllowedCustomOrigin = (orig) => {
+      if (!orig) return false;
+      const lower = orig.toLowerCase();
+      if (allowedOriginsList.some((a) => String(a || "").trim().toLowerCase() === lower)) return true;
+      return /^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9.-]+$/i.test(orig);
+    };
+    let validatedOriginHostname = "";
+    if (reqOriginHeader && isAllowedCustomOrigin(reqOriginHeader)) {
+      if (!allowedOriginsList.includes(reqOriginHeader)) {
+        allowedOriginsList.push(reqOriginHeader);
+      }
+      try {
+        validatedOriginHostname = new URL(reqOriginHeader).hostname.toLowerCase();
+      } catch (err) {
+        console.warn("[worker-http] origin parse skipped:", err?.message || err);
+      }
+    }
+    const rpIdDefault = validatedOriginHostname || url.hostname;
+    const expectedRpIds = Array.from(new Set([rpIdDefault, url.hostname, "localhost", "127.0.0.1"].filter(Boolean)));
+    const hasOriginOrReferer = Boolean(request.headers.get("Origin") || request.headers.get("Referer"));
+    const checkRequestOriginIfBrowser = () => {
+      if (!hasOriginOrReferer) return { ok: true };
+      return verifyCookieRequestOrigin(request.headers, allowedOriginsList);
+    };
 
+    try {
     // Auth & Passkey endpoints (public entrypoints + session-authenticated passkey management)
     if (pathname === "/api/edge/auth/status" && request.method === "GET") {
       const hasEnvSecret = Boolean(String(this.env.WORKSPACE_AUTH_SECRET || "").trim());
       const passcodeHash = this.getMeta("passcodeHash", "");
-      const passkeyCount = this.sql.exec("SELECT COUNT(*) AS cnt FROM passkeys").toArray()[0]?.cnt || 0;
+      const passkeyCount = this.getPasskeyCount();
       const cookies = parseCookieHeader(request.headers.get("Cookie") || "");
       const tok = cookies[SESSION_COOKIE_NAME] || "";
       let authenticated = false;
@@ -177,19 +206,22 @@ export function createWorkspaceHttpRouter({
       }
       return jsonRes({
         ok: true,
+        runtime: "cloudflare",
         workspaceId: this.workspaceId || "default-workspace",
         authenticated,
         method,
         expiresAtMs,
-        needsBootstrap: !hasEnvSecret && !passcodeHash,
-        passkeyCount: Number(passkeyCount),
+        needsBootstrap: !hasEnvSecret && !passcodeHash && passkeyCount === 0,
+        passkeyCount,
       });
     }
 
     if (pathname === "/api/edge/auth/bootstrap" && request.method === "POST") {
+      const originCheck = checkRequestOriginIfBrowser();
+      if (!originCheck.ok) return jsonRes({ error: "Invalid request origin." }, 403);
       const hasEnvSecret = Boolean(String(this.env.WORKSPACE_AUTH_SECRET || "").trim());
-      if (hasEnvSecret || this.getMeta("passcodeHash", "")) {
-        return jsonRes({ error: "Workspace passcode is already configured." }, 409);
+      if (hasEnvSecret || this.getMeta("passcodeHash", "") || this.getPasskeyCount() > 0) {
+        return jsonRes({ error: "Workspace owner is already configured. Please sign in." }, 409);
       }
       const body = await request.json().catch(() => ({}));
       const passcode = String(body.passcode || "");
@@ -197,27 +229,161 @@ export function createWorkspaceHttpRouter({
       const hash = await hashPasscode(passcode);
       this.setMeta("passcodeHash", hash);
       const sess = await issueSessionCookie("passcode", body.label || "Initial Browser");
-      return new Response(JSON.stringify({ ok: true, authenticated: true, expiresAtMs: sess.expiresAtMs, sessionToken: sess.token }), {
-        status: 201,
-        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Set-Cookie": sess.cookieHeader },
+      return new Response(
+        JSON.stringify({ ok: true, authenticated: true, method: "passcode", expiresAtMs: sess.expiresAtMs, sessionToken: sess.token }),
+        {
+          status: 201,
+          headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Set-Cookie": sess.cookieHeader },
+        }
+      );
+    }
+
+    if (pathname === "/api/edge/auth/passkey/bootstrap-options" && request.method === "POST") {
+      const originCheck = checkRequestOriginIfBrowser();
+      if (!originCheck.ok) return jsonRes({ error: "Invalid request origin." }, 403);
+      const hasEnvSecret = Boolean(String(this.env.WORKSPACE_AUTH_SECRET || "").trim());
+      if (hasEnvSecret || this.getMeta("passcodeHash", "") || this.getPasskeyCount() > 0) {
+        return jsonRes({ error: "Workspace owner is already configured. Please sign in." }, 409);
+      }
+      const body = await request.json().catch(() => ({}));
+      const attachment = body.attachment === "any" ? "any" : "platform";
+      const requireUserVerification = attachment === "platform" || body.userVerification === "required";
+      const challenge = randomTokenBase64Url(32);
+      const userHandle = randomTokenBase64Url(16);
+      const nowMs = Date.now();
+      this.sql.exec("DELETE FROM auth_challenges WHERE expires_at_ms < ?", nowMs);
+      this.sql.exec(
+        "INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, 'bootstrap_register', ?, ?)",
+        challenge,
+        nowMs + 180_000,
+        JSON.stringify({ userHandle, attachment, requireUserVerification })
+      );
+      return jsonRes({
+        ok: true,
+        challenge,
+        rp: { id: rpIdDefault, name: "AI KB — SBI PO 2027" },
+        user: { id: userHandle, name: "owner@ai-kb", displayName: "Study Owner" },
+        pubKeyCredParams: [
+          { type: "public-key", alg: -7 },
+          { type: "public-key", alg: -257 },
+        ],
+        authenticatorSelection: {
+          ...(attachment === "platform" ? { authenticatorAttachment: "platform" } : {}),
+          residentKey: "preferred",
+          userVerification: requireUserVerification ? "required" : "preferred",
+        },
+        timeout: 60000,
+        excludeCredentials: [],
       });
     }
 
+    if (pathname === "/api/edge/auth/passkey/bootstrap-verify" && request.method === "POST") {
+      const originCheck = checkRequestOriginIfBrowser();
+      if (!originCheck.ok) return jsonRes({ error: "Invalid request origin." }, 403);
+      const body = await request.json().catch(() => ({}));
+      const challenge = String(body.challenge || "").trim();
+      const chRows = this.sql
+        .exec("SELECT meta_json FROM auth_challenges WHERE challenge = ? AND kind = 'bootstrap_register' AND expires_at_ms >= ?", challenge, Date.now())
+        .toArray();
+      if (!chRows.length) return jsonRes({ error: "Expired or invalid fingerprint setup challenge." }, 400);
+      this.sql.exec("DELETE FROM auth_challenges WHERE challenge = ?", challenge);
+      let meta = {};
+      try {
+        meta = JSON.parse(chRows[0].meta_json || "{}");
+      } catch (err) {
+        console.warn("[worker-http] bootstrap challenge meta parse:", err?.message || err);
+      }
+      const userHandle = String(meta.userHandle || "owner");
+      const attachment = meta.attachment === "any" ? "any" : "platform";
+      const requireUserVerification = Boolean(meta.requireUserVerification || attachment === "platform");
+      const resp = body.response || {};
+      const ver = await verifyPasskeyRegistrationResponse({
+        clientDataJSONB64U: resp.clientDataJSON,
+        attestationObjectB64U: resp.attestationObject,
+        expectedChallenge: challenge,
+        expectedOrigins: allowedOriginsList,
+        expectedRpIds,
+        requireUserVerification,
+      });
+      if (!ver.ok) return jsonRes({ error: ver.error || "Fingerprint verification failed." }, 400);
+      const hasEnvSecret = Boolean(String(this.env.WORKSPACE_AUTH_SECRET || "").trim());
+      if (hasEnvSecret || this.getMeta("passcodeHash", "") || this.getPasskeyCount() > 0) {
+        return jsonRes({ error: "Workspace owner is already configured. Please sign in." }, 409);
+      }
+      const transports = Array.isArray(resp.transports) ? resp.transports : attachment === "platform" ? ["internal"] : [];
+      const defaultLabel = attachment === "platform" ? "This Device Fingerprint" : "Security Passkey";
+      const label = String(body.label || defaultLabel).trim().slice(0, 64) || defaultLabel;
+      const nowIso = new Date().toISOString();
+      this.sql.exec(
+        `INSERT INTO passkeys (
+          credential_id, user_handle, label, public_key_spki, algorithm, sign_count,
+          transports_json, attachment, user_verified, require_user_verification, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ver.credentialId,
+        userHandle,
+        label,
+        ver.publicKeySpki,
+        ver.algorithm,
+        ver.signCount,
+        JSON.stringify(transports),
+        attachment,
+        ver.userVerified ? 1 : 0,
+        requireUserVerification ? 1 : 0,
+        nowIso
+      );
+      const sess = await issueSessionCookie("passkey", label);
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          authenticated: true,
+          method: "passkey",
+          expiresAtMs: sess.expiresAtMs,
+          sessionToken: sess.token,
+          passkey: {
+            id: ver.credentialId,
+            label,
+            attachment,
+            userVerified: Boolean(ver.userVerified),
+            transports,
+            createdAt: nowIso,
+          },
+        }),
+        {
+          status: 201,
+          headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Set-Cookie": sess.cookieHeader },
+        }
+      );
+    }
+
     if (pathname === "/api/edge/auth/login" && request.method === "POST") {
+      const originCheck = checkRequestOriginIfBrowser();
+      if (!originCheck.ok) return jsonRes({ error: "Invalid request origin." }, 403);
       const body = await request.json().catch(() => ({}));
       const passcode = String(body.passcode || "");
       const envSecret = String(this.env.WORKSPACE_AUTH_SECRET || "").trim();
       const storedHash = this.getMeta("passcodeHash", "");
       if (!envSecret && !storedHash) {
+        if (this.getPasskeyCount() > 0) {
+          return jsonRes(
+            {
+              error: "No backup passcode is set for this workspace yet. Sign in with your enrolled fingerprint or passkey, then add a backup passcode.",
+              needsBootstrap: false,
+            },
+            400
+          );
+        }
         return jsonRes({ error: "Workspace not initialized yet. Claim passcode first.", needsBootstrap: true }, 400);
       }
       const valid = envSecret ? await constantTimeEqual(passcode, envSecret) : await verifyPasscodeHash(passcode, storedHash);
       if (!valid) return jsonRes({ error: "Incorrect workspace passcode." }, 401);
       const sess = await issueSessionCookie("passcode", body.label || "Browser Session");
-      return new Response(JSON.stringify({ ok: true, authenticated: true, expiresAtMs: sess.expiresAtMs, sessionToken: sess.token }), {
-        status: 200,
-        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Set-Cookie": sess.cookieHeader },
-      });
+      return new Response(
+        JSON.stringify({ ok: true, authenticated: true, method: "passcode", expiresAtMs: sess.expiresAtMs, sessionToken: sess.token }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Set-Cookie": sess.cookieHeader },
+        }
+      );
     }
 
     if (pathname === "/api/edge/auth/logout" && request.method === "POST") {
@@ -232,36 +398,57 @@ export function createWorkspaceHttpRouter({
         headers: {
           "Content-Type": "application/json; charset=utf-8",
           "Cache-Control": "no-store",
-          "Set-Cookie": formatSessionCookieHeader("", { clear: true, isSecure: url.protocol === "https:" || url.hostname === "localhost" || url.hostname === "127.0.0.1" }),
+          "Set-Cookie": formatSessionCookieHeader("", { clear: true, isSecure: isSecureReq }),
         },
       });
     }
 
     if (pathname === "/api/edge/auth/passkey/login-options" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const requestedUv = body.userVerification === "required" ? "required" : "preferred";
       const challenge = randomTokenBase64Url(32);
       const nowMs = Date.now();
       this.sql.exec("DELETE FROM auth_challenges WHERE expires_at_ms < ?", nowMs);
-      this.sql.exec("INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, 'login', ?, '{}')", challenge, nowMs + 180_000);
+      this.sql.exec(
+        "INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, 'login', ?, ?)",
+        challenge,
+        nowMs + 180_000,
+        JSON.stringify({ requireUserVerification: requestedUv === "required" })
+      );
       const creds = this.sql.exec("SELECT credential_id, transports_json FROM passkeys").toArray();
       return jsonRes({
         ok: true,
         challenge,
-        rpId: url.hostname,
+        rpId: rpIdDefault,
+        userVerification: requestedUv,
+        timeout: 60000,
         allowCredentials: creds.map((c) => {
           let transports = [];
-          try { transports = JSON.parse(c.transports_json || "[]"); } catch {}
-          return { id: c.credential_id, type: "public-key", transports };
+          try {
+            transports = JSON.parse(c.transports_json || "[]");
+          } catch (err) {
+            console.warn("[worker-http] passkey transports parse:", err?.message || err);
+          }
+          return { id: c.credential_id, type: "public-key", ...(transports.length ? { transports } : {}) };
         }),
       });
     }
 
     if (pathname === "/api/edge/auth/passkey/login-verify" && request.method === "POST") {
+      const originCheck = checkRequestOriginIfBrowser();
+      if (!originCheck.ok) return jsonRes({ error: "Invalid request origin." }, 403);
       const body = await request.json().catch(() => ({}));
       const credentialId = String(body.id || body.rawId || "").trim();
       const challenge = String(body.challenge || "").trim();
       const chRows = this.sql.exec("SELECT * FROM auth_challenges WHERE challenge = ? AND kind = 'login' AND expires_at_ms >= ?", challenge, Date.now()).toArray();
       if (!chRows.length) return jsonRes({ error: "Expired or invalid passkey challenge." }, 400);
       this.sql.exec("DELETE FROM auth_challenges WHERE challenge = ?", challenge);
+      let chMeta = {};
+      try {
+        chMeta = JSON.parse(chRows[0].meta_json || "{}");
+      } catch (err) {
+        console.warn("[worker-http] login challenge meta parse:", err?.message || err);
+      }
       const pkRows = this.sql.exec("SELECT * FROM passkeys WHERE credential_id = ?", credentialId).toArray();
       if (!pkRows.length) return jsonRes({ error: "Passkey credential not registered." }, 401);
       const pk = pkRows[0];
@@ -272,13 +459,19 @@ export function createWorkspaceHttpRouter({
         signatureB64U: resp.signature,
         expectedChallenge: challenge,
         expectedOrigins: allowedOriginsList,
-        expectedRpIds: [url.hostname, "localhost", "127.0.0.1"],
+        expectedRpIds,
         publicKeySpki: pk.public_key_spki,
         algorithm: Number(pk.algorithm || -7),
         previousSignCount: Number(pk.sign_count || 0),
+        requireUserVerification: Boolean(chMeta.requireUserVerification || pk.require_user_verification),
       });
       if (!ver.ok) return jsonRes({ error: ver.error || "Passkey assertion failed." }, 401);
-      this.sql.exec("UPDATE passkeys SET sign_count = ? WHERE credential_id = ?", ver.signCount, credentialId);
+      this.sql.exec(
+        "UPDATE passkeys SET sign_count = ?, user_verified = CASE WHEN ? = 1 THEN 1 ELSE user_verified END WHERE credential_id = ?",
+        ver.signCount,
+        ver.userVerified ? 1 : 0,
+        credentialId
+      );
       const sess = await issueSessionCookie("passkey", pk.label || "Passkey");
       return new Response(JSON.stringify({ ok: true, authenticated: true, method: "passkey", expiresAtMs: sess.expiresAtMs, sessionToken: sess.token }), {
         status: 200,
@@ -322,29 +515,83 @@ export function createWorkspaceHttpRouter({
       return jsonRes({ error: "Unauthorized push action route" }, 401);
     }
 
-    // Authenticated passkey enrollment & listing endpoints
+    // Authenticated passkey enrollment, passcode backup & listing endpoints
+    if (pathname === "/api/edge/auth/passcode" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const passcode = String(body.passcode || "");
+      if (passcode.length < 6) {
+        return jsonRes({ error: "Passcode must be at least 6 characters." }, 400);
+      }
+      const hash = await hashPasscode(passcode);
+      this.setMeta("passcodeHash", hash);
+      return jsonRes({ ok: true });
+    }
+
     if (pathname === "/api/edge/auth/passkeys" && request.method === "GET") {
-      const rows = this.sql.exec("SELECT credential_id, label, algorithm, created_at FROM passkeys ORDER BY created_at DESC").toArray();
-      return jsonRes({ ok: true, passkeys: rows.map((r) => ({ id: r.credential_id, label: r.label, algorithm: Number(r.algorithm), createdAt: r.created_at })) });
+      const rows = this.sql
+        .exec("SELECT credential_id, label, algorithm, transports_json, attachment, user_verified, created_at FROM passkeys ORDER BY created_at DESC")
+        .toArray();
+      return jsonRes({
+        ok: true,
+        passkeys: rows.map((r) => {
+          let transports = [];
+          try {
+            transports = JSON.parse(r.transports_json || "[]");
+          } catch (err) {
+            console.warn("[worker-http] passkey list transports parse:", err?.message || err);
+          }
+          return {
+            id: r.credential_id,
+            label: r.label,
+            algorithm: Number(r.algorithm),
+            attachment: String(r.attachment || (transports.includes("internal") ? "platform" : "any")),
+            userVerified: Boolean(r.user_verified),
+            transports,
+            createdAt: r.created_at,
+          };
+        }),
+      });
     }
 
     if (pathname === "/api/edge/auth/passkey/register-options" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const attachment = body.attachment === "any" ? "any" : "platform";
+      const requireUserVerification = attachment === "platform" || body.userVerification === "required";
       const challenge = randomTokenBase64Url(32);
       const nowMs = Date.now();
       const userHandle = randomTokenBase64Url(16);
       this.sql.exec("DELETE FROM auth_challenges WHERE expires_at_ms < ?", nowMs);
-      this.sql.exec("INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, 'register', ?, ?)", challenge, nowMs + 180_000, JSON.stringify({ userHandle }));
-      const existing = this.sql.exec("SELECT credential_id FROM passkeys").toArray();
+      this.sql.exec(
+        "INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, 'register', ?, ?)",
+        challenge,
+        nowMs + 180_000,
+        JSON.stringify({ userHandle, attachment, requireUserVerification })
+      );
+      const existing = this.sql.exec("SELECT credential_id, transports_json FROM passkeys").toArray();
       return jsonRes({
         ok: true,
         challenge,
-        rp: { id: url.hostname, name: "AI KB — SBI PO 2027" },
+        rp: { id: rpIdDefault, name: "AI KB — SBI PO 2027" },
         user: { id: userHandle, name: "owner@ai-kb", displayName: "Study Owner" },
         pubKeyCredParams: [
           { type: "public-key", alg: -7 },
           { type: "public-key", alg: -257 },
         ],
-        excludeCredentials: existing.map((c) => ({ id: c.credential_id, type: "public-key" })),
+        authenticatorSelection: {
+          ...(attachment === "platform" ? { authenticatorAttachment: "platform" } : {}),
+          residentKey: "preferred",
+          userVerification: requireUserVerification ? "required" : "preferred",
+        },
+        timeout: 60000,
+        excludeCredentials: existing.map((c) => {
+          let transports = [];
+          try {
+            transports = JSON.parse(c.transports_json || "[]");
+          } catch (err) {
+            console.warn("[worker-http] register exclude transports parse:", err?.message || err);
+          }
+          return { id: c.credential_id, type: "public-key", ...(transports.length ? { transports } : {}) };
+        }),
       });
     }
 
@@ -354,31 +601,60 @@ export function createWorkspaceHttpRouter({
       const chRows = this.sql.exec("SELECT meta_json FROM auth_challenges WHERE challenge = ? AND kind = 'register' AND expires_at_ms >= ?", challenge, Date.now()).toArray();
       if (!chRows.length) return jsonRes({ error: "Expired or invalid registration challenge." }, 400);
       this.sql.exec("DELETE FROM auth_challenges WHERE challenge = ?", challenge);
-      let userHandle = "owner";
-      try { userHandle = JSON.parse(chRows[0].meta_json || "{}").userHandle || "owner"; } catch {}
+      let meta = {};
+      try {
+        meta = JSON.parse(chRows[0].meta_json || "{}");
+      } catch (err) {
+        console.warn("[worker-http] register challenge meta parse:", err?.message || err);
+      }
+      const userHandle = String(meta.userHandle || "owner");
+      const attachment = meta.attachment === "any" ? "any" : "platform";
+      const requireUserVerification = Boolean(meta.requireUserVerification || attachment === "platform");
       const resp = body.response || {};
       const ver = await verifyPasskeyRegistrationResponse({
         clientDataJSONB64U: resp.clientDataJSON,
         attestationObjectB64U: resp.attestationObject,
         expectedChallenge: challenge,
         expectedOrigins: allowedOriginsList,
-        expectedRpIds: [url.hostname, "localhost", "127.0.0.1"],
+        expectedRpIds,
+        requireUserVerification,
       });
       if (!ver.ok) return jsonRes({ error: ver.error || "Passkey registration failed." }, 400);
-      const label = String(body.label || "Passkey Device").trim().slice(0, 64) || "Passkey Device";
+      const transports = Array.isArray(resp.transports) ? resp.transports : attachment === "platform" ? ["internal"] : [];
+      const defaultLabel = attachment === "platform" ? "This Device Fingerprint" : "Passkey Device";
+      const label = String(body.label || defaultLabel).trim().slice(0, 64) || defaultLabel;
       const nowIso = new Date().toISOString();
       this.sql.exec(
-        "INSERT INTO passkeys (credential_id, user_handle, label, public_key_spki, algorithm, sign_count, transports_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        `INSERT INTO passkeys (
+          credential_id, user_handle, label, public_key_spki, algorithm, sign_count,
+          transports_json, attachment, user_verified, require_user_verification, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ver.credentialId,
         userHandle,
         label,
         ver.publicKeySpki,
         ver.algorithm,
         ver.signCount,
-        JSON.stringify(Array.isArray(resp.transports) ? resp.transports : []),
+        JSON.stringify(transports),
+        attachment,
+        ver.userVerified ? 1 : 0,
+        requireUserVerification ? 1 : 0,
         nowIso
       );
-      return jsonRes({ ok: true, passkey: { id: ver.credentialId, label, createdAt: nowIso } }, 201);
+      return jsonRes(
+        {
+          ok: true,
+          passkey: {
+            id: ver.credentialId,
+            label,
+            attachment,
+            userVerified: Boolean(ver.userVerified),
+            transports,
+            createdAt: nowIso,
+          },
+        },
+        201
+      );
     }
 
     const pkDelMatch = pathname.match(/^\/api\/edge\/auth\/passkeys\/([a-zA-Z0-9_-]{6,180})$/);
@@ -599,7 +875,10 @@ export function createWorkspaceHttpRouter({
         requiresPasskey,
         passkeyCount: this.getPasskeyCount(),
         verifyPasskey: (assertion, expectedMeta) =>
-          this.verifyActionApprovalPasskey(url, allowedOriginsList, assertion, expectedMeta),
+          this.verifyActionApprovalPasskey(url, allowedOriginsList, assertion, {
+            ...(expectedMeta || {}),
+            expectedRpIds,
+          }),
         pushToken,
         pushAuthMode,
         verifyAndConsumePushActionToken: (tok, opts) => this.verifyAndConsumePushActionToken(tok, opts),
@@ -847,5 +1126,9 @@ export function createWorkspaceHttpRouter({
     if (runsSandboxRes) return runsSandboxRes;
 
     return jsonRes({ error: "Not Found" }, 404);
+    } catch (err) {
+      console.error("[worker-http] Unhandled route error:", err?.stack || err?.message || err);
+      return jsonRes({ error: String(err?.message || "Workspace request failed.") }, Number(err?.status) || 500);
+    }
   }
 }

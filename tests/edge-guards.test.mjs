@@ -15,6 +15,24 @@ test("edge-guards: classifies auth and webhook policies accurately", () => {
   });
   assert.equal(classifyEdgeGuardPolicy("/api/edge/auth/login", "GET"), null);
   assert.equal(classifyEdgeGuardPolicy("/api/edge/auth/status", "GET"), null);
+  assert.deepEqual(classifyEdgeGuardPolicy("/api/edge/auth/bootstrap", "POST"), {
+    bucket: "auth_mutation",
+    limit: 15,
+    windowMs: 60_000,
+    requireTurnstile: true,
+  });
+  assert.deepEqual(classifyEdgeGuardPolicy("/api/edge/auth/passkey/bootstrap-verify", "POST"), {
+    bucket: "auth_mutation",
+    limit: 15,
+    windowMs: 60_000,
+    requireTurnstile: false,
+  });
+  assert.deepEqual(classifyEdgeGuardPolicy("/api/edge/auth/passkey/bootstrap-options", "POST"), {
+    bucket: "auth_options",
+    limit: 30,
+    windowMs: 60_000,
+    requireTurnstile: false,
+  });
   assert.equal(classifyEdgeGuardPolicy("/api/edge/webhooks/my-hook", "POST")?.bucket, "webhook");
   assert.equal(classifyEdgeGuardPolicy("/api/edge/state", "GET"), null);
 });

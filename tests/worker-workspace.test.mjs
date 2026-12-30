@@ -7,6 +7,12 @@ import worker, {
   resolveThinkingLevelForModel,
 } from "../workers/worker-workspace/worker.mjs";
 import workerB2 from "../workers/worker-b2/worker.mjs";
+import {
+  bytesToBase64Url,
+  concatBytes,
+  sha256Bytes,
+  utf8ToBytes,
+} from "../web/lib/duet-core.mjs";
 
 function createTestHarness({ geminiHandler, pagesHandler, mcpHandler } = {}) {
   const db = new DatabaseSync(":memory:");
@@ -4498,6 +4504,413 @@ test("Worker 1 P2: caches /s/<token>, rate-limits and Turnstile-guards auth befo
   assert.equal(doInstance.kbRuntimeCache.slabFullBuffers.has("_ai_bundles/vecs/slab-0.bin"), false);
   assert.equal(doInstance.kbRuntimeCache.slabFullBuffers.has("_ai_bundles/vecs/slab-5.bin"), true);
 });
+
+function encodeCborTest(val) {
+  if (typeof val === "number" && val >= 0) {
+    if (val < 24) return Uint8Array.of(val);
+    if (val < 256) return Uint8Array.of(24, val);
+    return Uint8Array.of(25, val >> 8, val & 0xff);
+  }
+  if (typeof val === "number" && val < 0) {
+    const enc = -1 - val;
+    if (enc < 24) return Uint8Array.of(0x20 | enc);
+    return Uint8Array.of(0x20 | 24, enc);
+  }
+  if (val instanceof Uint8Array) {
+    const hdr =
+      val.length < 24
+        ? Uint8Array.of(0x40 | val.length)
+        : val.length < 256
+        ? Uint8Array.of(0x40 | 24, val.length)
+        : Uint8Array.of(0x40 | 25, val.length >> 8, val.length & 0xff);
+    return concatBytes(hdr, val);
+  }
+  if (typeof val === "string") {
+    const bytes = utf8ToBytes(val);
+    const hdr =
+      bytes.length < 24
+        ? Uint8Array.of(0x60 | bytes.length)
+        : Uint8Array.of(0x60 | 24, bytes.length);
+    return concatBytes(hdr, bytes);
+  }
+  if (val && typeof val === "object") {
+    const entries = val instanceof Map ? Array.from(val.entries()) : Object.entries(val);
+    const hdr =
+      entries.length < 24
+        ? Uint8Array.of(0xa0 | entries.length)
+        : Uint8Array.of(0xa0 | 24, entries.length);
+    const chunks = [hdr];
+    for (const [k, v] of entries) {
+      chunks.push(encodeCborTest(k));
+      chunks.push(encodeCborTest(v));
+    }
+    return concatBytes(...chunks);
+  }
+  throw new Error("Unsupported test CBOR value");
+}
+
+function p1363ToDerTest(sigBytes) {
+  const r = sigBytes.slice(0, 32);
+  const s = sigBytes.slice(32, 64);
+  const encInt = (b) => {
+    let i = 0;
+    while (i < b.length - 1 && b[i] === 0) i += 1;
+    const t = b.slice(i);
+    const body = t[0] >= 0x80 ? concatBytes(Uint8Array.of(0), t) : t;
+    return concatBytes(Uint8Array.of(0x02, body.length), body);
+  };
+  const rDer = encInt(r);
+  const sDer = encInt(s);
+  return concatBytes(Uint8Array.of(0x30, rDer.length + sDer.length), rDer, sDer);
+}
+
+function extractCookiePair(setCookieHdr) {
+  return String(setCookieHdr || "").split(";")[0].trim();
+}
+
+test("Worker 1 Auth: passcode bootstrap succeeds under 100k PBKDF2 cap, validates origin, sets session cookie, and rejects second claim", async () => {
+  const { env } = createTestHarness();
+  env.WORKSPACE_AUTH_SECRET = "";
+
+  // Enforce Cloudflare Workers WebCrypto 100,000 PBKDF2 limit during this test
+  const origDeriveBits = globalThis.crypto.subtle.deriveBits.bind(globalThis.crypto.subtle);
+  globalThis.crypto.subtle.deriveBits = async (params, baseKey, length) => {
+    if (params && typeof params === "object" && params.name === "PBKDF2" && Number(params.iterations) > 100_000) {
+      const err = new Error("PBKDF2 iterations above 100000 are not supported.");
+      err.name = "NotSupportedError";
+      throw err;
+    }
+    return origDeriveBits(params, baseKey, length);
+  };
+
+  try {
+    const st0 = await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/auth/status"), env);
+    assert.equal(st0.status, 200);
+    const st0Json = await st0.json();
+    assert.equal(st0Json.needsBootstrap, true);
+    assert.equal(st0Json.runtime, "cloudflare");
+    assert.equal(st0Json.passkeyCount, 0);
+
+    // Untrusted browser origin must be rejected with 403
+    const badOrigin = await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/auth/bootstrap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+        body: JSON.stringify({ passcode: "study-pass-2027" }),
+      }),
+      env
+    );
+    assert.equal(badOrigin.status, 403);
+
+    // Legitimate same-origin bootstrap succeeds with 201 (no HTTP 500!)
+    const bootRes = await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/auth/bootstrap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://ai-kb.inikashx.workers.dev" },
+        body: JSON.stringify({ passcode: "study-pass-2027", label: "Android Chrome" }),
+      }),
+      env
+    );
+    assert.equal(bootRes.status, 201);
+    const bootJson = await bootRes.json();
+    assert.equal(bootJson.ok, true);
+    assert.equal(bootJson.authenticated, true);
+    assert.equal(bootJson.method, "passcode");
+    const cookiePair = extractCookiePair(bootRes.headers.get("Set-Cookie"));
+    assert.match(cookiePair, /^ai_kb_session=/);
+
+    const st1 = await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/auth/status", {
+        headers: { Cookie: cookiePair },
+      }),
+      env
+    );
+    const st1Json = await st1.json();
+    assert.equal(st1Json.authenticated, true);
+    assert.equal(st1Json.needsBootstrap, false);
+
+    // Second bootstrap attempt returns 409
+    const bootDup = await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/auth/bootstrap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://ai-kb.inikashx.workers.dev" },
+        body: JSON.stringify({ passcode: "another-pass" }),
+      }),
+      env
+    );
+    assert.equal(bootDup.status, 409);
+
+    // Subsequent login verifies against stored PBKDF2 hash
+    const loginRes = await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://ai-kb.inikashx.workers.dev" },
+        body: JSON.stringify({ passcode: "study-pass-2027" }),
+      }),
+      env
+    );
+    assert.equal(loginRes.status, 200);
+    assert.equal((await loginRes.json()).authenticated, true);
+  } finally {
+    globalThis.crypto.subtle.deriveBits = origDeriveBits;
+  }
+});
+
+test("Worker 1 Auth: fingerprint bootstrap, UV enforcement, fingerprint login, passkey listing, and backup passcode parity", async () => {
+  const { env } = createTestHarness();
+  env.WORKSPACE_AUTH_SECRET = "";
+  const origin = "https://ai-kb.inikashx.workers.dev";
+  const rpId = "ai-kb.inikashx.workers.dev";
+
+  // 1. Fingerprint bootstrap-options specifies platform attachment + UV required
+  const optRes = await worker.fetch(
+    new Request(`${origin}/api/edge/auth/passkey/bootstrap-options`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ attachment: "platform" }),
+    }),
+    env
+  );
+  assert.equal(optRes.status, 200);
+  const opt = await optRes.json();
+  assert.equal(opt.rp.id, rpId);
+  assert.equal(opt.authenticatorSelection.authenticatorAttachment, "platform");
+  assert.equal(opt.authenticatorSelection.userVerification, "required");
+
+  // Build real P-256 keypair and attestations (first UV=0, then UV=1)
+  const kp = await globalThis.crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"]
+  );
+  const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey("raw", kp.publicKey));
+  const coseBytes = encodeCborTest(
+    new Map([
+      [1, 2],
+      [3, -7],
+      [-1, 1],
+      [-2, rawPub.slice(1, 33)],
+      [-3, rawPub.slice(33, 65)],
+    ])
+  );
+  const rpIdHash = await sha256Bytes(rpId);
+  const credId = Uint8Array.from([11, 22, 33, 44, 55, 66, 77, 88]);
+  const credIdB64U = bytesToBase64Url(credId);
+  const regClientDataB64U = bytesToBase64Url(
+    utf8ToBytes(JSON.stringify({ type: "webauthn.create", challenge: opt.challenge, origin }))
+  );
+
+  // UV=0 (flags 0x41 = UP|AT) must be rejected when fingerprint/platform UV is required
+  const authDataRegNoUv = concatBytes(
+    rpIdHash,
+    Uint8Array.of(0x41),
+    Uint8Array.of(0, 0, 0, 1),
+    new Uint8Array(16),
+    Uint8Array.of(0, credId.length),
+    credId,
+    coseBytes
+  );
+  const noUvVer = await worker.fetch(
+    new Request(`${origin}/api/edge/auth/passkey/bootstrap-verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({
+        challenge: opt.challenge,
+        label: "Phone Fingerprint",
+        response: {
+          clientDataJSON: regClientDataB64U,
+          attestationObject: bytesToBase64Url(encodeCborTest({ fmt: "none", attStmt: {}, authData: authDataRegNoUv })),
+          transports: ["internal"],
+        },
+      }),
+    }),
+    env
+  );
+  assert.equal(noUvVer.status, 400);
+  assert.match((await noUvVer.json()).error, /User verification/i);
+
+  // Re-issue challenge and enroll with UV=1 (flags 0x45 = UP|UV|AT)
+  const optRes2 = await worker.fetch(
+    new Request(`${origin}/api/edge/auth/passkey/bootstrap-options`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ attachment: "platform" }),
+    }),
+    env
+  );
+  const opt2 = await optRes2.json();
+  const regClientData2 = bytesToBase64Url(
+    utf8ToBytes(JSON.stringify({ type: "webauthn.create", challenge: opt2.challenge, origin }))
+  );
+  const authDataRegUv = concatBytes(
+    rpIdHash,
+    Uint8Array.of(0x45),
+    Uint8Array.of(0, 0, 0, 1),
+    new Uint8Array(16),
+    Uint8Array.of(0, credId.length),
+    credId,
+    coseBytes
+  );
+  const uvVer = await worker.fetch(
+    new Request(`${origin}/api/edge/auth/passkey/bootstrap-verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({
+        challenge: opt2.challenge,
+        label: "Pixel Fingerprint",
+        response: {
+          clientDataJSON: regClientData2,
+          attestationObject: bytesToBase64Url(encodeCborTest({ fmt: "none", attStmt: {}, authData: authDataRegUv })),
+          transports: ["internal"],
+        },
+      }),
+    }),
+    env
+  );
+  assert.equal(uvVer.status, 201);
+  const uvJson = await uvVer.json();
+  assert.equal(uvJson.ok, true);
+  assert.equal(uvJson.method, "passkey");
+  assert.equal(uvJson.passkey.attachment, "platform");
+  assert.equal(uvJson.passkey.userVerified, true);
+  const sessionCookie = extractCookiePair(uvVer.headers.get("Set-Cookie"));
+  assert.match(sessionCookie, /^ai_kb_session=/);
+
+  // 2. Auth status reports bootstrapped via fingerprint (needsBootstrap: false, passkeyCount: 1)
+  const stRes = await worker.fetch(
+    new Request(`${origin}/api/edge/auth/status`, { headers: { Cookie: sessionCookie } }),
+    env
+  );
+  const st = await stRes.json();
+  assert.equal(st.authenticated, true);
+  assert.equal(st.needsBootstrap, false);
+  assert.equal(st.passkeyCount, 1);
+
+  // Passkey list includes attachment and userVerified flags
+  const listRes = await worker.fetch(
+    new Request(`${origin}/api/edge/auth/passkeys`, { headers: { Cookie: sessionCookie } }),
+    env
+  );
+  assert.equal(listRes.status, 200);
+  const listJson = await listRes.json();
+  assert.equal(listJson.passkeys.length, 1);
+  assert.equal(listJson.passkeys[0].attachment, "platform");
+  assert.equal(listJson.passkeys[0].userVerified, true);
+  assert.deepEqual(listJson.passkeys[0].transports, ["internal"]);
+
+  // Passcode login before setting backup passcode explains passkey-only state cleanly
+  const noPasscodeLogin = await worker.fetch(
+    new Request(`${origin}/api/edge/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ passcode: "anything" }),
+    }),
+    env
+  );
+  assert.equal(noPasscodeLogin.status, 400);
+  const noPasscodeJson = await noPasscodeLogin.json();
+  assert.equal(noPasscodeJson.needsBootstrap, false);
+  assert.match(noPasscodeJson.error, /backup passcode/i);
+
+  // 3. Fingerprint login enforces UV=1 (stored require_user_verification=1) and succeeds with UV=1
+  const loginOptRes = await worker.fetch(
+    new Request(`${origin}/api/edge/auth/passkey/login-options`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({}),
+    }),
+    env
+  );
+  const loginOpt1 = await loginOptRes.json();
+  const assertClientBytes1 = utf8ToBytes(JSON.stringify({ type: "webauthn.get", challenge: loginOpt1.challenge, origin }));
+  const authDataAssertNoUv = concatBytes(rpIdHash, Uint8Array.of(0x01), Uint8Array.of(0, 0, 0, 2));
+  const sigNoUv = new Uint8Array(
+    await globalThis.crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      kp.privateKey,
+      concatBytes(authDataAssertNoUv, await sha256Bytes(assertClientBytes1))
+    )
+  );
+  const loginFailNoUv = await worker.fetch(
+    new Request(`${origin}/api/edge/auth/passkey/login-verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({
+        id: credIdB64U,
+        challenge: loginOpt1.challenge,
+        response: {
+          clientDataJSON: bytesToBase64Url(assertClientBytes1),
+          authenticatorData: bytesToBase64Url(authDataAssertNoUv),
+          signature: bytesToBase64Url(p1363ToDerTest(sigNoUv)),
+        },
+      }),
+    }),
+    env
+  );
+  assert.equal(loginFailNoUv.status, 401);
+
+  const loginOptRes2 = await worker.fetch(
+    new Request(`${origin}/api/edge/auth/passkey/login-options`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ userVerification: "required" }),
+    }),
+    env
+  );
+  const loginOpt2 = await loginOptRes2.json();
+  const assertClientBytes2 = utf8ToBytes(JSON.stringify({ type: "webauthn.get", challenge: loginOpt2.challenge, origin }));
+  const authDataAssertUv = concatBytes(rpIdHash, Uint8Array.of(0x05), Uint8Array.of(0, 0, 0, 3));
+  const sigUv = new Uint8Array(
+    await globalThis.crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      kp.privateKey,
+      concatBytes(authDataAssertUv, await sha256Bytes(assertClientBytes2))
+    )
+  );
+  const loginOkRes = await worker.fetch(
+    new Request(`${origin}/api/edge/auth/passkey/login-verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({
+        id: credIdB64U,
+        challenge: loginOpt2.challenge,
+        response: {
+          clientDataJSON: bytesToBase64Url(assertClientBytes2),
+          authenticatorData: bytesToBase64Url(authDataAssertUv),
+          signature: bytesToBase64Url(p1363ToDerTest(sigUv)),
+        },
+      }),
+    }),
+    env
+  );
+  assert.equal(loginOkRes.status, 200);
+  const freshCookie = extractCookiePair(loginOkRes.headers.get("Set-Cookie"));
+  assert.match(freshCookie, /^ai_kb_session=/);
+
+  // 4. Authenticated backup passcode setup enables passcode login alongside fingerprint
+  const setPassRes = await worker.fetch(
+    new Request(`${origin}/api/edge/auth/passcode`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin, Cookie: freshCookie },
+      body: JSON.stringify({ passcode: "backup-pass-2027" }),
+    }),
+    env
+  );
+  assert.equal(setPassRes.status, 200);
+  assert.equal((await setPassRes.json()).ok, true);
+
+  const backupLoginRes = await worker.fetch(
+    new Request(`${origin}/api/edge/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ passcode: "backup-pass-2027" }),
+    }),
+    env
+  );
+  assert.equal(backupLoginRes.status, 200);
+  assert.equal((await backupLoginRes.json()).authenticated, true);
+});
+
 
 
 

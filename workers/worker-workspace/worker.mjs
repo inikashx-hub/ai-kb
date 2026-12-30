@@ -2099,16 +2099,20 @@ export class WorkspaceDO {
     }
     const pk = pkRows[0];
     const resp = body.response || {};
+    const expectedRpIds = Array.isArray(expectedMeta?.expectedRpIds) && expectedMeta.expectedRpIds.length
+      ? expectedMeta.expectedRpIds
+      : [url.hostname, "localhost", "127.0.0.1"];
     const ver = await verifyPasskeyAssertionResponse({
       clientDataJSONB64U: resp.clientDataJSON,
       authenticatorDataB64U: resp.authenticatorData,
       signatureB64U: resp.signature,
       expectedChallenge: challenge,
       expectedOrigins: allowedOriginsList,
-      expectedRpIds: [url.hostname, "localhost", "127.0.0.1"],
+      expectedRpIds,
       publicKeySpki: pk.public_key_spki,
       algorithm: Number(pk.algorithm || -7),
       previousSignCount: Number(pk.sign_count || 0),
+      requireUserVerification: Boolean(pk.require_user_verification || expectedMeta?.requireUserVerification),
     });
     if (!ver.ok) {
       return { ok: false, status: 401, code: "passkey_invalid", error: ver.error || "Passkey verification failed." };
@@ -3374,6 +3378,8 @@ export default {
         "/api/edge/ws",
         "/api/edge/auth/status",
         "/api/edge/auth/bootstrap",
+        "/api/edge/auth/passkey/bootstrap-options",
+        "/api/edge/auth/passkey/bootstrap-verify",
         "/api/edge/auth/login",
         "/api/edge/auth/logout",
         "/api/edge/auth/passkey/login-options",
@@ -3423,7 +3429,17 @@ export default {
 
       const id = env.WORKSPACE_DO.idFromName(targetWorkspaceId);
       const stub = env.WORKSPACE_DO.get(id);
-      const doResp = await stub.fetch(fwdRequest);
+      let doResp;
+      try {
+        doResp = await stub.fetch(fwdRequest);
+      } catch (err) {
+        console.error("[worker] WorkspaceDO request failed:", err?.stack || err?.message || err);
+        return jsonRes(
+          { error: String(err?.message || "Workspace edge request failed.") },
+          Number(err?.status) || 500,
+          corsHeaders
+        );
+      }
 
       if (doResp.status === 101) return doResp;
 

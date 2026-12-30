@@ -101,6 +101,9 @@ export function ensureWorkspaceSchema(EDGE_BUILTIN_MCP_ID) {
       algorithm INTEGER NOT NULL DEFAULT -7,
       sign_count INTEGER NOT NULL DEFAULT 0,
       transports_json TEXT NOT NULL DEFAULT '[]',
+      attachment TEXT NOT NULL DEFAULT 'any',
+      user_verified INTEGER NOT NULL DEFAULT 0,
+      require_user_verification INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS sessions (
@@ -444,6 +447,15 @@ export function ensureWorkspaceSchema(EDGE_BUILTIN_MCP_ID) {
     ["taint_reason", "TEXT NOT NULL DEFAULT ''"],
   ]) {
     safeAddColumn("jobs", jobCols, colName, colDef);
+  }
+
+  const passkeyCols = new Set(this.sql.exec("PRAGMA table_info(passkeys)").toArray().map((c) => c.name));
+  for (const [colName, colDef] of [
+    ["attachment", "TEXT NOT NULL DEFAULT 'any'"],
+    ["user_verified", "INTEGER NOT NULL DEFAULT 0"],
+    ["require_user_verification", "INTEGER NOT NULL DEFAULT 0"],
+  ]) {
+    safeAddColumn("passkeys", passkeyCols, colName, colDef);
   }
 
   const routineCols = new Set(this.sql.exec("PRAGMA table_info(routines)").toArray().map((c) => c.name));

@@ -53,6 +53,7 @@ import {
   utf8ToBytes,
   validateEditedToolArgs,
   verifyCookieRequestOrigin,
+  PBKDF2_ITERATIONS,
   verifyPasscodeHash,
   verifyPasskeyAssertionResponse,
   verifyPasskeyRegistrationResponse,
@@ -1411,5 +1412,35 @@ test('Phase-3 P3 audit: randomTokenBase64Url bounds, crypto key caching, fork-bo
   assert.equal(normalizeRoutineRecord({ title: 'Good1', scheduleKind: 'daily', scheduleValue: '7:05' }).scheduleValue, '07:05');
   assert.equal(normalizeRoutineRecord({ title: 'Good2', scheduleKind: 'daily', scheduleValue: '23:59' }).scheduleValue, '23:59');
 });
+
+test('Worker PBKDF2 compatibility: defaults to <= 100k iterations, falls back cleanly when WebCrypto caps at 100k, and still verifies 120k hashes', async () => {
+  assert.ok(PBKDF2_ITERATIONS <= 100_000, `Expected PBKDF2_ITERATIONS <= 100_000, got ${PBKDF2_ITERATIONS}`);
+  assert.equal(PBKDF2_ITERATIONS, 100_000);
+
+  // Legacy 120k hash created by Express / older Node runtime still verifies cleanly
+  const legacyHash = await hashPasscode('legacy-secret-2027', 120_000);
+  assert.match(legacyHash, /^pbkdf2_sha256\$120000\$/);
+  assert.equal(await verifyPasscodeHash('legacy-secret-2027', legacyHash), true);
+
+  // Simulate Cloudflare Workers WebCrypto hard cap (>100_000 throws NotSupportedError)
+  const origDeriveBits = globalThis.crypto.subtle.deriveBits.bind(globalThis.crypto.subtle);
+  globalThis.crypto.subtle.deriveBits = async (params, baseKey, length) => {
+    if (params && typeof params === 'object' && params.name === 'PBKDF2' && Number(params.iterations) > 100_000) {
+      const err = new Error('PBKDF2 iterations above 100000 are not supported.');
+      err.name = 'NotSupportedError';
+      throw err;
+    }
+    return origDeriveBits(params, baseKey, length);
+  };
+  try {
+    const cfHash = await hashPasscode('worker-secret-2027', 120_000);
+    assert.match(cfHash, /^pbkdf2_sha256\$100000\$/);
+    assert.equal(await verifyPasscodeHash('worker-secret-2027', cfHash), true);
+    assert.equal(await verifyPasscodeHash('wrong-secret', cfHash), false);
+  } finally {
+    globalThis.crypto.subtle.deriveBits = origDeriveBits;
+  }
+});
+
 
 

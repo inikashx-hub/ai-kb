@@ -260,16 +260,21 @@ export function createWorkspaceAndBrowserRouteHandler({
         nowMs + 180_000,
         JSON.stringify(meta)
       );
-      const creds = this.sql.exec("SELECT credential_id, transports_json FROM passkeys").toArray();
+      const creds = this.sql.exec("SELECT credential_id, transports_json, require_user_verification FROM passkeys").toArray();
       return jsonRes({
         ok: true,
         passkeyRequired: creds.length > 0,
         challenge,
         rpId: url.hostname,
+        userVerification: creds.some((c) => Boolean(c.require_user_verification)) ? "required" : "preferred",
         argDigestSha256: meta.argDigestSha256,
         allowCredentials: creds.map((c) => {
           let transports = [];
-          try { transports = JSON.parse(c.transports_json || "[]"); } catch {}
+          try {
+            transports = JSON.parse(c.transports_json || "[]");
+          } catch (err) {
+            console.warn("[worker-http] approval challenge transports parse:", err?.message || err);
+          }
           return { id: c.credential_id, type: "public-key", transports };
         }),
       });

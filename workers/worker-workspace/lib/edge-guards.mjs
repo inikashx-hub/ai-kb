@@ -7,10 +7,10 @@ export function classifyEdgeGuardPolicy(pathname, method = "GET") {
   if (pathname === "/api/edge/auth/login" || pathname === "/api/edge/auth/bootstrap") {
     return { bucket: "auth_mutation", limit: 15, windowMs: 60_000, requireTurnstile: true };
   }
-  if (pathname === "/api/edge/auth/passkey/login-verify") {
+  if (pathname === "/api/edge/auth/passkey/login-verify" || pathname === "/api/edge/auth/passkey/bootstrap-verify") {
     return { bucket: "auth_mutation", limit: 15, windowMs: 60_000, requireTurnstile: false };
   }
-  if (pathname === "/api/edge/auth/passkey/login-options") {
+  if (pathname === "/api/edge/auth/passkey/login-options" || pathname === "/api/edge/auth/passkey/bootstrap-options") {
     return { bucket: "auth_options", limit: 30, windowMs: 60_000, requireTurnstile: false };
   }
   if (
