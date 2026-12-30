@@ -5,10 +5,15 @@ function normTerm(raw) {
         .toLowerCase()
         .replace(/\s+/g, ' ');
 }
+function isUnsafeKey(k) {
+    return k === '__proto__';
+}
 function addEdge(map, from, to) {
-    if (!from || !to)
+    if (!from || !to || isUnsafeKey(from) || isUnsafeKey(to))
         return;
-    const list = map[from] || (map[from] = []);
+    const list = Object.prototype.hasOwnProperty.call(map, from) && Array.isArray(map[from])
+        ? map[from]
+        : (map[from] = []);
     if (!list.includes(to))
         list.push(to);
 }
@@ -31,7 +36,8 @@ export function extractSeedEntitiesFromInputs(opts) {
             upsert(e, 1.0, 'seed');
         else if (e && typeof e === 'object') {
             const rec = e;
-            upsert(rec.term || rec.name || rec.entity, Number(rec.weight) || 1.0, 'seed');
+            const w = Number(rec.weight);
+            upsert(rec.term || rec.name || rec.entity, Number.isFinite(w) && w > 0 ? w : 1.0, 'seed');
         }
     }
     for (const e of opts.promptPrfEntities || []) {
@@ -39,7 +45,8 @@ export function extractSeedEntitiesFromInputs(opts) {
             upsert(e, 0.72, 'prf');
         else if (e && typeof e === 'object') {
             const rec = e;
-            upsert(rec.term || rec.name || rec.entity, Number(rec.weight) || 0.72, 'prf');
+            const w = Number(rec.weight);
+            upsert(rec.term || rec.name || rec.entity, Number.isFinite(w) && w > 0 ? w : 0.72, 'prf');
         }
     }
     for (const tok of opts.queryTokens || []) {
@@ -64,9 +71,9 @@ export function classifyHippoQueryMode(opts) {
     return 'exact_lookup';
 }
 export function buildBipartiteEntityPassageGraph(opts) {
-    const entity_to_passages = {};
-    const passage_to_entities = {};
-    const entity_to_entities = {};
+    const entity_to_passages = Object.create(null);
+    const passage_to_entities = Object.create(null);
+    const entity_to_entities = Object.create(null);
     if (opts.existingGraph) {
         for (const [e, ps] of Object.entries(opts.existingGraph.entity_to_passages || {})) {
             const ne = normTerm(e);
@@ -332,7 +339,8 @@ export function runHippoRagPpr(opts) {
         const t = normTerm(se.term);
         if (!t)
             continue;
-        const w = Math.max(0.05, Number(se.weight) || 1);
+        const rawW = Number(se.weight);
+        const w = Math.max(0.05, Number.isFinite(rawW) && rawW > 0 ? rawW : 1);
         entPersonal.set(t, (entPersonal.get(t) || 0) + w);
         totalWeight += w;
     }
@@ -411,14 +419,14 @@ export function runHippoRagPpr(opts) {
         if (l1Delta < 1e-6)
             break;
     }
-    const entityScores = {};
+    const entityScores = Object.create(null);
     for (const [k, v] of entScores)
-        entityScores[k] = Number(v.toFixed(6));
-    const passageScores = {};
+        entityScores[k] = Number.isFinite(v) ? Number(v.toFixed(6)) : 0;
+    const passageScores = Object.create(null);
     const entries = [];
     let maxP = 0;
     for (const [k, v] of pasScores) {
-        const clean = Number(v.toFixed(6));
+        const clean = Number.isFinite(v) ? Number(v.toFixed(6)) : 0;
         passageScores[k] = clean;
         if (clean > maxP)
             maxP = clean;
@@ -468,7 +476,7 @@ export function runHippoRagPpr(opts) {
     };
 }
 export function scoreItemAgainstPprEntities(item, entityScores, maxEntityScore) {
-    if (!item || typeof item !== 'object' || maxEntityScore <= 0) {
+    if (!item || typeof item !== 'object' || !Number.isFinite(maxEntityScore) || maxEntityScore <= 0) {
         return { score: 0, matchedEntities: [] };
     }
     const rec = item;

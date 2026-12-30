@@ -141,11 +141,14 @@ export function buildObservationFromQuotaToday(
   tsMs = Date.now()
 ) {
   const src = quotaToday && typeof quotaToday === 'object' ? quotaToday : {};
-  const used = Number(src.usedToday ?? src.used ?? src.interactiveCalls ?? 0);
-  const cap = Math.max(1, Number(src.dailyCap ?? src.cap ?? 100));
+  const used = finiteOrZero(src.usedToday ?? src.used ?? src.interactiveCalls ?? 0);
+  const rawCap = Number(src.dailyCap ?? src.cap ?? 100);
+  const cap = Number.isFinite(rawCap) && rawCap > 0 ? rawCap : 100;
   const quotaPressure = clamp01(used / cap);
+  const rawTs = Number(src.tsMs);
+  const safeFallbackTs = Number.isFinite(Number(tsMs)) && Number(tsMs) > 0 ? Number(tsMs) : Date.now();
   return {
-    tsMs: Math.trunc(Number(src.tsMs) || Number(tsMs) || Date.now()),
+    tsMs: Math.trunc(Number.isFinite(rawTs) && rawTs > 0 ? rawTs : safeFallbackTs),
     mistakeRate: clamp01(src.mistakeRate),
     queryHardness: clamp01(src.queryHardness ?? 0.4),
     retrievalLatencyMs: Math.max(0, finiteOrZero(src.retrievalLatencyMs ?? src.avgLatencyMs)),
@@ -158,7 +161,9 @@ export function buildObservationFromQuotaToday(
 }
 
 function toObsVector(raw: AeroObservationInput = {}, fallbackTs = Date.now()): AeroSample {
-  const tsMs = Math.trunc(Number(raw?.tsMs) || fallbackTs);
+  const safeFallback = Number.isFinite(fallbackTs) && fallbackTs > 0 ? fallbackTs : Date.now();
+  const rawTs = Number(raw?.tsMs);
+  const tsMs = Math.trunc(Number.isFinite(rawTs) && rawTs > 0 ? rawTs : safeFallback);
   const topic = String(raw?.topic || '').slice(0, 80);
   const vec = Array.isArray(raw?.vec) && raw.vec.length >= DIM_COUNT
     ? raw.vec.slice(0, DIM_COUNT).map(finiteOrZero)
@@ -356,9 +361,9 @@ export function createSqlAeroSketchStore({ sql }: { sql: AeroSqlAdapter }) {
           ...emptySketch(key),
           ...parsed,
           streamKey: key,
-          totalIngested: Number(row.total_samples ?? parsed.totalIngested ?? 0),
-          minTsMs: Number(row.min_ts_ms ?? parsed.minTsMs ?? 0),
-          maxTsMs: Number(row.max_ts_ms ?? parsed.maxTsMs ?? 0),
+          totalIngested: Math.max(0, finiteOrZero(row.total_samples ?? parsed.totalIngested ?? 0)),
+          minTsMs: Math.max(0, finiteOrZero(row.min_ts_ms ?? parsed.minTsMs ?? 0)),
+          maxTsMs: Math.max(0, finiteOrZero(row.max_ts_ms ?? parsed.maxTsMs ?? 0)),
           blocks: Array.isArray(parsed.blocks) ? parsed.blocks : [],
           tailBuffer: Array.isArray(parsed.tailBuffer) ? parsed.tailBuffer : [],
         };
@@ -366,9 +371,9 @@ export function createSqlAeroSketchStore({ sql }: { sql: AeroSqlAdapter }) {
         console.warn(`[aerosketch] Corrupt sketch_json for stream "${key}":`, err instanceof Error ? err.message : String(err));
         sketch = {
           ...emptySketch(key),
-          totalIngested: Number(row.total_samples ?? 0),
-          minTsMs: Number(row.min_ts_ms ?? 0),
-          maxTsMs: Number(row.max_ts_ms ?? 0),
+          totalIngested: Math.max(0, finiteOrZero(row.total_samples ?? 0)),
+          minTsMs: Math.max(0, finiteOrZero(row.min_ts_ms ?? 0)),
+          maxTsMs: Math.max(0, finiteOrZero(row.max_ts_ms ?? 0)),
         };
       }
     } else {
@@ -407,7 +412,8 @@ export function createSqlAeroSketchStore({ sql }: { sql: AeroSqlAdapter }) {
 
   const record = (rawObs: AeroObservationInput = {}, { streamKey = 'global', tsMs = Date.now() } = {}) => {
     const sketch = loadStream(streamKey);
-    appendSampleToSketch(sketch, rawObs, Number(tsMs) || Date.now());
+    const rawTs = Number(tsMs);
+    appendSampleToSketch(sketch, rawObs, Number.isFinite(rawTs) && rawTs > 0 ? rawTs : Date.now());
     saveStream(sketch);
     return { ok: true, recorded: 1, stats: streamStats(sketch) };
   };
@@ -427,7 +433,8 @@ export function createSqlAeroSketchStore({ sql }: { sql: AeroSqlAdapter }) {
     const tail = Array.isArray(snapshot?.tailBuffer) ? snapshot.tailBuffer : [];
 
     for (const b of blocks) {
-      const count = Number(b?.count || 0);
+      const rawCount = Number(b?.count);
+      const count = Number.isFinite(rawCount) && rawCount > 0 ? Math.trunc(rawCount) : 0;
       if (b && count > 0 && Array.isArray(b.meanVec)) {
         const minTsMs = finiteOrZero(b.minTsMs);
         const maxTsMs = finiteOrZero(b.maxTsMs);
@@ -468,10 +475,13 @@ export function createSqlAeroSketchStore({ sql }: { sql: AeroSqlAdapter }) {
   } = {}) => {
     const sketch = loadStream(streamKey);
     const now = Date.now();
-    const effTo = toMs !== null && toMs !== undefined ? Number(toMs) : null;
-    const effFrom = fromMs !== null && fromMs !== undefined
-      ? Number(fromMs)
-      : (windowMs !== null && windowMs !== undefined ? ((effTo ?? now) - Number(windowMs)) : null);
+    const rawTo = toMs !== null && toMs !== undefined ? Number(toMs) : Number.NaN;
+    const effTo = Number.isFinite(rawTo) ? rawTo : null;
+    const rawFrom = fromMs !== null && fromMs !== undefined ? Number(fromMs) : Number.NaN;
+    const rawWin = windowMs !== null && windowMs !== undefined ? Number(windowMs) : Number.NaN;
+    const effFrom = Number.isFinite(rawFrom)
+      ? rawFrom
+      : (Number.isFinite(rawWin) && rawWin >= 0 ? ((effTo ?? now) - rawWin) : null);
 
     const tailFiltered = sketch.tailBuffer.filter(
       s => (effFrom === null || s.tsMs >= effFrom) && (effTo === null || s.tsMs <= effTo)

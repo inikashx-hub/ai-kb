@@ -1,0 +1,30 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 20,
+  "gate": "gate3",
+  "generatedAt": "2026-12-30T03:50:31.000Z",
+  "status": "PENDING_DOGFOOD",
+  "dependable": false,
+  "reason": "No real multi-session AI-KB study/research dogfood logs exist yet for Phase 20 modules. Synthetic unit checks do not satisfy Gate 3 dogfooding.",
+  "subtractionSummary": {
+    "gate1TotalWcLoc": 5402,
+    "gate2TotalWcLoc": 5503,
+    "gate3TotalWcLoc": 5503,
+    "netDelta": 101,
+    "justification": "Mandatory +101 LOC added solely to close 2 P0 security defects (cav-skiplist payload substitution and unauthenticated delete wipe) and 16 P1 numeric/prototype/negation/immutability bugs (P20-B01..P20-B18). No subtraction pass has been executed yet."
+  },
+  "modules": [
+    { "path": "src/research/data/aerosketch.ts", "gate1Loc": 530, "gate2Loc": 540, "gate3Loc": 540, "netDelta": 10 },
+    { "path": "src/research/data/cav-skiplist.ts", "gate1Loc": 672, "gate2Loc": 682, "gate3Loc": 682, "netDelta": 10 },
+    { "path": "src/research/data/permart-contree.ts", "gate1Loc": 368, "gate2Loc": 377, "gate3Loc": 377, "netDelta": 9 },
+    { "path": "src/research/data/persistent-thunk.ts", "gate1Loc": 217, "gate2Loc": 223, "gate3Loc": 223, "netDelta": 6 },
+    { "path": "src/research/data/qbat.ts", "gate1Loc": 1296, "gate2Loc": 1305, "gate3Loc": 1305, "netDelta": 9 },
+    { "path": "src/research/data/tiger-graph.ts", "gate1Loc": 518, "gate2Loc": 537, "gate3Loc": 537, "netDelta": 19 },
+    { "path": "src/research/data/transient-seq.ts", "gate1Loc": 316, "gate2Loc": 329, "gate3Loc": 329, "netDelta": 13 },
+    { "path": "src/research/data/search/hierarchy.ts", "gate1Loc": 196, "gate2Loc": 206, "gate3Loc": 206, "netDelta": 10 },
+    { "path": "src/research/data/search/hipporag-ppr.ts", "gate1Loc": 580, "gate2Loc": 589, "gate3Loc": 589, "netDelta": 9 },
+    { "path": "src/research/data/search/misconception-hypergraph.ts", "gate1Loc": 709, "gate2Loc": 715, "gate3Loc": 715, "netDelta": 6 }
+  ],
+  "dogfoodSessions": [],
+  "blindAbJudge": null
+}

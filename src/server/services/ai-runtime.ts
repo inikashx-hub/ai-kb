@@ -261,7 +261,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
       const runEmbed = async (client: any) => {
         const resp = await client.models.embedContent({
           model: 'gemini-embedding-2',
-          contents: cleanClauses.map(c => `task: search result | query: ${c}`),
+          contents: cleanClauses.map(c => ({ parts: [{ text: `task: search result | query: ${c}` }] })),
           config: { outputDimensionality: 256 },
         });
         return (resp?.embeddings || []).map((e: any) => e?.values || []).filter((v: number[]) => v.length === 256);

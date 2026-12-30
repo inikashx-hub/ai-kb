@@ -92,7 +92,7 @@ export function normalizeQbatConfig(raw = {}) {
             meanSelectivity: src.driftBaseline.meanSelectivity !== undefined
                 ? clampNum(src.driftBaseline.meanSelectivity, 0, 1, 1.0)
                 : undefined,
-            sampleCount: Math.max(0, Math.round(Number(src.driftBaseline.sampleCount || 0))),
+            sampleCount: Math.max(0, Math.round(clampNum(src.driftBaseline.sampleCount, 0, 1_000_000, 0))),
         }
         : null;
     return {
@@ -106,7 +106,7 @@ export function normalizeQbatConfig(raw = {}) {
         profiles,
         earlyTermination,
         calibratedAt: src.calibratedAt ? String(src.calibratedAt) : null,
-        sampleCount: Math.max(0, Math.round(Number(src.sampleCount || 0))),
+        sampleCount: Math.max(0, Math.round(clampNum(src.sampleCount, 0, 1_000_000, 0))),
         baselineComparison,
         driftBaseline,
     };
@@ -161,7 +161,7 @@ export function extractQueryHardnessFeatures({ distances = null, similarities = 
     }
     const hasExplicitSel = filterSelectivity !== null && filterSelectivity !== undefined && Number.isFinite(Number(filterSelectivity));
     const effSelectivity = hasExplicitSel ? clampNum(Number(filterSelectivity), 0, 1, 1) : 1;
-    const effPredCount = Math.max(0, Math.round(Number(predicateCount || 0)));
+    const effPredCount = Math.max(0, Math.round(clampNum(predicateCount, 0, 1000, 0)));
     const effHasFilter = Boolean(hasFilter || effPredCount > 0 || (hasExplicitSel && effSelectivity < 0.999));
     if (!rawDists.length) {
         return {
@@ -253,11 +253,11 @@ export function extractQueryHardnessFeatures({ distances = null, similarities = 
 }
 export function predictQbatBudget(features = {}, policyOrProfile = DEFAULT_QBAT_CONFIG.profiles.consistency) {
     const prof = policyOrProfile?.profile || policyOrProfile || DEFAULT_QBAT_CONFIG.profiles.consistency;
-    const minBudget = Math.max(1, Math.round(Number(prof.minBudget ?? 2)));
-    const maxBudget = Math.max(minBudget, Math.round(Number(prof.maxBudget ?? 12)));
-    const a = Number(prof.a ?? 2.5);
-    const b = Number(prof.b ?? 3.5);
-    const c = Number(prof.c ?? 1.4);
+    const minBudget = Math.max(1, Math.round(clampNum(prof.minBudget, 1, 1000, 2)));
+    const maxBudget = Math.max(minBudget, Math.round(clampNum(prof.maxBudget, minBudget, 1000, 12)));
+    const a = clampNum(prof.a, -100, 1000, 2.5);
+    const b = clampNum(prof.b, -100, 1000, 3.5);
+    const c = clampNum(prof.c, 0.1, 10, 1.4);
     if (!features?.valid) {
         const midBudget = Math.round((minBudget + maxBudget) / 2);
         return {
@@ -324,12 +324,12 @@ export function allocateSearchAndContextBudgets({ features = {}, config = DEFAUL
             : filterSelectivity >= (normConfig.earlyTermination?.lowSelectivityFloor ?? 0.35)
                 ? 'medium'
                 : 'low';
-    const baseMinTopics = Math.max(1, Number(baseSearchParams.minTopics ?? 5));
-    const baseMaxTopics = Math.max(baseMinTopics, Number(baseSearchParams.maxTopics ?? 12));
-    const baseHopTopics = Math.max(0, Number(baseSearchParams.maxHopTopics ?? 3));
-    const baseHopGeneral = Math.max(0, Number(baseSearchParams.maxHopGeneral ?? 2));
-    const baseRefinements = Math.max(40, Number(baseSearchParams.maxRefinements ?? 240));
-    const baseTopK = Math.max(8, Number(baseSearchParams.topKCutoff ?? 24));
+    const baseMinTopics = Math.max(1, Math.round(clampNum(baseSearchParams.minTopics, 1, 500, 5)));
+    const baseMaxTopics = Math.max(baseMinTopics, Math.round(clampNum(baseSearchParams.maxTopics, baseMinTopics, 500, 12)));
+    const baseHopTopics = Math.max(0, Math.round(clampNum(baseSearchParams.maxHopTopics, 0, 100, 3)));
+    const baseHopGeneral = Math.max(0, Math.round(clampNum(baseSearchParams.maxHopGeneral, 0, 100, 2)));
+    const baseRefinements = Math.max(40, Math.round(clampNum(baseSearchParams.maxRefinements, 40, 10_000, 240)));
+    const baseTopK = Math.max(8, Math.round(clampNum(baseSearchParams.topKCutoff, 8, 500, 24)));
     const topicBudget = features.valid
         ? pred.predictedBudget
         : Math.max(baseMinTopics, Math.min(baseMaxTopics, pred.predictedBudget));
@@ -534,9 +534,13 @@ export function solvePerformanceDpBudgets(recallTbl = [], targetRecall = 0.95, b
     const numQ = Array.isArray(recallTbl) ? recallTbl.length : 0;
     if (numQ === 0)
         return { finalBudgets: [], optTotalBudget: 0, achievedAvgRecall: 0, feasible: true };
-    const levels = normalizeBudgetLevels(recallTbl, budgetLevels);
+    const levels = normalizeBudgetLevels(recallTbl, budgetLevels)
+        .filter(v => Number.isFinite(v) && v >= 1)
+        .map(v => Math.min(256, Math.round(v)));
+    if (!levels.length)
+        return { finalBudgets: [], optTotalBudget: 0, achievedAvgRecall: 0, feasible: false };
     const maxStep = Math.max(...levels);
-    const maxTotal = numQ * maxStep;
+    const maxTotal = Math.min(50_000, numQ * maxStep);
     const NEG_INF = -1e12;
     let prevDp = new Float64Array(maxTotal + 1).fill(NEG_INF);
     prevDp[0] = 0;
@@ -700,8 +704,12 @@ function lookupRecallAtBudget(row = [], budgetLevels = [], budgetVal = 1) {
     return clampNum(row[chosenIdx], 0, 1, 0);
 }
 export function runQbatCalibration({ samples = [], budgetLevels = [2, 3, 4, 5, 6, 7, 8, 10, 12], targetRecall = 0.95, } = {}) {
-    const cleanLevels = [...new Set((Array.isArray(budgetLevels) ? budgetLevels : [2, 4, 6, 8, 10, 12]).map((v) => Math.max(1, Math.round(Number(v)))))]
-        .sort((a, b) => a - b);
+    const cleanLevels = [
+        ...new Set((Array.isArray(budgetLevels) ? budgetLevels : [2, 4, 6, 8, 10, 12])
+            .map(Number)
+            .filter(v => Number.isFinite(v) && v >= 1)
+            .map(v => Math.min(256, Math.round(v)))),
+    ].sort((a, b) => a - b);
     const validSamples = (Array.isArray(samples) ? samples : []).filter((s) => s && Array.isArray(s.recallByLevel) && s.recallByLevel.length === cleanLevels.length);
     if (!validSamples.length || !cleanLevels.length) {
         return {
@@ -940,7 +948,7 @@ export function evaluateQbatDrift(recentSnapshots = [], driftBaseline = null, th
     const valid = snaps
         .map((s) => Number(s?.features?.ambiguityRatio ?? s?.ambiguityRatio))
         .filter((v) => Number.isFinite(v) && v < 900);
-    if (!driftBaseline || !Number.isFinite(Number(driftBaseline.meanAmbiguity)) || valid.length < 4) {
+    if (!driftBaseline || !Number.isFinite(Number(driftBaseline.meanAmbiguity)) || Number(driftBaseline.meanAmbiguity) <= 0 || valid.length < 4) {
         return { evaluated: false, driftDetected: false, relativeShift: 0, selectivityShift: 0, selectivityDriftDetected: false, sampleSize: valid.length };
     }
     const effThresh = clampNum(threshold, 0.05, 0.6, 0.15);

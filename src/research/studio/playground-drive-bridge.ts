@@ -261,9 +261,11 @@ export function classifyDriveItem(
   const mode = config.triggerMode === 'folder' ? 'folder' : 'filename';
   const activeFolder = String(folderName || config.inboxFolderName || '').trim().toLowerCase();
   const appMarker = String(appProps.aikbMarker || '').trim().toLowerCase();
+  const escapedMarker = marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const markerBoundaryRe = marker ? new RegExp(`(?:^|[\\s[\\]()_.,])${escapedMarker}(?:$|[\\s[\\]()_.,])`, 'i') : null;
   const isTriggered = mode === 'filename'
-    ? Boolean(marker && (name.toLowerCase().includes(marker) || appMarker === marker))
-    : Boolean(activeFolder && marker && (activeFolder.includes(marker) || appMarker === marker));
+    ? Boolean(markerBoundaryRe && (markerBoundaryRe.test(name.toLowerCase()) || appMarker === marker))
+    : Boolean(activeFolder && markerBoundaryRe && (markerBoundaryRe.test(activeFolder) || appMarker === marker));
   const markerState: DriveClassifiedItem['markerState'] = isTriggered
     ? 'triggered'
     : isAppCreated
@@ -315,7 +317,8 @@ export function serializePlaygroundRunToMarkdown(run: Record<string, unknown> = 
       if (!c || typeof c !== 'object') continue;
       const rec = c as Record<string, unknown>;
       const cTitle = stripControlAndNewlines(rec.title || 'Source', 160);
-      const cUrl = typeof rec.url === 'string' && rec.url.trim() ? ` (${stripControlAndNewlines(rec.url, 300)})` : '';
+      const rawUrl = typeof rec.url === 'string' ? stripControlAndNewlines(rec.url, 300) : '';
+      const cUrl = /^https?:\/\//i.test(rawUrl) ? ` (${rawUrl})` : '';
       lines.push(`- ${cTitle}${cUrl}`);
     }
     lines.push('');
@@ -328,10 +331,15 @@ export function serializePlaygroundRunToMarkdown(run: Record<string, unknown> = 
 }
 
 function parseReplayComment(text: string): Record<string, unknown> | null {
-  const m = text.match(/<!--\s*ai-kb-replay:([\s\S]*?)-->/i);
-  if (!m) return null;
+  const re = /<!--\s*ai-kb-replay:([\s\S]*?)-->/gi;
+  let lastMatch: RegExpExecArray | null = null;
+  let hit: RegExpExecArray | null;
+  while ((hit = re.exec(text)) !== null) {
+    lastMatch = hit;
+  }
+  if (!lastMatch) return null;
   try {
-    const parsed = JSON.parse(m[1].trim()) as unknown;
+    const parsed = JSON.parse(lastMatch[1].trim()) as unknown;
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : null;
@@ -777,10 +785,15 @@ export function buildDriveBridgeSnapshotOps(
     return ops;
   }
   const ops: Array<{ op: 'replace'; path: string; value: unknown }> = [];
-  for (const key of ['title', 'model', 'prompt', 'response']) {
-    if (input[key] !== undefined) {
-      ops.push({ op: 'replace', path: `/${key}`, value: input[key] });
-    }
+  if (typeof input.model === 'string' && input.model.trim()) {
+    ops.push({ op: 'replace', path: '/branchA/model', value: input.model });
+  }
+  if (typeof input.prompt === 'string') {
+    ops.push({ op: 'replace', path: '/prompt', value: input.prompt });
+  }
+  const outVal = typeof input.output === 'string' ? input.output : typeof input.response === 'string' ? input.response : undefined;
+  if (outVal !== undefined) {
+    ops.push({ op: 'replace', path: '/branchA/outputText', value: outVal });
   }
   return ops;
 }

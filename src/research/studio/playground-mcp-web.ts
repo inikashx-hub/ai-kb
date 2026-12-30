@@ -392,7 +392,7 @@ export function executeMcpWebToolCall(args: unknown, context: McpWebExecutionCon
                             total: allPacks.length,
                             returned: filteredPacks.length,
                             attachedCount: attachedPacks.length,
-                            attachedTokensEst: attachedPacks.reduce((sum, p) => sum + (p.tokensEst || 0), 0),
+                            attachedTokensEst: attachedPacks.reduce((sum, p) => sum + (Number.isFinite(p.tokensEst) ? Math.max(0, Number(p.tokensEst)) : 0), 0),
                         },
                         knowledgePacks: filteredPacks,
                         allowedPatchPaths: ALLOWED_PATCH_PATHS,
@@ -864,17 +864,25 @@ const VALID_SIGNAL_KINDS: readonly DuetSignalKind[] = [
 export function sanitizeBidirectionalContext(raw: unknown): BidirectionalEditContext | null {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const obj = raw as Record<string, unknown>;
-    const revisionRaw = Number(obj.revision);
-    const revision = Number.isInteger(revisionRaw) && revisionRaw >= 0 ? revisionRaw : undefined;
+    const parseStrictNonNegInt = (val: unknown): number | undefined => {
+        if (typeof val === 'number') return Number.isInteger(val) && val >= 0 ? val : undefined;
+        if (typeof val === 'string' && /^\d+$/.test(val.trim())) return Number.parseInt(val.trim(), 10);
+        return undefined;
+    };
+    const safeCount = (val: unknown): number => {
+        const n = typeof val === 'number' ? val : (typeof val === 'string' && val.trim() !== '' ? Number(val) : NaN);
+        return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0;
+    };
+    const revision = parseStrictNonNegInt(obj.revision);
     let steering: DuetSteeringSummary | null = null;
     if (obj.steering && typeof obj.steering === 'object' && !Array.isArray(obj.steering)) {
         const s = obj.steering as Record<string, unknown>;
         const rawFocus = String(s.dominantFocus || 'prompt_craft');
         const dominantFocus = (['grounding', 'cost_latency', 'structure', 'export_aikb', 'prompt_craft'].includes(rawFocus) ? rawFocus : 'prompt_craft') as DuetFocusArea;
         steering = {
-            humanSignals: Math.max(0, Math.trunc(Number(s.humanSignals || 0))),
-            agentSignals: Math.max(0, Math.trunc(Number(s.agentSignals || 0))),
-            acceptedCount: Math.max(0, Math.trunc(Number(s.acceptedCount || 0))),
+            humanSignals: safeCount(s.humanSignals),
+            agentSignals: safeCount(s.agentSignals),
+            acceptedCount: safeCount(s.acceptedCount),
             dominantFocus,
             focusLabel: String(s.focusLabel || FOCUS_LABELS[dominantFocus]).trim().slice(0, 48),
             lastSignalDetail: String(s.lastSignalDetail || '').trim().slice(0, 120),
@@ -888,7 +896,7 @@ export function sanitizeBidirectionalContext(raw: unknown): BidirectionalEditCon
             const summary = String(e.summary || '').trim().slice(0, 140);
             if (!summary) continue;
             recentEdits.push({
-                revision: Number.isInteger(Number(e.revision)) ? Math.max(0, Math.trunc(Number(e.revision))) : 0,
+                revision: parseStrictNonNegInt(e.revision) ?? 0,
                 actor: String(e.actor || 'user').trim().slice(0, 16),
                 summary,
                 paths: Array.isArray(e.paths) ? e.paths.map((p) => String(p).trim().slice(0, 64)).filter(Boolean).slice(0, 6) : undefined,
@@ -924,7 +932,11 @@ export function buildBidirectionalContextBlock(ctx: BidirectionalEditContext | n
     if (edits.length === 0 && humanSignals.length === 0 && !hasSteeringSignals) {
         return '';
     }
-    const escapeBidiTag = (raw: string) => String(raw || '').replace(/\[\/?Bidirectional Context Loop[^\]]*\]/gi, '[escaped-context-tag]');
+    const escapeBidiTag = (raw: string) =>
+        String(raw || '')
+            .replace(/<!--[\s\S]*?-->/g, '')
+            .replace(/<!--/g, '')
+            .replace(/\[\/?Bidirectional Context Loop[^\n\]]*\]?/gi, '[escaped-context-tag]');
     const lines = ['[Bidirectional Context Loop — Latest Direct User Edits]'];
     const headerParts: string[] = [];
     if (typeof ctx.revision === 'number')

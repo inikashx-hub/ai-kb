@@ -194,7 +194,9 @@ export function extractWebTrapPatterns(text, meta = {}) {
             pushTrap(sent, confuseMatch[1], confuseMatch[2], 'Conceptual');
             continue;
         }
-        if (/\b(?:without|no|not\s+any|free\s+of)\s+(?:any\s+)?(?:trap|pitfall|mistake|misconception)s?\b/i.test(sent)) {
+        if (/\b(?:without|no|not\s+any|free\s+of)\s+(?:any\s+)?(?:trap|pitfall|mistake|misconception)s?\b/i.test(sent) ||
+            /\b(?:koi\s+)?(?:trap|pitfall|mistake|misconception)\s+(?:nahi|nhi)\s*(?:hai)?\b/i.test(sent) ||
+            /\bis\s+not\s+a\s+(?:trap|pitfall|mistake|misconception)\b/i.test(sent)) {
             continue;
         }
         const markerMatch = sent.match(/\b(?:common\s+(?:trap|mistake|pitfall|misconception)|watch\s+out\s+for|(?:trap|pitfall|misconception|distractor)\s*:)\s*(.{8,180})/i);
@@ -235,7 +237,7 @@ function normalizeWebTrapInput(raw) {
         date: String(t.date || '').slice(0, 10),
         syllabusNodes: Array.isArray(t.syllabusNodes) ? t.syllabusNodes.map(String) : [],
         linkedConcepts: tokens,
-        occurrences: Math.max(1, Number(t.occurrences || 1) || 1),
+        occurrences: Number.isFinite(Number(t.occurrences)) && Number(t.occurrences) > 0 ? Math.max(1, Math.trunc(Number(t.occurrences))) : 1,
     };
 }
 function finalizeDualHypergraph(version, conceptMap, errorInstanceMap, webTrapMap) {
@@ -341,7 +343,7 @@ function mergeRowsIntoMaps(conceptMap, errorInstanceMap, webTrapMap, rows, rawWe
         const conf = normalizeConfidenceLevel(row.conf || row.confidence);
         const action = String(row.action || '').trim();
         const key = `${slugify(subject)}:${normalizedTopic}:${slugify(String(errorType))}`;
-        const inc = Math.max(1, Number(row.count) || 1);
+        const inc = Number.isFinite(Number(row.count)) && Number(row.count) > 0 ? Math.max(1, Math.trunc(Number(row.count))) : 1;
         const tokens = extractTokens(`${subject} ${topic}`);
         const prev = errorInstanceMap.get(key);
         if (prev) {
@@ -445,12 +447,14 @@ export function mergeDualHypergraphDelta(base, delta = []) {
         rawWebTraps = Array.isArray(delta.webTraps) ? delta.webTraps : [];
     }
     mergeRowsIntoMaps(conceptMap, errorInstanceMap, webTrapMap, rows, rawWebTraps);
-    return finalizeDualHypergraph((base?.version || 0) + 1, conceptMap, errorInstanceMap, webTrapMap);
+    const baseVer = Number.isFinite(Number(base?.version)) && Number(base?.version) >= 0 ? Math.trunc(Number(base?.version)) : 0;
+    return finalizeDualHypergraph(baseVer + 1, conceptMap, errorInstanceMap, webTrapMap);
 }
 export function lookupUnitMisconceptions(index, query = {}) {
     if (!index)
         return null;
-    const limit = Math.max(1, Number(query.limit) || 6);
+    const rawLim = Number(query.limit);
+    const limit = Number.isFinite(rawLim) && rawLim > 0 ? Math.max(1, Math.min(200, Math.trunc(rawLim))) : 6;
     const qSubj = query.subject ? normalizeSubject(query.subject) : '';
     const qTokens = extractTokens(`${query.topic || ''} ${query.title || ''} ${query.topicKey || ''} ${query.unitKey || ''} ${(query.keywords || []).join(' ')} ${query.text || ''}`);
     const qTokenSet = new Set(qTokens);

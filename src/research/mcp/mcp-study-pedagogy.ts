@@ -411,7 +411,9 @@ export function buildPedagogyPlan(input: {
       ) || `Master ${input.topic} using locked symbol notation.`,
     prereqOrder: concepts.map(c => c.id),
     antiAnswerLeakGuard: true,
-    ledgerVersion: Math.max(1, Math.trunc(Number(input.ledgerVersion || 1))),
+    ledgerVersion: Number.isFinite(Number(input.ledgerVersion)) && Number(input.ledgerVersion) >= 1
+      ? Math.trunc(Number(input.ledgerVersion))
+      : 1,
     notationRule: symbolPreview
       ? `Locked notation across all views: ${symbolPreview}.`
       : `Locked notation across all views for ${input.topic}.`,
@@ -520,6 +522,8 @@ export function checkSymbolLedgerConsistency(input: {
       if (s.color && s.color.toLowerCase() !== matched.colorHex.toLowerCase()) {
         pushIssue('series_color_drift', 'warning', `series:${s.id}`, `Chart series "${s.label}" color ${s.color} differs from ledger token ${matched.colorHex}.`);
       }
+    } else {
+      pushIssue('unregistered_concept_symbol', 'warning', `series:${s.id}`, `Chart series "${s.label}" is not bound to a registered Symbol Ledger token.`);
     }
   }
   for (const st of Array.isArray(input.steps) ? input.steps : []) {
@@ -554,7 +558,7 @@ export function detectMisconceptionTag(input: {
   const prompt = cleanPedStr(input.prompt || '', 260).toLowerCase();
 
   if (
-    /no net change|cancel|returns? to 100|exact same value|unchanged|(?<!\d)0%/.test(label)
+    /no\s+(?:net\s+)?change|koi\s+(?:change|badlav|fark)\s+nahi|cancel|returns? to 100|exact same value|unchanged|(?<!\d)0%/.test(label)
   ) {
     return 'additive_cancellation_fallacy';
   }
@@ -628,7 +632,8 @@ export function scrubAnswerLeak(
       const reChoice = new RegExp(`\\b(?:choice|correct\\s+(?:answer|choice)|answer(?:\\s+is|\\s*:)|pick(?:ing)?)\\s+["']?${escapedId}["']?(?!['’]s)\\b`, 'gi');
       out = out.replace(reChoice, 'the target choice');
     }
-    const correctOpt = question.options.find(
+    const safeOptions = Array.isArray(question.options) ? question.options : [];
+    const correctOpt = safeOptions.find(
       o => o.id.toLowerCase() === question.correctOptionId.toLowerCase()
     );
     if (correctOpt) {
@@ -644,12 +649,13 @@ export function scrubAnswerLeak(
         const isPureAnswerInt = /^(?:₹|rs\.?\s*|\$)?\s*-?\d+(?:\.\d+)?\s*(?:%|pp|l)?$/i.test(normLabel);
         const isGenericTinyInt = !isPureAnswerInt && /^\d{1,2}$/.test(tok);
         if (isGenericTinyInt || (tok.length < 2 && !isPureAnswerInt)) continue;
-        // Also strip comma-less variant (e.g. 4,320 -> 4320)
+        // Also strip comma-less variant (e.g. 4,320 -> 4320) and flexible whitespace before %/pp/L
         const variants = new Set<string>([tok, tok.replace(/,/g, '')]);
         for (const v of variants) {
           if (v.length >= 2 || isPureAnswerInt) {
+            const flexPat = escapeRegExp(v).replace(/\\?\s*(%|pp|L)$/i, '\\s*$1');
             out = out.replace(
-              new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(v)}(?![A-Za-z0-9])`, 'gi'),
+              new RegExp(`(?<![A-Za-z0-9])${flexPat}(?![A-Za-z0-9])`, 'gi'),
               '[ ? ]'
             );
           }

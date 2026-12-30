@@ -211,6 +211,49 @@ test('web-search-mcp: Gemini grounding & SERP normalizers extract [W#] hits, fil
   assert.equal(filtered.length, 1);
   assert.equal(filtered[0].citeKey, 'W1');
 
+  const geminiStepsOut = extractGeminiInteractionSearchResult({
+    steps: [
+      { type: 'google_search_call', arguments: { queries: ['RBI repo rate 2026'] } },
+      {
+        type: 'google_search_result',
+        result: [
+          { title: 'RBI Monetary Policy', url: 'https://www.rbi.org.in/policy', snippet: 'Official MPC update' },
+        ],
+      },
+      { type: 'thought', summary: 'checking rate' },
+      {
+        type: 'model_output',
+        content: [
+          {
+            type: 'text',
+            text: 'RBI policy update cited from official release.',
+            annotations: [
+              {
+                type: 'url_citation',
+                url: 'https://www.rbi.org.in/press-release',
+                title: 'RBI Press Release',
+                start_index: 0,
+                end_index: 25,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    output_text: 'Fallback text should not override model_output.',
+  });
+  assert.equal(geminiStepsOut.searchQueries[0], 'RBI repo rate 2026');
+  assert.equal(geminiStepsOut.answerSummary, 'RBI policy update cited from official release.');
+  assert.equal(geminiStepsOut.hits.length, 2);
+  assert.equal(geminiStepsOut.hits[0].url, 'https://www.rbi.org.in/policy');
+  assert.equal(geminiStepsOut.hits[1].url, 'https://www.rbi.org.in/press-release');
+
+  const geminiOutputTextOnly = extractGeminiInteractionSearchResult({
+    steps: [{ type: 'thought', summary: 'done' }],
+    output_text: '{"keep_ids":["c1"],"drop_ids":["c2"]}',
+  });
+  assert.equal(geminiOutputTextOnly.answerSummary, '{"keep_ids":["c1"],"drop_ids":["c2"]}');
+
   const tavily = normalizeSerpSearchHits('tavily', {
     answer: 'Tavily summary',
     results: [

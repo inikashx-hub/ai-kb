@@ -1,0 +1,518 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 19,
+  "gate": "gate1",
+  "generatedAt": "2026-12-30T03:33:58.949Z",
+  "modelId": "gemini-3.5-flash-lite",
+  "thinkingLevel": "minimal",
+  "store": false,
+  "timeoutMs": 25000,
+  "moduleLoc": {
+    "src/research/studio/playground-core.ts": 1199,
+    "src/research/studio/playground-mcp-web.ts": 967,
+    "src/research/studio/playground-patch.ts": 985,
+    "src/research/studio/playground-dimsteer.ts": 439,
+    "src/research/studio/playground-drive-bridge.ts": 786,
+    "src/research/studio/playground-retire.ts": 266,
+    "src/research/mcp/mcp-study-pedagogy.ts": 887,
+    "src/research/mcp/mcp-study-malleable.ts": 497,
+    "src/research/data/search/curriculum.ts": 471,
+    "src/research/data/search/knowledge-tracing.ts": 1405
+  },
+  "totalWcLoc": 7902,
+  "deterministicSummary": {
+    "passed": 0,
+    "total": 18,
+    "failed": 18
+  },
+  "checks": [
+    {
+      "id": "chk-core-schema-enum",
+      "module": "playground-core",
+      "bugId": "P19-B01",
+      "severity": "P1",
+      "passed": false,
+      "detail": "schemaValid=true, issues=0"
+    },
+    {
+      "id": "chk-core-export-syntax",
+      "module": "playground-core",
+      "bugId": "P19-B02",
+      "severity": "P1",
+      "passed": false,
+      "detail": "curlSafe=false, pyValid=false"
+    },
+    {
+      "id": "chk-core-citeguard-pct-no-literal",
+      "module": "playground-core",
+      "bugId": "P19-B03",
+      "severity": "P1",
+      "passed": false,
+      "detail": "sentenceStatus=grounded, action=accept"
+    },
+    {
+      "id": "chk-core-traj-nan-and-empty-cache",
+      "module": "playground-core",
+      "bugId": "P19-B04",
+      "severity": "P1",
+      "passed": false,
+      "detail": "trajClean=false, cacheSafeToReuse=true"
+    },
+    {
+      "id": "chk-core-sted-unicode",
+      "module": "playground-core",
+      "bugId": "P19-B05",
+      "severity": "P2",
+      "passed": false,
+      "detail": "score=1, kind=type_equivalent"
+    },
+    {
+      "id": "chk-mcpweb-bidi-nonfinite",
+      "module": "playground-mcp-web",
+      "bugId": "P19-B06",
+      "severity": "P1",
+      "passed": false,
+      "detail": "human=Infinity, agent=NaN, accepted=0, rev=0"
+    },
+    {
+      "id": "chk-mcpweb-bidi-injection",
+      "module": "playground-mcp-web",
+      "bugId": "P19-B07",
+      "severity": "P1",
+      "passed": false,
+      "detail": "noUnclosedBreak=false, noHtmlComment=false"
+    },
+    {
+      "id": "chk-mcpweb-tokens-nonfinite",
+      "module": "playground-mcp-web",
+      "bugId": "P19-B08",
+      "severity": "P1",
+      "passed": false,
+      "detail": "attachedTokensEst=null"
+    },
+    {
+      "id": "chk-patch-nan-revision",
+      "module": "playground-patch",
+      "bugId": "P19-B09",
+      "severity": "P1",
+      "passed": false,
+      "detail": "conflicts=0, replayError=false"
+    },
+    {
+      "id": "chk-patch-replace-dash",
+      "module": "playground-patch",
+      "bugId": "P19-B10",
+      "severity": "P1",
+      "passed": false,
+      "detail": "ok=true, evidenceIds=[\"a\",\"b\"]"
+    },
+    {
+      "id": "chk-dimsteer-unclosed-block",
+      "module": "playground-dimsteer",
+      "bugId": "P19-B11",
+      "severity": "P1",
+      "passed": false,
+      "detail": "strippedHasTag=true, openTagCount=2"
+    },
+    {
+      "id": "chk-drive-replay-hijack-and-jsurl",
+      "module": "playground-drive-bridge",
+      "bugId": "P19-B12",
+      "severity": "P0",
+      "passed": false,
+      "detail": "replayMeta={\"evil\":true}, hasJsUrl=true"
+    },
+    {
+      "id": "chk-drive-legacy-ops-and-marker",
+      "module": "playground-drive-bridge",
+      "bugId": "P19-B13",
+      "severity": "P1",
+      "passed": false,
+      "detail": "legacyPatchOk=false, err=Op #1: Disallowed or unsafe path \"/title\"., markerState=triggered"
+    },
+    {
+      "id": "chk-retire-nan-and-missing-ids",
+      "module": "playground-retire",
+      "bugId": "P19-B14",
+      "severity": "P1",
+      "passed": false,
+      "detail": "threwOnMissing=true, outputChars=NaN, firstTokenMs=NaN"
+    },
+    {
+      "id": "chk-pedagogy-series-nan-hinglish-scrub",
+      "module": "mcp-study-pedagogy",
+      "bugId": "P19-B15",
+      "severity": "P1",
+      "passed": false,
+      "detail": "seriesFlagged=false (ok=true), ledgerVersion=1, tag=premature_guess_without_hint, scrubbed=\"Expect a 4 % drop overall.\""
+    },
+    {
+      "id": "chk-malleable-roundtrip-length",
+      "module": "mcp-study-malleable",
+      "bugId": "P19-B16",
+      "severity": "P1",
+      "passed": false,
+      "detail": "origLen=476, rigLen=479, backLen=352"
+    },
+    {
+      "id": "chk-curriculum-mask-negation-stage",
+      "module": "curriculum",
+      "bugId": "P19-B17",
+      "severity": "P1",
+      "passed": false,
+      "detail": "infMask=Infinity, negExams=[\"sbi-po\",\"upsc\"], stageMatch=true"
+    },
+    {
+      "id": "chk-kt-hinglish-negation-inf",
+      "module": "knowledge-tracing",
+      "bugId": "P19-B18",
+      "severity": "P1",
+      "passed": false,
+      "detail": "hinglishFactor=1.41 (quant::data-interpretation), ratioExcluded=false, infClean=false (tracked=Infinity)"
+    }
+  ],
+  "bugs": [
+    {
+      "id": "P19-B01",
+      "module": "playground-core",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "schemaValid=true, issues=0"
+    },
+    {
+      "id": "P19-B02",
+      "module": "playground-core",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "curlSafe=false, pyValid=false"
+    },
+    {
+      "id": "P19-B03",
+      "module": "playground-core",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "sentenceStatus=grounded, action=accept"
+    },
+    {
+      "id": "P19-B04",
+      "module": "playground-core",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "trajClean=false, cacheSafeToReuse=true"
+    },
+    {
+      "id": "P19-B05",
+      "module": "playground-core",
+      "severity": "P2",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "score=1, kind=type_equivalent"
+    },
+    {
+      "id": "P19-B06",
+      "module": "playground-mcp-web",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "human=Infinity, agent=NaN, accepted=0, rev=0"
+    },
+    {
+      "id": "P19-B07",
+      "module": "playground-mcp-web",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "noUnclosedBreak=false, noHtmlComment=false"
+    },
+    {
+      "id": "P19-B08",
+      "module": "playground-mcp-web",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "attachedTokensEst=null"
+    },
+    {
+      "id": "P19-B09",
+      "module": "playground-patch",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "conflicts=0, replayError=false"
+    },
+    {
+      "id": "P19-B10",
+      "module": "playground-patch",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "ok=true, evidenceIds=[\"a\",\"b\"]"
+    },
+    {
+      "id": "P19-B11",
+      "module": "playground-dimsteer",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "strippedHasTag=true, openTagCount=2"
+    },
+    {
+      "id": "P19-B12",
+      "module": "playground-drive-bridge",
+      "severity": "P0",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "replayMeta={\"evil\":true}, hasJsUrl=true"
+    },
+    {
+      "id": "P19-B13",
+      "module": "playground-drive-bridge",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "legacyPatchOk=false, err=Op #1: Disallowed or unsafe path \"/title\"., markerState=triggered"
+    },
+    {
+      "id": "P19-B14",
+      "module": "playground-retire",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "threwOnMissing=true, outputChars=NaN, firstTokenMs=NaN"
+    },
+    {
+      "id": "P19-B15",
+      "module": "mcp-study-pedagogy",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "seriesFlagged=false (ok=true), ledgerVersion=1, tag=premature_guess_without_hint, scrubbed=\"Expect a 4 % drop overall.\""
+    },
+    {
+      "id": "P19-B16",
+      "module": "mcp-study-malleable",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "origLen=476, rigLen=479, backLen=352"
+    },
+    {
+      "id": "P19-B17",
+      "module": "curriculum",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "infMask=Infinity, negExams=[\"sbi-po\",\"upsc\"], stageMatch=true"
+    },
+    {
+      "id": "P19-B18",
+      "module": "knowledge-tracing",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "hinglishFactor=1.41 (quant::data-interpretation), ratioExcluded=false, infClean=false (tracked=Infinity)"
+    }
+  ],
+  "liveSummary": {
+    "capability": "filterContextConformal vs raw-all-chunks RAG baseline",
+    "totalCalls": 12,
+    "okPairs": 6,
+    "failedCalls": 0,
+    "failureRatePct": 0,
+    "status": "OK",
+    "moduleAccurate": 4,
+    "baselineAccurate": 5,
+    "moduleTokensTotal": 1176,
+    "baselineTokensTotal": 2376,
+    "tokenSavingPct": 50.5,
+    "moduleLatencyP50Ms": 3007,
+    "baselineLatencyP50Ms": 837,
+    "totalCostUsd": 0.000429
+  },
+  "livePairs": [
+    {
+      "id": "p19-rag-01",
+      "category": "english_grammar",
+      "isBaselineBreaker": false,
+      "module": {
+        "status": "OK",
+        "tokens": 192,
+        "costUsd": 0.000026,
+        "latencyMs": 4726,
+        "payloadBytes": 637,
+        "retainedChunks": 2,
+        "expectedHits": 1,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": false
+      },
+      "baseline": {
+        "status": "OK",
+        "tokens": 427,
+        "costUsd": 0.000053,
+        "latencyMs": 864,
+        "payloadBytes": 1428,
+        "retainedChunks": 6,
+        "expectedHits": 2,
+        "expectedTotal": 3,
+        "forbiddenHits": 1,
+        "accurate": false
+      },
+      "tokenSavingPct": 55
+    },
+    {
+      "id": "p19-rag-02",
+      "category": "ga_monetary_policy",
+      "isBaselineBreaker": true,
+      "module": {
+        "status": "OK",
+        "tokens": 187,
+        "costUsd": 0.000032,
+        "latencyMs": 6493,
+        "payloadBytes": 491,
+        "retainedChunks": 1,
+        "expectedHits": 2,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": true
+      },
+      "baseline": {
+        "status": "OK",
+        "tokens": 458,
+        "costUsd": 0.000049,
+        "latencyMs": 832,
+        "payloadBytes": 1397,
+        "retainedChunks": 6,
+        "expectedHits": 2,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": true
+      },
+      "tokenSavingPct": 59.2
+    },
+    {
+      "id": "p19-rag-03",
+      "category": "quant_ds_edge",
+      "isBaselineBreaker": true,
+      "module": {
+        "status": "OK",
+        "tokens": 98,
+        "costUsd": 0.00001,
+        "latencyMs": 840,
+        "payloadBytes": 407,
+        "retainedChunks": 1,
+        "expectedHits": 1,
+        "expectedTotal": 2,
+        "forbiddenHits": 0,
+        "accurate": false
+      },
+      "baseline": {
+        "status": "OK",
+        "tokens": 371,
+        "costUsd": 0.000032,
+        "latencyMs": 521,
+        "payloadBytes": 1416,
+        "retainedChunks": 6,
+        "expectedHits": 2,
+        "expectedTotal": 2,
+        "forbiddenHits": 0,
+        "accurate": true
+      },
+      "tokenSavingPct": 73.6
+    },
+    {
+      "id": "p19-rag-04",
+      "category": "quant_successive_pct",
+      "isBaselineBreaker": true,
+      "module": {
+        "status": "OK",
+        "tokens": 218,
+        "costUsd": 0.000028,
+        "latencyMs": 796,
+        "payloadBytes": 530,
+        "retainedChunks": 2,
+        "expectedHits": 2,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": true
+      },
+      "baseline": {
+        "status": "OK",
+        "tokens": 389,
+        "costUsd": 0.000041,
+        "latencyMs": 4581,
+        "payloadBytes": 1231,
+        "retainedChunks": 6,
+        "expectedHits": 3,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": true
+      },
+      "tokenSavingPct": 44
+    },
+    {
+      "id": "p19-rag-05",
+      "category": "ga_stale_vs_revised",
+      "isBaselineBreaker": true,
+      "module": {
+        "status": "OK",
+        "tokens": 299,
+        "costUsd": 0.000045,
+        "latencyMs": 1287,
+        "payloadBytes": 765,
+        "retainedChunks": 3,
+        "expectedHits": 3,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": true
+      },
+      "baseline": {
+        "status": "OK",
+        "tokens": 407,
+        "costUsd": 0.000051,
+        "latencyMs": 841,
+        "payloadBytes": 1253,
+        "retainedChunks": 6,
+        "expectedHits": 3,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": true
+      },
+      "tokenSavingPct": 26.5
+    },
+    {
+      "id": "p19-rag-06",
+      "category": "reasoning_puzzles",
+      "isBaselineBreaker": false,
+      "module": {
+        "status": "OK",
+        "tokens": 182,
+        "costUsd": 0.000027,
+        "latencyMs": 5006,
+        "payloadBytes": 549,
+        "retainedChunks": 2,
+        "expectedHits": 2,
+        "expectedTotal": 2,
+        "forbiddenHits": 0,
+        "accurate": true
+      },
+      "baseline": {
+        "status": "OK",
+        "tokens": 324,
+        "costUsd": 0.000035,
+        "latencyMs": 564,
+        "payloadBytes": 1102,
+        "retainedChunks": 6,
+        "expectedHits": 2,
+        "expectedTotal": 2,
+        "forbiddenHits": 0,
+        "accurate": true
+      },
+      "tokenSavingPct": 43.8
+    }
+  ]
+}

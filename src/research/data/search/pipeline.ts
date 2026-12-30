@@ -14,6 +14,7 @@ import {
   extractLexicalSubClauses,
   normalizeCommaNumsJs,
   prepItemBm25,
+  stripNegatedClausesForLexical,
   tokenizeQuery,
 } from "./lexical.js";
 import {
@@ -274,7 +275,9 @@ async function _runHybridSearchPipelineInner(
   const sessions = Array.isArray(boot.sessions) ? boot.sessions : (catalog.sessions || []);
 
   const qLow = normalizeCommaNumsJs((qAnchor || query).toLowerCase());
-  const qTokObj = tokenizeQuery(tokenizeText.toLowerCase());
+  const posLexQuery = stripNegatedClausesForLexical(qAnchor || query);
+  const posTokenizeText = stripNegatedClausesForLexical(tokenizeText);
+  const qTokObj = tokenizeQuery(posTokenizeText.toLowerCase());
   const tokens = qTokObj.allTokens;
   const sessLexByTopic = params.sessLexByTopic || computeSessionLexicalScores(sessions, qTokObj);
 
@@ -804,7 +807,7 @@ async function _runHybridSearchPipelineInner(
     const itemRecords: any[] = [];
     stage2AvgDocLen = avgDocLen;
     stage2IdfMap = idfMap;
-    const qSubClauses = extractLexicalSubClauses(qLow);
+    const qSubClauses = extractLexicalSubClauses(normalizeCommaNumsJs(posLexQuery.toLowerCase()));
     batchEntries = rawItems.map(({ it, idx, vecSlot, vecsPath, vecData, decodedVecs, liveVec, viaGraph, graphReason, viaBridge, bridgeReason, bridgeTokens, flixRes, flixIdx, flixLexHit }) => {
       let bm: any;
       if (flixRes && !flixLexHit && tokens.length > 0) {

@@ -1,0 +1,80 @@
+{
+  "schema": "aikb-search-url-context-audit-supplement-v1",
+  "generatedAt": "2026-12-30T04:10:26.000Z",
+  "baselineReport": "benchmarks/search-url-context-audit-report.json",
+  "baselinePayloadSha256": "6f8ebeb23f5d2d95",
+  "purpose": "Isolate and verify live surprises observed in the initial audit run without overwriting the baseline JSON artifact.",
+  "probes": {
+    "embeddingBatchContract": {
+      "model": "gemini-embedding-2",
+      "dim": 256,
+      "stringArrayInputCount": 6,
+      "stringArrayReturnedVectors": 1,
+      "twoStringArrayReturnedVectors": 1,
+      "twoContentArrayReturnedVectors": 2,
+      "parallelSingleReturnedVectors": [1, 1],
+      "sixContentArrayCounts": { "queries": 6, "docsWrongPrefix": 6, "docsProperPrefix": 6 },
+      "sixContentArrayLatencyMs": { "queries": 751.4, "docsWrongPrefix": 884.2, "docsProperPrefix": 691.0 },
+      "rootCause": "gemini-embedding-2 treats contents: string[] as a single multimodal content with multiple parts, returning 1 fused vector. Production code at src/server/services/ai-runtime.ts:264 and src/server/routes/search-pack.ts:113 uses string[]."
+    },
+    "asymmetricPrefixBenchmarkFixedContentArray": {
+      "queries": 6,
+      "corpusSize": 6,
+      "status": "INCONCLUSIVE_SATURATED_ON_TOP1",
+      "wrongQueryPrefixOnDocs": {
+        "top1": 1.0,
+        "mrr": 1.0,
+        "meanMargin": 0.2294,
+        "rows": [
+          { "id": "q1_psl_en", "rank": 1, "margin": 0.2112, "goldSim": 0.8863, "topNegSim": 0.6751 },
+          { "id": "q2_crr_hi", "rank": 1, "margin": 0.207, "goldSim": 0.8732, "topNegSim": 0.6662 },
+          { "id": "q3_ci_en", "rank": 1, "margin": 0.2247, "goldSim": 0.8248, "topNegSim": 0.6001 },
+          { "id": "q4_di_hi", "rank": 1, "margin": 0.0933, "goldSim": 0.7757, "topNegSim": 0.6825 },
+          { "id": "q5_adj_en", "rank": 1, "margin": 0.3523, "goldSim": 0.8944, "topNegSim": 0.5421 },
+          { "id": "q6_mcp_en", "rank": 1, "margin": 0.2881, "goldSim": 0.8373, "topNegSim": 0.5492 }
+        ]
+      },
+      "properDocPrefixOnDocs": {
+        "top1": 1.0,
+        "mrr": 1.0,
+        "meanMargin": 0.2228,
+        "rows": [
+          { "id": "q1_psl_en", "rank": 1, "margin": 0.2179, "goldSim": 0.8234, "topNegSim": 0.6055 },
+          { "id": "q2_crr_hi", "rank": 1, "margin": 0.2117, "goldSim": 0.8268, "topNegSim": 0.6151 },
+          { "id": "q3_ci_en", "rank": 1, "margin": 0.2345, "goldSim": 0.8188, "topNegSim": 0.5843 },
+          { "id": "q4_di_hi", "rank": 1, "margin": 0.1206, "goldSim": 0.7742, "topNegSim": 0.6537 },
+          { "id": "q5_adj_en", "rank": 1, "margin": 0.3191, "goldSim": 0.8476, "topNegSim": 0.5286 },
+          { "id": "q6_mcp_en", "rank": 1, "margin": 0.2329, "goldSim": 0.7614, "topNegSim": 0.5285 }
+        ]
+      }
+    },
+    "modelAndToolIsolationProbes": [
+      { "label": "flash-lite_url_context_arxiv", "model": "gemini-3.5-flash-lite", "api": "interactions.create", "tools": ["url_context"], "ok": true, "latencyMs": 1594, "hasSteps": true, "hasOutputs": false, "stepTypes": ["url_context_call", "url_context_result", "thought", "model_output"], "outputTextLen": 338, "totalTokens": 1715, "toolUseTokens": 1595 },
+      { "label": "flash-lite_url_context_wiki_rbi", "model": "gemini-3.5-flash-lite", "api": "interactions.create", "tools": ["url_context"], "thinkingLevel": "minimal", "ok": true, "latencyMs": 8186, "hasSteps": true, "hasOutputs": false, "stepTypes": ["url_context_call", "url_context_result", "thought", "model_output"], "outputTextLen": 281, "totalTokens": 1167, "toolUseTokens": 1036 },
+      { "label": "flash-lite_url_context_mcp_io", "model": "gemini-3.5-flash-lite", "api": "interactions.create", "tools": ["url_context"], "thinkingLevel": "minimal", "ok": true, "latencyMs": 2012.2, "hasSteps": true, "hasOutputs": false, "stepTypes": ["url_context_call", "url_context_result", "thought", "model_output"], "outputTextLen": 859, "totalTokens": 1386, "toolUseTokens": 1134, "hasMCP": true },
+      { "label": "hydrogen_plain_no_tools", "model": "gemini-4-hydrogen", "api": "interactions.create", "tools": [], "ok": true, "latencyMs": 2019, "hasSteps": true, "hasOutputs": false, "stepTypes": ["thought", "model_output"], "outputTextLen": 2, "totalTokens": 61 },
+      { "label": "helium_plain_no_tools", "model": "gemini-helium", "api": "interactions.create", "tools": [], "thinkingLevel": "low", "ok": false, "latencyMs": 20001, "error": "TIMEOUT_20000ms" },
+      { "label": "hydrogen_url_context_low", "model": "gemini-4-hydrogen", "api": "interactions.create", "tools": ["url_context"], "thinkingLevel": "low", "ok": false, "latencyMs": 25006, "error": "TIMEOUT_25000ms" },
+      { "label": "hydrogen_google_search_low", "model": "gemini-4-hydrogen", "api": "interactions.create", "tools": ["google_search"], "thinkingLevel": "low", "ok": false, "latencyMs": 25002, "error": "TIMEOUT_25000ms" },
+      { "label": "flash-lite_google_search", "model": "gemini-3.5-flash-lite", "api": "interactions.create", "tools": ["google_search"], "ok": false, "latencyMs": 30006, "error": "TIMEOUT_30000ms" },
+      { "label": "flash-lite_combo_gs_plus_urlctx", "model": "gemini-3.5-flash-lite", "api": "interactions.create", "tools": ["google_search", "url_context"], "thinkingLevel": "minimal", "ok": false, "latencyMs": 25002, "error": "TIMEOUT_25000ms" },
+      { "label": "flash-lite_generateContent_googleSearch", "model": "gemini-3.5-flash-lite", "api": "models.generateContent", "tools": ["googleSearch"], "ok": false, "statusCode": 429, "latencyMs": 153, "error": "You exceeded your current quota, please check your plan and billing details." }
+    ],
+    "clauseDecompositionCheck": {
+      "kb_02_hinglish": {
+        "input": "percentage base shift error kaise avoid kare DI mein",
+        "clauses": ["percentage base shift error kaise avoid kare DI mein", "percentage base shift error kaise", "kare DI mein"],
+        "signs": [1, 1, -1],
+        "hasNegation": true,
+        "defect": "The verb 'avoid' in a study-help question triggers a false negative clause that negates 'kare DI mein'."
+      },
+      "kb_03_negation": {
+        "input": "banking current affairs without sports news",
+        "clauses": ["banking current affairs without sports news", "banking current affairs", "sports news"],
+        "signs": [1, 1, -1],
+        "hasNegation": true,
+        "observedSearchDefect": "Despite hasNegation=true, Part 26/35 Sports & Championships remained rank #3 in both lexOnly and liveHybrid."
+      }
+    }
+  }
+}

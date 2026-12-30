@@ -23,14 +23,19 @@ export function computeContentAddressedArtifactId({ workspaceId = 'default', too
     const key = computeContentHashKey(toolName, `${workspaceId}\n${payloadText}`);
     return `art_${key.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 56)}`;
 }
-function canonicalJson(val) {
+function canonicalJson(val, seen = new WeakSet()) {
+    if (val === undefined)
+        return 'null';
     if (val === null || typeof val !== 'object')
         return JSON.stringify(val);
+    if (seen.has(val))
+        return '"[Circular]"';
+    seen.add(val);
     if (Array.isArray(val))
-        return `[${val.map(canonicalJson).join(',')}]`;
+        return `[${val.map(v => canonicalJson(v, seen)).join(',')}]`;
     const rec = val;
     const keys = Object.keys(rec).sort();
-    return `{${keys.map(k => `${JSON.stringify(k)}:${canonicalJson(rec[k])}`).join(',')}}`;
+    return `{${keys.map(k => `${JSON.stringify(k)}:${canonicalJson(rec[k], seen)}`).join(',')}}`;
 }
 export function computeSummaryThunkKey({ previousSummary = '', middleTurns = [], model = '', compactorModel = '', } = {}) {
     const activeModel = compactorModel || model || '';
@@ -63,26 +68,28 @@ export function createPersistentThunkPool({ onQuotaCharge = null, maxEntries = 2
     };
     return {
         async resolveOffload({ contentKey = '', byteWeight = 0, creditCost = 0, saveFn = null, } = {}) {
+            const safeBytes = Number.isFinite(Number(byteWeight)) && Number(byteWeight) > 0 ? Number(byteWeight) : 0;
+            const safeCharge = Number.isFinite(Number(creditCost)) && Number(creditCost) > 0 ? Number(creditCost) : 0;
             const key = String(contentKey || '').trim();
             if (key && offloadCache.has(key)) {
                 offloadHits += 1;
-                bytesSaved += Math.max(0, Number(byteWeight) || 0);
+                bytesSaved += safeBytes;
                 return { hit: true, value: offloadCache.get(key) };
             }
             if (key && inflightOffload.has(key)) {
                 const val = await inflightOffload.get(key);
                 offloadHits += 1;
-                bytesSaved += Math.max(0, Number(byteWeight) || 0);
+                bytesSaved += safeBytes;
                 return { hit: true, value: val };
             }
             offloadMisses += 1;
             const runPromise = (async () => {
                 const val = typeof saveFn === 'function' ? await saveFn() : { ok: true, contentKey: key };
-                if (Number(creditCost) > 0) {
+                if (safeCharge > 0) {
                     if (typeof onQuotaCharge === 'function') {
-                        await onQuotaCharge({ kind: 'offload', contentKey: key, creditCost: Number(creditCost), byteWeight });
+                        await onQuotaCharge({ kind: 'offload', contentKey: key, creditCost: safeCharge, byteWeight: safeBytes });
                     }
-                    creditsCharged += Number(creditCost);
+                    creditsCharged += safeCharge;
                 }
                 if (key) {
                     offloadCache.set(key, val);
@@ -102,10 +109,11 @@ export function createPersistentThunkPool({ onQuotaCharge = null, maxEntries = 2
             }
         },
         async resolveSummary({ summaryKey = '', creditCost = 1, byteWeight = 0, quotaSpec = null, computeFn = null, } = {}) {
+            const safeBytes = Number.isFinite(Number(byteWeight)) && Number(byteWeight) > 0 ? Number(byteWeight) : 0;
             const key = String(summaryKey || '').trim();
             if (key && summaryCache.has(key)) {
                 summaryHits += 1;
-                bytesSaved += Math.max(0, Number(byteWeight) || 0);
+                bytesSaved += safeBytes;
                 return {
                     hit: true,
                     creditCharged: 0,
@@ -115,7 +123,7 @@ export function createPersistentThunkPool({ onQuotaCharge = null, maxEntries = 2
             if (key && inflightSummary.has(key)) {
                 const val = await inflightSummary.get(key);
                 summaryHits += 1;
-                bytesSaved += Math.max(0, Number(byteWeight) || 0);
+                bytesSaved += safeBytes;
                 return {
                     hit: true,
                     creditCharged: 0,
@@ -123,12 +131,12 @@ export function createPersistentThunkPool({ onQuotaCharge = null, maxEntries = 2
                 };
             }
             summaryMisses += 1;
-            const charge = Number(creditCost) || 0;
+            const charge = Number.isFinite(Number(creditCost)) && Number(creditCost) > 0 ? Number(creditCost) : 0;
             const runPromise = (async () => {
                 const val = typeof computeFn === 'function' ? await computeFn() : null;
                 if (charge > 0) {
                     if (typeof onQuotaCharge === 'function') {
-                        await onQuotaCharge({ kind: 'compaction_summary', summaryKey: key, creditCost: charge, byteWeight, quotaSpec });
+                        await onQuotaCharge({ kind: 'compaction_summary', summaryKey: key, creditCost: charge, byteWeight: safeBytes, quotaSpec });
                     }
                     creditsCharged += charge;
                 }

@@ -1,0 +1,554 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 20,
+  "gate": "gate1",
+  "generatedAt": "2026-12-30T03:48:22.873Z",
+  "modelId": "gemini-3.5-flash-lite",
+  "thinkingLevel": "minimal",
+  "store": false,
+  "timeoutMs": 25000,
+  "moduleLoc": {
+    "src/research/data/aerosketch.ts": 530,
+    "src/research/data/cav-skiplist.ts": 672,
+    "src/research/data/permart-contree.ts": 368,
+    "src/research/data/persistent-thunk.ts": 217,
+    "src/research/data/qbat.ts": 1296,
+    "src/research/data/tiger-graph.ts": 518,
+    "src/research/data/transient-seq.ts": 316,
+    "src/research/data/search/hierarchy.ts": 196,
+    "src/research/data/search/hipporag-ppr.ts": 580,
+    "src/research/data/search/misconception-hypergraph.ts": 709
+  },
+  "totalWcLoc": 5402,
+  "deterministicSummary": {
+    "passed": 0,
+    "total": 18,
+    "failed": 18
+  },
+  "checks": [
+    {
+      "id": "chk-aero-obs-nan-cap",
+      "module": "aerosketch",
+      "bugId": "P20-B01",
+      "severity": "P1",
+      "passed": false,
+      "detail": "quotaPressure=0"
+    },
+    {
+      "id": "chk-aero-infinity-nan-bounds",
+      "module": "aerosketch",
+      "bugId": "P20-B02",
+      "severity": "P1",
+      "passed": false,
+      "detail": "totalSamples=Infinity, maxTsMs=Infinity, recent=0"
+    },
+    {
+      "id": "chk-cav-proof-payload-substitution",
+      "module": "cav-skiplist",
+      "bugId": "P20-B03",
+      "severity": "P0",
+      "passed": false,
+      "detail": "appliedCount=1, rejected=0, reasons="
+    },
+    {
+      "id": "chk-cav-unauth-delete-wipe",
+      "module": "cav-skiplist",
+      "bugId": "P20-B04",
+      "severity": "P0",
+      "passed": false,
+      "detail": "appliedCount=1, rejected=0"
+    },
+    {
+      "id": "chk-cav-empty-sibling-and-ts",
+      "module": "cav-skiplist",
+      "bugId": "P20-B05",
+      "severity": "P1",
+      "passed": false,
+      "detail": "emptySiblingValid=true, validTs=false"
+    },
+    {
+      "id": "chk-permart-infinity-ts",
+      "module": "permart-contree",
+      "bugId": "P20-B06",
+      "severity": "P1",
+      "passed": false,
+      "detail": "threw=true, msg=Invalid time value"
+    },
+    {
+      "id": "chk-permart-proto-and-pin",
+      "module": "permart-contree",
+      "bugId": "P20-B07",
+      "severity": "P1",
+      "passed": false,
+      "detail": "protoOk=true, valAtPin=undefined"
+    },
+    {
+      "id": "chk-thunk-infinity-stats",
+      "module": "persistent-thunk",
+      "bugId": "P20-B08",
+      "severity": "P1",
+      "passed": false,
+      "detail": "creditsCharged=Infinity, bytesSaved=Infinity"
+    },
+    {
+      "id": "chk-thunk-circular-canonical",
+      "module": "persistent-thunk",
+      "bugId": "P20-B09",
+      "severity": "P1",
+      "passed": false,
+      "detail": "threw=true, keyLen=0"
+    },
+    {
+      "id": "chk-qbat-finite-guards",
+      "module": "qbat",
+      "bugId": "P20-B10",
+      "severity": "P1",
+      "passed": false,
+      "detail": "sampleCount=Infinity, predicateCount=Infinity, pred=NaN, allocPred=3"
+    },
+    {
+      "id": "chk-qbat-dp-cal-drift",
+      "module": "qbat",
+      "bugId": "P20-B11",
+      "severity": "P1",
+      "passed": false,
+      "detail": "dpThrew=false, calOk=false (Invalid typed array length: Infinity), driftEval=true, shift=4999"
+    },
+    {
+      "id": "chk-tiger-interval-nan",
+      "module": "tiger-graph",
+      "bugId": "P20-B12",
+      "severity": "P1",
+      "passed": false,
+      "detail": "nanOk=false, invOk=false, startMs=Infinity, endMs=Infinity"
+    },
+    {
+      "id": "chk-tiger-salience-and-tokens",
+      "module": "tiger-graph",
+      "bugId": "P20-B13",
+      "severity": "P1",
+      "passed": false,
+      "detail": "scoresFinite=true, matchedUpper=false, hits=n2:0.800,n1:0.600"
+    },
+    {
+      "id": "chk-tseq-deep-immut-bounds",
+      "module": "transient-seq",
+      "bugId": "P20-B14",
+      "severity": "P1",
+      "passed": false,
+      "detail": "stillImmutable=false, badIdxBlocked=false, snapSeqOk=false"
+    },
+    {
+      "id": "chk-hierarchy-proto-negation",
+      "module": "hierarchy",
+      "bugId": "P20-B15",
+      "severity": "P1",
+      "passed": false,
+      "detail": "safeProf=false, id=undefined, level=balanced"
+    },
+    {
+      "id": "chk-hippo-proto-keys",
+      "module": "hipporag-ppr",
+      "bugId": "P20-B16",
+      "severity": "P1",
+      "passed": false,
+      "detail": "threw=true, ok=false"
+    },
+    {
+      "id": "chk-hippo-infinity-weight-nan",
+      "module": "hipporag-ppr",
+      "bugId": "P20-B17",
+      "severity": "P1",
+      "passed": false,
+      "detail": "pprScore=NaN, itemScore=NaN"
+    },
+    {
+      "id": "chk-hypergraph-infinity-negation",
+      "module": "misconception-hypergraph",
+      "bugId": "P20-B18",
+      "severity": "P1",
+      "passed": false,
+      "detail": "totalMistakes=Infinity, mergedVersion=1, traps=1"
+    }
+  ],
+  "bugs": [
+    {
+      "id": "P20-B01",
+      "module": "aerosketch",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "quotaPressure=0"
+    },
+    {
+      "id": "P20-B02",
+      "module": "aerosketch",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "totalSamples=Infinity, maxTsMs=Infinity, recent=0"
+    },
+    {
+      "id": "P20-B03",
+      "module": "cav-skiplist",
+      "severity": "P0",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "appliedCount=1, rejected=0, reasons="
+    },
+    {
+      "id": "P20-B04",
+      "module": "cav-skiplist",
+      "severity": "P0",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "appliedCount=1, rejected=0"
+    },
+    {
+      "id": "P20-B05",
+      "module": "cav-skiplist",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "emptySiblingValid=true, validTs=false"
+    },
+    {
+      "id": "P20-B06",
+      "module": "permart-contree",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "threw=true, msg=Invalid time value"
+    },
+    {
+      "id": "P20-B07",
+      "module": "permart-contree",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "protoOk=true, valAtPin=undefined"
+    },
+    {
+      "id": "P20-B08",
+      "module": "persistent-thunk",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "creditsCharged=Infinity, bytesSaved=Infinity"
+    },
+    {
+      "id": "P20-B09",
+      "module": "persistent-thunk",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "threw=true, keyLen=0"
+    },
+    {
+      "id": "P20-B10",
+      "module": "qbat",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "sampleCount=Infinity, predicateCount=Infinity, pred=NaN, allocPred=3"
+    },
+    {
+      "id": "P20-B11",
+      "module": "qbat",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "dpThrew=false, calOk=false (Invalid typed array length: Infinity), driftEval=true, shift=4999"
+    },
+    {
+      "id": "P20-B12",
+      "module": "tiger-graph",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "nanOk=false, invOk=false, startMs=Infinity, endMs=Infinity"
+    },
+    {
+      "id": "P20-B13",
+      "module": "tiger-graph",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "scoresFinite=true, matchedUpper=false, hits=n2:0.800,n1:0.600"
+    },
+    {
+      "id": "P20-B14",
+      "module": "transient-seq",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "stillImmutable=false, badIdxBlocked=false, snapSeqOk=false"
+    },
+    {
+      "id": "P20-B15",
+      "module": "hierarchy",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "safeProf=false, id=undefined, level=balanced"
+    },
+    {
+      "id": "P20-B16",
+      "module": "hipporag-ppr",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "threw=true, ok=false"
+    },
+    {
+      "id": "P20-B17",
+      "module": "hipporag-ppr",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "pprScore=NaN, itemScore=NaN"
+    },
+    {
+      "id": "P20-B18",
+      "module": "misconception-hypergraph",
+      "severity": "P1",
+      "foundInGate": "gate1",
+      "status": "open",
+      "detail": "totalMistakes=Infinity, mergedVersion=1, traps=1"
+    }
+  ],
+  "liveSummary": {
+    "capability": "hipporag-ppr multi_hop top-2 vs lexical keyword+bigram top-2 baseline",
+    "totalCalls": 12,
+    "okPairs": 6,
+    "failedCalls": 0,
+    "failureRatePct": 0,
+    "status": "OK",
+    "moduleAccurate": 0,
+    "baselineAccurate": 3,
+    "moduleTokensTotal": 914,
+    "baselineTokensTotal": 1007,
+    "tokenSavingPct": 9.2,
+    "moduleLatencyP50Ms": 899,
+    "baselineLatencyP50Ms": 840,
+    "totalCostUsd": 0.000245
+  },
+  "livePairs": [
+    {
+      "id": "p20-mh-01",
+      "category": "monetary_policy_multihop",
+      "isBaselineBreaker": true,
+      "moduleSelectedIds": [
+        "p-repo-eblr",
+        "p-distract-repo"
+      ],
+      "baselineSelectedIds": [
+        "p-repo-eblr",
+        "p-distract-repo"
+      ],
+      "module": {
+        "status": "OK",
+        "tokens": 160,
+        "costUsd": 0.000017,
+        "latencyMs": 762,
+        "payloadBytes": 571,
+        "expectedHits": 0,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": false
+      },
+      "baseline": {
+        "status": "OK",
+        "tokens": 160,
+        "costUsd": 0.000017,
+        "latencyMs": 4215,
+        "payloadBytes": 571,
+        "expectedHits": 0,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": false
+      },
+      "tokenSavingPct": 0
+    },
+    {
+      "id": "p20-mh-02",
+      "category": "cbdc_payments_multihop",
+      "isBaselineBreaker": true,
+      "moduleSelectedIds": [
+        "p-upi-npci",
+        "p-distract-upi1"
+      ],
+      "baselineSelectedIds": [
+        "p-npci-cbdc",
+        "p-distract-upi2"
+      ],
+      "module": {
+        "status": "OK",
+        "tokens": 135,
+        "costUsd": 0.000015,
+        "latencyMs": 3477,
+        "payloadBytes": 505,
+        "expectedHits": 1,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": false
+      },
+      "baseline": {
+        "status": "OK",
+        "tokens": 185,
+        "costUsd": 0.000027,
+        "latencyMs": 795,
+        "payloadBytes": 533,
+        "expectedHits": 2,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": true
+      },
+      "tokenSavingPct": 27
+    },
+    {
+      "id": "p20-mh-03",
+      "category": "basel_capital_hinglish_multihop",
+      "isBaselineBreaker": true,
+      "moduleSelectedIds": [
+        "p-crr-ndtl",
+        "p-distract-myth"
+      ],
+      "baselineSelectedIds": [
+        "p-distract-ndtl",
+        "p-distract-myth"
+      ],
+      "module": {
+        "status": "OK",
+        "tokens": 152,
+        "costUsd": 0.000017,
+        "latencyMs": 781,
+        "payloadBytes": 497,
+        "expectedHits": 0,
+        "expectedTotal": 4,
+        "forbiddenHits": 0,
+        "accurate": false
+      },
+      "baseline": {
+        "status": "OK",
+        "tokens": 150,
+        "costUsd": 0.000021,
+        "latencyMs": 885,
+        "payloadBytes": 459,
+        "expectedHits": 0,
+        "expectedTotal": 4,
+        "forbiddenHits": 0,
+        "accurate": false
+      },
+      "tokenSavingPct": -1.3
+    },
+    {
+      "id": "p20-mh-04",
+      "category": "quant_chain_multihop",
+      "isBaselineBreaker": true,
+      "moduleSelectedIds": [
+        "p-distract-disc",
+        "p-disc-formula"
+      ],
+      "baselineSelectedIds": [
+        "p-base-example",
+        "p-distract-disc"
+      ],
+      "module": {
+        "status": "OK",
+        "tokens": 171,
+        "costUsd": 0.000025,
+        "latencyMs": 1101,
+        "payloadBytes": 502,
+        "expectedHits": 0,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": false
+      },
+      "baseline": {
+        "status": "OK",
+        "tokens": 199,
+        "costUsd": 0.00003,
+        "latencyMs": 910,
+        "payloadBytes": 532,
+        "expectedHits": 3,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": true
+      },
+      "tokenSavingPct": 14.1
+    },
+    {
+      "id": "p20-mh-05",
+      "category": "rbi_acts_multihop",
+      "isBaselineBreaker": false,
+      "moduleSelectedIds": [
+        "p-mpc-act",
+        "p-distract-old"
+      ],
+      "baselineSelectedIds": [
+        "p-mpc-act",
+        "p-distract-old"
+      ],
+      "module": {
+        "status": "OK",
+        "tokens": 145,
+        "costUsd": 0.000018,
+        "latencyMs": 556,
+        "payloadBytes": 485,
+        "expectedHits": 0,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": false
+      },
+      "baseline": {
+        "status": "OK",
+        "tokens": 145,
+        "costUsd": 0.000018,
+        "latencyMs": 527,
+        "payloadBytes": 485,
+        "expectedHits": 0,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": false
+      },
+      "tokenSavingPct": 0
+    },
+    {
+      "id": "p20-mh-06",
+      "category": "sebi_banking_multihop",
+      "isBaselineBreaker": false,
+      "moduleSelectedIds": [
+        "p-distract-cd",
+        "p-cd-def"
+      ],
+      "baselineSelectedIds": [
+        "p-cd-def",
+        "p-cd-mat"
+      ],
+      "module": {
+        "status": "OK",
+        "tokens": 151,
+        "costUsd": 0.00002,
+        "latencyMs": 1017,
+        "payloadBytes": 513,
+        "expectedHits": 0,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": false
+      },
+      "baseline": {
+        "status": "OK",
+        "tokens": 168,
+        "costUsd": 0.00002,
+        "latencyMs": 707,
+        "payloadBytes": 579,
+        "expectedHits": 2,
+        "expectedTotal": 3,
+        "forbiddenHits": 0,
+        "accurate": true
+      },
+      "tokenSavingPct": 10.1
+    }
+  ]
+}

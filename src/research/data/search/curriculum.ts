@@ -255,15 +255,13 @@ export function normalizeCurriculumPredicates(rawInput: unknown = {}): Curriculu
   );
   const syllabusNodes = Array.from(new Set(sylRaw.map(normalizeCurriculumSyllabusNode).filter(Boolean)));
 
-  const examMask = Number(src.examMask ?? src.exam_mask) > 0
-    ? Number(src.examMask ?? src.exam_mask)
-    : computeExamMask(examTargets);
-  const stageMask = Number(src.stageMask ?? src.stage_mask) > 0
-    ? Number(src.stageMask ?? src.stage_mask)
-    : computeStageMask(stageTargets);
-  const syllabusMask = Number(src.syllabusMask ?? src.syllabus_mask) > 0
-    ? Number(src.syllabusMask ?? src.syllabus_mask)
-    : computeSyllabusMask(syllabusNodes);
+  const toSafeMask = (val: unknown): number => {
+    const n = Number(val);
+    return Number.isSafeInteger(n) && n > 0 ? n : 0;
+  };
+  const examMask = toSafeMask(src.examMask ?? src.exam_mask) || computeExamMask(examTargets);
+  const stageMask = toSafeMask(src.stageMask ?? src.stage_mask) || computeStageMask(stageTargets);
+  const syllabusMask = toSafeMask(src.syllabusMask ?? src.syllabus_mask) || computeSyllabusMask(syllabusNodes);
   const curriculumStrict = Boolean(src.curriculumStrict || src.strictCurriculum);
 
   const activeCurriculumFilters: string[] = [];
@@ -309,7 +307,8 @@ export function resolveItemCurriculumProfile(item: unknown): ItemCurriculumProfi
     const ne = normalizeCurriculumExam(rawEx);
     if (ne) exams.add(ne);
   }
-  let examMask = Number(target.exam_mask ?? target.examMask ?? sm.exam_mask ?? sm.examMask ?? 0) || 0;
+  const rawExamMask = Number(target.exam_mask ?? target.examMask ?? sm.exam_mask ?? sm.examMask ?? 0);
+  let examMask = Number.isSafeInteger(rawExamMask) && rawExamMask > 0 ? rawExamMask : 0;
   for (const [exName, bit] of Object.entries(EXAM_BIT_BY_NAME)) {
     if (examMask & bit) exams.add(exName);
   }
@@ -320,7 +319,7 @@ export function resolveItemCurriculumProfile(item: unknown): ItemCurriculumProfi
     if (np && np in EXAM_BIT_BY_NAME) {
       exams.add(np);
     } else {
-      const hintEx = [
+      const hintExRaw = [
         target.title,
         target.doc_id,
         target.url,
@@ -330,6 +329,9 @@ export function resolveItemCurriculumProfile(item: unknown): ItemCurriculumProfi
         .filter(Boolean)
         .map(String)
         .join(' ');
+      const hintEx = hintExRaw
+        .replace(/\b(?:not|non|no|except|excluding|unlike|nahi)\s+(?:for\s+)?(?:the\s+)?(?:upsc(?:\s+cse)?|civil\s+services|ias|ips|ssc(?:\s+cgl|\s+chsl|\s+mts)?|sbi[\s-]*(?:po|clerk)|ibps[\s-]*(?:po|clerk)|junior\s+associate|cat\s+20\d{2}|gate\s+20\d{2})(?:\s+level)?\b/gi, ' ')
+        .replace(/\b(?:upsc(?:\s+cse)?|ssc(?:\s+cgl|\s+chsl|\s+mts)?|sbi[\s-]*(?:po|clerk)|ibps[\s-]*(?:po|clerk))\s+nahi\b/gi, ' ');
       const globalRe = new RegExp(NON_TARGET_EXAM_RE.source, 'gi');
       let mEx: RegExpExecArray | null;
       while ((mEx = globalRe.exec(hintEx)) !== null) {
@@ -465,7 +467,7 @@ export function matchesCurriculumPredicates(
   const isShardMeta = Boolean(opts.isShardMeta);
   return (
     matchesDimension(predicates.examMask, profile.examMask, predicates.examTargets, profile.exams, strict, isShardMeta) &&
-    matchesDimension(predicates.stageMask, profile.stageMask, undefined, profile.stages, strict, isShardMeta) &&
+    matchesDimension(predicates.stageMask, profile.stageMask, predicates.stageTargets, profile.stages, strict, isShardMeta) &&
     matchesDimension(predicates.syllabusMask, profile.syllabusMask, predicates.syllabusNodes, profile.syllabusNodes, strict, isShardMeta)
   );
 }

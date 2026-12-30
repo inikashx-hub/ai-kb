@@ -241,7 +241,9 @@ export function buildPedagogyPlan(input) {
         learningObjective: cleanPedStr(input.learningObjective || `Build notation-consistent intuition for ${input.topic} before formal answer verification.`, 220) || `Master ${input.topic} using locked symbol notation.`,
         prereqOrder: concepts.map(c => c.id),
         antiAnswerLeakGuard: true,
-        ledgerVersion: Math.max(1, Math.trunc(Number(input.ledgerVersion || 1))),
+        ledgerVersion: Number.isFinite(Number(input.ledgerVersion)) && Number(input.ledgerVersion) >= 1
+            ? Math.trunc(Number(input.ledgerVersion))
+            : 1,
         notationRule: symbolPreview
             ? `Locked notation across all views: ${symbolPreview}.`
             : `Locked notation across all views for ${input.topic}.`,
@@ -348,6 +350,9 @@ export function checkSymbolLedgerConsistency(input) {
                 pushIssue('series_color_drift', 'warning', `series:${s.id}`, `Chart series "${s.label}" color ${s.color} differs from ledger token ${matched.colorHex}.`);
             }
         }
+        else {
+            pushIssue('unregistered_concept_symbol', 'warning', `series:${s.id}`, `Chart series "${s.label}" is not bound to a registered Symbol Ledger token.`);
+        }
     }
     for (const st of Array.isArray(input.steps) ? input.steps : []) {
         const matched = (st.conceptId ? byConcept.get(st.conceptId) : undefined) || (st.symbol ? ledger.find(l => l.symbol.toLowerCase() === st.symbol?.toLowerCase()) : undefined);
@@ -370,7 +375,7 @@ export function detectMisconceptionTag(input) {
     const chosenOpt = (input.options || []).find(o => sanitizeSymId(o.id) === chosenId);
     const label = cleanPedStr(chosenOpt?.label || '', 200).toLowerCase();
     const prompt = cleanPedStr(input.prompt || '', 260).toLowerCase();
-    if (/no net change|cancel|returns? to 100|exact same value|unchanged|(?<!\d)0%/.test(label)) {
+    if (/no\s+(?:net\s+)?change|koi\s+(?:change|badlav|fark)\s+nahi|cancel|returns? to 100|exact same value|unchanged|(?<!\d)0%/.test(label)) {
         return 'additive_cancellation_fallacy';
     }
     if (/original base|initial base|same base|ignores? intermediate/.test(label) || (/discount|markup/.test(prompt) && /\b(?:net|effective|overall|final)\b/.test(prompt))) {
@@ -438,7 +443,8 @@ export function scrubAnswerLeak(text, question) {
             const reChoice = new RegExp(`\\b(?:choice|correct\\s+(?:answer|choice)|answer(?:\\s+is|\\s*:)|pick(?:ing)?)\\s+["']?${escapedId}["']?(?!['’]s)\\b`, 'gi');
             out = out.replace(reChoice, 'the target choice');
         }
-        const correctOpt = question.options.find(o => o.id.toLowerCase() === question.correctOptionId.toLowerCase());
+        const safeOptions = Array.isArray(question.options) ? question.options : [];
+        const correctOpt = safeOptions.find(o => o.id.toLowerCase() === question.correctOptionId.toLowerCase());
         if (correctOpt) {
             const normLabel = normalizeMinus(correctOpt.label.trim());
             if (normLabel.length >= 2) {
@@ -453,11 +459,12 @@ export function scrubAnswerLeak(text, question) {
                 const isGenericTinyInt = !isPureAnswerInt && /^\d{1,2}$/.test(tok);
                 if (isGenericTinyInt || (tok.length < 2 && !isPureAnswerInt))
                     continue;
-                // Also strip comma-less variant (e.g. 4,320 -> 4320)
+                // Also strip comma-less variant (e.g. 4,320 -> 4320) and flexible whitespace before %/pp/L
                 const variants = new Set([tok, tok.replace(/,/g, '')]);
                 for (const v of variants) {
                     if (v.length >= 2 || isPureAnswerInt) {
-                        out = out.replace(new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(v)}(?![A-Za-z0-9])`, 'gi'), '[ ? ]');
+                        const flexPat = escapeRegExp(v).replace(/\\?\s*(%|pp|L)$/i, '\\s*$1');
+                        out = out.replace(new RegExp(`(?<![A-Za-z0-9])${flexPat}(?![A-Za-z0-9])`, 'gi'), '[ ? ]');
                     }
                 }
             }

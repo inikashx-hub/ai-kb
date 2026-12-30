@@ -17,7 +17,7 @@ export function createSnapshotIterator(items = [], { snapshotSeq = 0, reverse = 
     const frozen = Object.freeze(arr);
     let idx = 0;
     return {
-        snapshotSeq: Number(snapshotSeq) || 0,
+        snapshotSeq: Number.isFinite(Number(snapshotSeq)) ? Math.trunc(Number(snapshotSeq)) : 0,
         get length() {
             return frozen.length;
         },
@@ -73,14 +73,26 @@ export function snapshotThreadNodes(threadOrNodes = {}) {
         sideSeq: createPersistentSequence(rawSide.map((s) => (s && typeof s === 'object' ? { ...s } : s))),
     };
 }
-function cloneSnapshotItem(item) {
+function cloneSnapshotItem(item, seen = new WeakMap()) {
     if (item === null || typeof item !== 'object')
         return item;
-    if (Array.isArray(item))
-        return item.slice();
+    if (seen.has(item))
+        return seen.get(item);
+    if (Array.isArray(item)) {
+        const out = [];
+        seen.set(item, out);
+        for (let i = 0; i < item.length; i += 1)
+            out[i] = cloneSnapshotItem(item[i], seen);
+        return out;
+    }
     const proto = Object.getPrototypeOf(item);
     if (proto === Object.prototype || proto === null) {
-        return { ...item };
+        const src = item;
+        const out = proto === null ? Object.create(null) : {};
+        seen.set(item, out);
+        for (const k of Object.keys(src))
+            out[k] = cloneSnapshotItem(src[k], seen);
+        return out;
     }
     return item;
 }
@@ -92,7 +104,7 @@ export function createPersistentSequence(initialItems = []) {
             : Array.isArray(initialItems)
                 ? initialItems.slice()
                 : Array.from(initialItems || []);
-    const base = rawBase.map(cloneSnapshotItem);
+    const base = rawBase.map(item => cloneSnapshotItem(item));
     const frozen = Object.freeze(base);
     const seq = {
         [PERSISTENT_TAG]: true,
@@ -185,6 +197,9 @@ export function createTransientSequence(initialItems = []) {
             return buf.at(idx);
         },
         set(idx, val) {
+            if (!Number.isInteger(idx) || idx < 0 || idx > Math.max(buf.length + 1024, 10_000)) {
+                throw new RangeError(`Invalid sequence index: ${String(idx)}`);
+            }
             buf[idx] = val;
             mutationsCount += 1;
             return tSeq;

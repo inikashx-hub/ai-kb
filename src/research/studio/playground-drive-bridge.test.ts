@@ -86,10 +86,9 @@ test('serializePlaygroundRunToMarkdown and parseDriveMarkdownToPlayground round-
 
   const ops = buildDriveBridgeSnapshotOps(parsed);
   assert.deepEqual(ops, [
-    { op: 'replace', path: '/title', value: 'RAG Evaluation Run' },
-    { op: 'replace', path: '/model', value: 'gemini-2.5-flash' },
+    { op: 'replace', path: '/branchA/model', value: 'gemini-2.5-flash' },
     { op: 'replace', path: '/prompt', value: 'Summarize the key trade-offs.' },
-    { op: 'replace', path: '/response', value: 'Prefix caching lowers TTFT.' },
+    { op: 'replace', path: '/branchA/outputText', value: 'Prefix caching lowers TTFT.' },
   ]);
 
   const plainParsed = parseDriveMarkdownToPlayground('Direct body text without frontmatter');

@@ -110,7 +110,7 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
 
           const resp = await client.models.embedContent({
             model: 'gemini-embedding-2',
-            contents: cleanClauses.map((c: string) => `task: search result | query: ${c}`),
+            contents: cleanClauses.map((c: string) => ({ parts: [{ text: `task: search result | query: ${c}` }] })),
             config: { outputDimensionality: 256, abortSignal: attemptCtrl.signal },
           });
           const vectors = (resp?.embeddings || [])

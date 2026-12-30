@@ -1,0 +1,242 @@
+{
+  "schema": "aikb-golden-corpus-v1",
+  "phase": 20,
+  "focusArea": "Leaf Data Structures & Graph Search Utilities",
+  "sourceNotes": "Grounded in real AI-KB banking/finance/quant/reasoning notes with 6 multi-hop RAG tasks (including baseline-breaker tasks where the target bridge passage has zero or minimal direct keyword overlap with the query, plus Hinglish and stale-vs-revised distractors).",
+  "liveRagTasks": [
+    {
+      "id": "p20-mh-01",
+      "category": "monetary_policy_multihop",
+      "isBaselineBreaker": true,
+      "query": "How does a Repo Rate hike affect MSME borrowing limits under PSL?",
+      "seedEntities": ["repo rate"],
+      "expectedTerms": ["eblr", "40%", "anbc"],
+      "forbiddenTerms": ["25% anbc"],
+      "passages": [
+        {
+          "id": "p-repo-eblr",
+          "title": "Repo Rate and EBLR Linkage",
+          "text": "When the RBI adjusts the Repo Rate, scheduled commercial banks reprice external benchmark linked lending rates (EBLR) within 3 months, directly altering floating loan interest.",
+          "entities": ["repo rate", "eblr", "rbi"]
+        },
+        {
+          "id": "p-eblr-psl",
+          "title": "EBLR Transmission to Priority Sector",
+          "text": "Under Priority Sector Lending (PSL), banks face EBLR pricing caps on working capital for eligible micro units; overall domestic banks must meet 40% of ANBC.",
+          "entities": ["eblr", "psl", "anbc", "msme"]
+        },
+        {
+          "id": "p-distract-repo",
+          "title": "Repo Auction Timing Notice",
+          "text": "Daily Repo Rate variable auctions close at 10:30 AM IST. Repo Rate bids are submitted electronically via the e-Kuber portal.",
+          "entities": ["repo rate", "e-kuber"]
+        },
+        {
+          "id": "p-distract-stale",
+          "title": "Old 2015 Draft Note",
+          "text": "Archived blog rumor suggested banks might move Repo Rate reviews to a 25% ANBC ceiling, though this was never adopted.",
+          "entities": ["repo rate", "rumor"]
+        },
+        {
+          "id": "p-distract-quant",
+          "title": "Simple vs Compound Interest",
+          "text": "For 2 years, CI minus SI equals P * (r/100)^2. Use exact base amounts in percentage traps.",
+          "entities": ["ci", "si"]
+        }
+      ]
+    },
+    {
+      "id": "p20-mh-02",
+      "category": "cbdc_payments_multihop",
+      "isBaselineBreaker": true,
+      "query": "Why does UPI remain distinct from sovereign balance-sheet settlement?",
+      "seedEntities": ["upi"],
+      "expectedTerms": ["e-rupee", "sovereign", "deposit"],
+      "forbiddenTerms": ["upi replaces rbi"],
+      "passages": [
+        {
+          "id": "p-upi-npci",
+          "title": "UPI Rail Overview",
+          "text": "UPI operates via NPCI rails to transfer commercial bank deposit money between participating customer accounts in real time.",
+          "entities": ["upi", "npci", "commercial bank deposit"]
+        },
+        {
+          "id": "p-npci-cbdc",
+          "title": "NPCI Interoperability and e-Rupee",
+          "text": "While NPCI QR standards bridge retail acceptance, the e-Rupee (CBDC) is sovereign legal tender directly on the RBI balance sheet with final settlement.",
+          "entities": ["npci", "e-rupee", "cbdc", "rbi"]
+        },
+        {
+          "id": "p-distract-upi1",
+          "title": "UPI Transaction Limits",
+          "text": "Standard UPI peer-to-peer limits are Rs 1 lakh per day, while UPI Lite supports offline small-value payments without PIN.",
+          "entities": ["upi", "upi lite"]
+        },
+        {
+          "id": "p-distract-upi2",
+          "title": "UPI Boilerplate Promo",
+          "text": "Download our exam app for UPI payment quizzes, sovereign mock PDF packs, and daily Telegram coupon codes.",
+          "entities": ["upi", "telegram"]
+        },
+        {
+          "id": "p-distract-eng",
+          "title": "Linking Verbs Rule",
+          "text": "Linking verbs such as remained and became take adjective complements, never -ly adverbs.",
+          "entities": ["linking verb"]
+        }
+      ]
+    },
+    {
+      "id": "p20-mh-03",
+      "category": "basel_capital_hinglish_multihop",
+      "isBaselineBreaker": true,
+      "query": "CRR aur NDTL ke through bank ka liquidity buffer kaise link hota hai?",
+      "seedEntities": ["crr", "ndtl"],
+      "expectedTerms": ["slr", "18%", "crar", "11.5%"],
+      "forbiddenTerms": ["crr earns high interest"],
+      "passages": [
+        {
+          "id": "p-crr-ndtl",
+          "title": "CRR and SLR Reserve Base",
+          "text": "Both CRR and SLR are computed as percentages of Net Demand and Time Liabilities (NDTL). CRR earns zero interest; SLR mandates liquid assets (18% floor).",
+          "entities": ["crr", "ndtl", "slr"]
+        },
+        {
+          "id": "p-slr-basel",
+          "title": "SLR, LCR and Basel III Capital",
+          "text": "SLR securities support liquidity alongside LCR, while long-term solvency requires Basel III minimum CRAR of 9% plus 2.5% CCB (11.5% total).",
+          "entities": ["slr", "lcr", "basel iii", "crar"]
+        },
+        {
+          "id": "p-distract-ndtl",
+          "title": "NDTL Filing Calendar",
+          "text": "Banks submit NDTL fortnightly liquidity buffer returns every alternate Friday using standardized reporting codes.",
+          "entities": ["ndtl", "reporting"]
+        },
+        {
+          "id": "p-distract-myth",
+          "title": "Common Exam Myth",
+          "text": "Students often wrongly assume CRR earns high interest on the NDTL liquidity buffer.",
+          "entities": ["crr", "myth"]
+        },
+        {
+          "id": "p-distract-reas",
+          "title": "Circular Seating Inverse",
+          "text": "When facing outward in a circular seating puzzle, left moves clockwise.",
+          "entities": ["seating"]
+        }
+      ]
+    },
+    {
+      "id": "p20-mh-04",
+      "category": "quant_chain_multihop",
+      "isBaselineBreaker": true,
+      "query": "Effective discount trick ke peeche intermediate base shift kaise kaam karta hai?",
+      "seedEntities": ["successive discount"],
+      "expectedTerms": ["-4%", "120", "markup"],
+      "forbiddenTerms": ["cancels to zero"],
+      "passages": [
+        {
+          "id": "p-disc-formula",
+          "title": "Successive Percentage Formula",
+          "text": "A successive discount or change applies x + y + (x*y)/100, which tracks the compound factor on the shifted base.",
+          "entities": ["successive discount", "shifted base"]
+        },
+        {
+          "id": "p-base-example",
+          "title": "Shifted Base Worked Example",
+          "text": "With a +20% markup to intermediate base 120 followed by a -20% markdown, the net change is -4% loss because the drop hits the enlarged 120 base.",
+          "entities": ["shifted base", "markup", "120"]
+        },
+        {
+          "id": "p-distract-disc",
+          "title": "Flat Retail Discount Ad",
+          "text": "Coaching center festival discount trick: flat 20% off intermediate batch fees with promo code BANK20.",
+          "entities": ["successive discount", "promo"]
+        },
+        {
+          "id": "p-distract-geo",
+          "title": "Cylinder Volume",
+          "text": "Volume of a right circular cylinder equals pi * r^2 * h.",
+          "entities": ["cylinder"]
+        },
+        {
+          "id": "p-distract-ga",
+          "title": "PMJDY Overdraft",
+          "text": "PMJDY eligible accounts carry an overdraft facility up to Rs 10,000.",
+          "entities": ["pmjdy"]
+        }
+      ]
+    },
+    {
+      "id": "p20-mh-05",
+      "category": "rbi_acts_multihop",
+      "isBaselineBreaker": false,
+      "query": "Which committee framework governs Monetary Policy Committee inflation targeting?",
+      "seedEntities": ["monetary policy committee"],
+      "expectedTerms": ["4%", "2%", "6%"],
+      "forbiddenTerms": ["8% target"],
+      "passages": [
+        {
+          "id": "p-mpc-act",
+          "title": "MPC Statutory Setup",
+          "text": "The Monetary Policy Committee (MPC) was created under the amended RBI Act 1934 with 6 members (3 RBI, 3 Government).",
+          "entities": ["monetary policy committee", "rbi act 1934", "flexible inflation targeting"]
+        },
+        {
+          "id": "p-mpc-target",
+          "title": "Flexible Inflation Targeting Band",
+          "text": "Under flexible inflation targeting, India's CPI headline target is 4% with a tolerance band of +/- 2% (2% lower to 6% upper bound).",
+          "entities": ["flexible inflation targeting", "cpi", "urjit patel committee"]
+        },
+        {
+          "id": "p-distract-old",
+          "title": "Superseded Study Note",
+          "text": "Old lecture note loosely mixed monetary policy committee goals with a generic 8% growth benchmark.",
+          "entities": ["monetary policy committee", "old note"]
+        },
+        {
+          "id": "p-distract-syll",
+          "title": "Only a Few Syllogism",
+          "text": "'Only a few A are B' implies both 'Some A are B' and 'Some A are not B'.",
+          "entities": ["syllogism"]
+        }
+      ]
+    },
+    {
+      "id": "p20-mh-06",
+      "category": "sebi_banking_multihop",
+      "isBaselineBreaker": false,
+      "query": "How do Negotiable Certificates of Deposit connect to money market maturity limits?",
+      "seedEntities": ["certificate of deposit"],
+      "expectedTerms": ["7 days", "1 year", "fimm-da"],
+      "forbiddenTerms": ["10 years minimum"],
+      "passages": [
+        {
+          "id": "p-cd-def",
+          "title": "Certificate of Deposit Basics",
+          "text": "A Certificate of Deposit (CD) is a negotiable money market instrument issued in demat form by scheduled commercial banks and AIFIs.",
+          "entities": ["certificate of deposit", "money market instrument"]
+        },
+        {
+          "id": "p-cd-mat",
+          "title": "Money Market Instrument Tenor Rules",
+          "text": "RBI money market instrument rules cap CD maturity between 7 days and 1 year (1–3 years for AIFIs), aligned with FIMM-DA conventions and Rs 5 lakh multiples.",
+          "entities": ["money market instrument", "fimm-da", "rbi"]
+        },
+        {
+          "id": "p-distract-cd",
+          "title": "Fixed Deposit Comparison",
+          "text": "Unlike a retail Fixed Deposit, a Certificate of Deposit is tradable before maturity limits expire.",
+          "entities": ["certificate of deposit", "fixed deposit"]
+        },
+        {
+          "id": "p-distract-eng",
+          "title": "Inversion Rule",
+          "text": "Hardly had he arrived when the train left: negative adverbs trigger inversion.",
+          "entities": ["inversion"]
+        }
+      ]
+    }
+  ]
+}

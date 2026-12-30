@@ -125,9 +125,11 @@ export function classifyDriveItem(item = {}, config, folderName) {
     const mode = config.triggerMode === 'folder' ? 'folder' : 'filename';
     const activeFolder = String(folderName || config.inboxFolderName || '').trim().toLowerCase();
     const appMarker = String(appProps.aikbMarker || '').trim().toLowerCase();
+    const escapedMarker = marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const markerBoundaryRe = marker ? new RegExp(`(?:^|[\\s[\\]()_.,])${escapedMarker}(?:$|[\\s[\\]()_.,])`, 'i') : null;
     const isTriggered = mode === 'filename'
-        ? Boolean(marker && (name.toLowerCase().includes(marker) || appMarker === marker))
-        : Boolean(activeFolder && marker && (activeFolder.includes(marker) || appMarker === marker));
+        ? Boolean(markerBoundaryRe && (markerBoundaryRe.test(name.toLowerCase()) || appMarker === marker))
+        : Boolean(activeFolder && markerBoundaryRe && (markerBoundaryRe.test(activeFolder) || appMarker === marker));
     const markerState = isTriggered
         ? 'triggered'
         : isAppCreated
@@ -179,7 +181,8 @@ export function serializePlaygroundRunToMarkdown(run = {}) {
                 continue;
             const rec = c;
             const cTitle = stripControlAndNewlines(rec.title || 'Source', 160);
-            const cUrl = typeof rec.url === 'string' && rec.url.trim() ? ` (${stripControlAndNewlines(rec.url, 300)})` : '';
+            const rawUrl = typeof rec.url === 'string' ? stripControlAndNewlines(rec.url, 300) : '';
+            const cUrl = /^https?:\/\//i.test(rawUrl) ? ` (${rawUrl})` : '';
             lines.push(`- ${cTitle}${cUrl}`);
         }
         lines.push('');
@@ -191,11 +194,16 @@ export function serializePlaygroundRunToMarkdown(run = {}) {
     return lines.join('\n');
 }
 function parseReplayComment(text) {
-    const m = text.match(/<!--\s*ai-kb-replay:([\s\S]*?)-->/i);
-    if (!m)
+    const re = /<!--\s*ai-kb-replay:([\s\S]*?)-->/gi;
+    let lastMatch = null;
+    let hit;
+    while ((hit = re.exec(text)) !== null) {
+        lastMatch = hit;
+    }
+    if (!lastMatch)
         return null;
     try {
-        const parsed = JSON.parse(m[1].trim());
+        const parsed = JSON.parse(lastMatch[1].trim());
         return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
             ? parsed
             : null;
@@ -562,10 +570,15 @@ export function buildDriveBridgeSnapshotOps(input = {}) {
         return ops;
     }
     const ops = [];
-    for (const key of ['title', 'model', 'prompt', 'response']) {
-        if (input[key] !== undefined) {
-            ops.push({ op: 'replace', path: `/${key}`, value: input[key] });
-        }
+    if (typeof input.model === 'string' && input.model.trim()) {
+        ops.push({ op: 'replace', path: '/branchA/model', value: input.model });
+    }
+    if (typeof input.prompt === 'string') {
+        ops.push({ op: 'replace', path: '/prompt', value: input.prompt });
+    }
+    const outVal = typeof input.output === 'string' ? input.output : typeof input.response === 'string' ? input.response : undefined;
+    if (outVal !== undefined) {
+        ops.push({ op: 'replace', path: '/branchA/outputText', value: outVal });
     }
     return ops;
 }

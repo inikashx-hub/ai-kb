@@ -785,13 +785,17 @@ export function buildKnowledgeTracingState(input: BuildKnowledgeTracingInput = {
         const needsAliasLookup = !raw.topicKey || !Array.isArray(raw.aliases) || raw.aliases.length === 0;
         const aliasDef = needsAliasLookup ? findCanonicalAlias(subject, topic, subject) : null;
         const topicKey = raw.topicKey || (aliasDef ? aliasDef.canonicalKey : `${subject}::${slugify(topic) || "general"}`);
-        const errorCount = Math.max(0, Number(raw.errorCount ?? 1) || 0);
-        const highConfCount = Math.max(0, Number(raw.highConfCount ?? 0) || 0);
+        const rawErrNum = Number(raw.errorCount ?? 1);
+        const errorCount = Number.isFinite(rawErrNum) ? Math.max(0, rawErrNum) : 0;
+        const rawHcNum = Number(raw.highConfCount ?? 0);
+        const highConfCount = Number.isFinite(rawHcNum) ? Math.max(0, rawHcNum) : 0;
         const lastSeenDate = normalizeDateIso(raw.lastSeenDate || "");
         const ageDays = Number.isFinite(Number(raw.ageDays))
             ? Math.max(0, Number(raw.ageDays))
             : (lastSeenDate ? computeAgeDays(lastSeenDate, nowMs) : 7);
         const confusablePair = String(raw.confusablePair || "").trim();
+        const rawPrioNum = Number(raw.rawPriority);
+        const rawPriority = Number.isFinite(rawPrioNum) ? Math.max(0, rawPrioNum) : errorCount * (highConfCount > 0 ? 2.0 : 1.0);
         mergeKtRecord(mergedRecords, {
             topicKey,
             subject,
@@ -802,7 +806,7 @@ export function buildKnowledgeTracingState(input: BuildKnowledgeTracingInput = {
             ageDays,
             lastSeenDate,
             lastCorrectDate: normalizeDateIso(raw.lastCorrectDate || ""),
-            rawPriority: Number(raw.rawPriority ?? (errorCount * (highConfCount > 0 ? 2.0 : 1.0))),
+            rawPriority,
             scaffoldTier: String(raw.scaffoldTier || (highConfCount > 0 ? "Scaffold" : "Drill")),
             confusablePair,
             actionDrill: String(raw.actionDrill || "").trim(),
@@ -1100,7 +1104,10 @@ export function evaluateQueryKnowledgeTracing(ktState: KnowledgeTracingState | n
     if (!ktState || !ktState.topics.length || !cleanQ) {
         return emptyQueryProfile(cleanQ);
     }
-    const qNorm = normalizePhrase(cleanQ);
+    const qNegStripped = cleanQ
+        .replace(/\b[a-z0-9%]+\s+(?:nahi|nahin|mat)\b/gi, " ")
+        .replace(/\b(?:not|no|without|except|excluding)\s+[a-z0-9%]+\b/gi, " ");
+    const qNorm = normalizePhrase(qNegStripped);
     const qTokens = new Set(tokenizeSignificant(qNorm));
     const matchedMap = new Map<string, KtMatchedTopicView>();
     for (const node of ktState.topics) {
@@ -1284,9 +1291,20 @@ export function scoreHitKnowledgeTracingBoost(
     let bestDrill = false;
     let bestReasons: string[] = [];
     const hasDrillCue = DRILL_CONTENT_HINT_RE.test(hayRaw);
+    const matchesAliasSafe = (alias: string): boolean => {
+        if (alias.length < 2)
+            return false;
+        if (alias === "di") {
+            return /\bDI\b/.test(hayRaw) || /\bdi\s+(?:set|sets|ratio|chart|table|caselet|mains|prelims|graph|question|questions|puzzle)\b/i.test(hayRaw);
+        }
+        if (alias === "si") {
+            return /\bSI\b/.test(hayRaw) || /\bsi[\s/-]*ci\b|\bsi\s+(?:formula|rate|interest|principal|question|questions|diff|difference|installment)\b/i.test(hayRaw);
+        }
+        return hasPhrase(hayNorm, alias);
+    };
     for (const t of candidateTopics) {
         const topicMatched = hasPhrase(hayNorm, t.topic) ||
-            t.aliases.some(a => a.length >= 2 && hasPhrase(hayNorm, a));
+            t.aliases.some(matchesAliasSafe);
         const pairHit = t.confusablePair
             ? t.confusablePair
                 .split(CONFUSABLE_SPLIT_RE)

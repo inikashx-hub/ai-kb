@@ -42,13 +42,22 @@ export function intervalOverlapsWindow(
   startMs: number = 0,
   endMs: number | null = null
 ): boolean {
-  const vf = Math.max(0, Number(validFromMs) || 0);
-  const vt =
+  const rawVf = Number(validFromMs);
+  let vf = Number.isFinite(rawVf) ? Math.max(0, rawVf) : 0;
+  const rawVt =
     validToMs === null || validToMs === undefined || validToMs === ''
       ? null
       : Number(validToMs);
-  const qs = Math.max(0, Number(startMs) || 0);
-  const qe = endMs === null || endMs === undefined || Number(endMs) <= 0 ? null : Number(endMs);
+  let vt = rawVt !== null && Number.isFinite(rawVt) ? Math.max(0, rawVt) : null;
+  if (vt !== null && vt < vf) {
+    const tmp = vf;
+    vf = vt;
+    vt = tmp;
+  }
+  const rawQs = Number(startMs);
+  const qs = Number.isFinite(rawQs) ? Math.max(0, rawQs) : 0;
+  const rawQe = endMs === null || endMs === undefined ? Number.NaN : Number(endMs);
+  const qe = Number.isFinite(rawQe) && rawQe > 0 ? rawQe : null;
 
   if (qe !== null && vf > qe) {
     return false;
@@ -65,7 +74,8 @@ export function resolveTemporalQuerySpec(opts: Record<string, any> = {}, nowMs =
   const tr = src.timeRange && typeof src.timeRange === 'object' ? src.timeRange : {};
   const merged = { ...tr, ...src };
   const label = String(merged.label || '').trim();
-  const refNow = Number(nowMs) || Date.now();
+  const rawNow = Number(nowMs);
+  const refNow = Number.isFinite(rawNow) && rawNow > 0 ? rawNow : Date.now();
 
   const asOfRaw = Number(merged.asOfMs);
   if (Number.isFinite(asOfRaw) && asOfRaw > 0) {
@@ -407,9 +417,16 @@ export class TigerTemporalGraphIndex {
     limit = 10,
     nowMs = Date.now(),
   }: Record<string, any> = {}) {
-    const hasTimeFilter = (Number(startMs) > 0) || (endMs !== null && endMs !== undefined && Number(endMs) > 0);
-    const refEndMs = (hasTimeFilter && Number(endMs) > 0) ? Number(endMs) : (Number(nowMs) || Date.now());
-    const tokens = Array.isArray(queryTokens) ? queryTokens : [];
+    const rawStart = Number(startMs);
+    const effStart = Number.isFinite(rawStart) && rawStart > 0 ? rawStart : 0;
+    const rawEnd = endMs !== null && endMs !== undefined ? Number(endMs) : Number.NaN;
+    const effEnd = Number.isFinite(rawEnd) && rawEnd > 0 ? rawEnd : null;
+    const hasTimeFilter = effStart > 0 || effEnd !== null;
+    const rawNow = Number(nowMs);
+    const refEndMs = effEnd !== null ? effEnd : (Number.isFinite(rawNow) && rawNow > 0 ? rawNow : Date.now());
+    const tokens = Array.isArray(queryTokens)
+      ? queryTokens.map(t => String(t ?? '').trim().toLowerCase()).filter(Boolean)
+      : [];
     const entSet = topEntKeys instanceof Set ? topEntKeys : new Set(Array.isArray(topEntKeys) ? topEntKeys : []);
 
     const rangeCandidates: any[] = [];
@@ -418,8 +435,8 @@ export class TigerTemporalGraphIndex {
       if (sourceKind !== 'all' && node.sourceKind !== sourceKind) continue;
       if (hasTimeFilter) {
         const occ = Number(node.occurredAtMs || 0);
-        if (Number(startMs) > 0 && occ < Number(startMs)) continue;
-        if (endMs !== null && Number(endMs) > 0 && occ > Number(endMs)) continue;
+        if (effStart > 0 && occ < effStart) continue;
+        if (effEnd !== null && occ > effEnd) continue;
       }
       rangeCandidates.push(node);
     }
@@ -435,8 +452,8 @@ export class TigerTemporalGraphIndex {
         if (sourceKind !== 'all' && nObj.sourceKind !== sourceKind) continue;
         if (hasTimeFilter) {
           const occ = Number(nObj.occurredAtMs || 0);
-          if (Number(startMs) > 0 && occ < Number(startMs)) continue;
-          if (endMs !== null && Number(endMs) > 0 && occ > Number(endMs)) continue;
+          if (effStart > 0 && occ < effStart) continue;
+          if (effEnd !== null && occ > effEnd) continue;
         }
         candidateMap.set(nObj.id, nObj);
       }
@@ -478,8 +495,10 @@ export class TigerTemporalGraphIndex {
       const recencyBoost = 0.08 * Math.exp(-ageDays / 30);
       const entOverlap = entityKeys.reduce((acc: number, k: string) => acc + (entSet.has(k) ? 1 : 0), 0);
 
+      const rawSal = Number(node.salience);
+      const effSal = Number.isFinite(rawSal) ? Math.max(0, rawSal) : 0.6;
       const score =
-        Number(node.salience || 0.6) +
+        effSal +
         hits * 0.35 +
         vecScore * 1.15 +
         Math.min(0.24, entOverlap * 0.12) +
@@ -492,7 +511,7 @@ export class TigerTemporalGraphIndex {
         title: node.title || '',
         summary: node.summary || '',
         entityKeys,
-        salience: Number(node.salience || 0.7),
+        salience: Number.isFinite(rawSal) ? rawSal : 0.7,
         taintStatus: node.taintStatus || 'approved',
         taintedReason: node.taintedReason || '',
         occurredAtMs: Number(node.occurredAtMs || 0),

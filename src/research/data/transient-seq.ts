@@ -23,7 +23,7 @@ export function createSnapshotIterator<T = any>(
   const frozen = Object.freeze(arr);
   let idx = 0;
   return {
-    snapshotSeq: Number(snapshotSeq) || 0,
+    snapshotSeq: Number.isFinite(Number(snapshotSeq)) ? Math.trunc(Number(snapshotSeq)) : 0,
     get length() {
       return frozen.length;
     },
@@ -81,12 +81,22 @@ export function snapshotThreadNodes(threadOrNodes: any = {}) {
   };
 }
 
-function cloneSnapshotItem<T>(item: T): T {
+function cloneSnapshotItem<T>(item: T, seen = new WeakMap<object, unknown>()): T {
   if (item === null || typeof item !== 'object') return item;
-  if (Array.isArray(item)) return item.slice() as unknown as T;
+  if (seen.has(item as object)) return seen.get(item as object) as T;
+  if (Array.isArray(item)) {
+    const out: unknown[] = [];
+    seen.set(item as object, out);
+    for (let i = 0; i < item.length; i += 1) out[i] = cloneSnapshotItem(item[i], seen);
+    return out as unknown as T;
+  }
   const proto = Object.getPrototypeOf(item);
   if (proto === Object.prototype || proto === null) {
-    return { ...(item as Record<string, unknown>) } as T;
+    const src = item as Record<string, unknown>;
+    const out: Record<string, unknown> = proto === null ? Object.create(null) : {};
+    seen.set(item as object, out);
+    for (const k of Object.keys(src)) out[k] = cloneSnapshotItem(src[k], seen);
+    return out as T;
   }
   return item;
 }
@@ -100,7 +110,7 @@ export function createPersistentSequence<T = any>(initialItems: any = []): any {
         ? initialItems.slice()
         : Array.from(initialItems || []);
 
-  const base: T[] = rawBase.map(cloneSnapshotItem);
+  const base: T[] = rawBase.map(item => cloneSnapshotItem(item));
   const frozen = Object.freeze(base);
   const seq: any = {
     [PERSISTENT_TAG]: true,
@@ -196,6 +206,9 @@ export function createTransientSequence<T = any>(initialItems: any = []): any {
       return buf.at(idx);
     },
     set(idx: number, val: T) {
+      if (!Number.isInteger(idx) || idx < 0 || idx > Math.max(buf.length + 1024, 10_000)) {
+        throw new RangeError(`Invalid sequence index: ${String(idx)}`);
+      }
       buf[idx] = val;
       mutationsCount += 1;
       return tSeq;

@@ -1,0 +1,1285 @@
+{
+  "schema": "aikb-search-url-context-audit-v1",
+  "generatedAt": "2026-12-30T04:01:48.273Z",
+  "selfNote": "6f8ebeb23f5d2d95",
+  "payloadSha256": "6f8ebeb23f5d2d95",
+  "callSummary": {
+    "totalCalls": 31,
+    "succeeded": 21,
+    "failed": 10,
+    "totalTokens": 1301
+  },
+  "suites": {
+    "suite1GroundedSearch": {
+      "searchModelInRepo": "gemini-4-hydrogen",
+      "results": [
+        {
+          "id": "gs_rbi_repo",
+          "hydrogenDefault": {
+            "ok": false,
+            "error": "TIMEOUT after 25000ms on gs_rbi_repo_hydrogen_default",
+            "latencyMs": 25005.8,
+            "topLevelKeys": [],
+            "hasOutputsArray": false,
+            "hasStepsArray": false,
+            "outputTextLength": 0,
+            "legacyExtractor": null,
+            "stepsAwareExtractor": null,
+            "usage": null
+          },
+          "heliumLow": {
+            "ok": false,
+            "error": "TIMEOUT after 25000ms on gs_rbi_repo_helium_low",
+            "latencyMs": 25001.7,
+            "legacyExtractor": null,
+            "stepsAwareExtractor": null,
+            "usage": null
+          }
+        },
+        {
+          "id": "gs_mcp_spec",
+          "hydrogenDefault": {
+            "ok": false,
+            "error": "TIMEOUT after 25000ms on gs_mcp_spec_hydrogen_default",
+            "latencyMs": 25001.5,
+            "topLevelKeys": [],
+            "hasOutputsArray": false,
+            "hasStepsArray": false,
+            "outputTextLength": 0,
+            "legacyExtractor": null,
+            "stepsAwareExtractor": null,
+            "usage": null
+          },
+          "heliumLow": {
+            "ok": false,
+            "error": "TIMEOUT after 25000ms on gs_mcp_spec_helium_low",
+            "latencyMs": 25002,
+            "legacyExtractor": null,
+            "stepsAwareExtractor": null,
+            "usage": null
+          }
+        },
+        {
+          "id": "gs_hinglish_slr",
+          "hydrogenDefault": {
+            "ok": false,
+            "error": "TIMEOUT after 25000ms on gs_hinglish_slr_hydrogen_default",
+            "latencyMs": 25000.6,
+            "topLevelKeys": [],
+            "hasOutputsArray": false,
+            "hasStepsArray": false,
+            "outputTextLength": 0,
+            "legacyExtractor": null,
+            "stepsAwareExtractor": null,
+            "usage": null
+          },
+          "heliumLow": {
+            "ok": false,
+            "error": "TIMEOUT after 25000ms on gs_hinglish_slr_helium_low",
+            "latencyMs": 25000.5,
+            "legacyExtractor": null,
+            "stepsAwareExtractor": null,
+            "usage": null
+          }
+        }
+      ]
+    },
+    "suite2UrlContextVsScraper": {
+      "results": [
+        {
+          "id": "url_arxiv_2410",
+          "url": "https://arxiv.org/abs/2410.05983",
+          "currentScraper": {
+            "ok": true,
+            "isError": false,
+            "mode": "http_html",
+            "latencyMs": 99,
+            "fullLengthChars": 4769,
+            "extractedChars": 1849,
+            "tokenReductionPct": 61,
+            "tablesCount": 0,
+            "matchedTokens": [
+              "2024"
+            ],
+            "recall": 0.5,
+            "injectionFlagged": false
+          },
+          "geminiUrlContext": {
+            "ok": false,
+            "error": "TIMEOUT after 25000ms on url_arxiv_2410_url_context_helium_low",
+            "latencyMs": 25001,
+            "answerChars": 0,
+            "urlContextResults": [],
+            "citationHits": 0,
+            "matchedTokens": [],
+            "recall": 0,
+            "usage": null
+          }
+        },
+        {
+          "id": "url_wiki_rbi",
+          "url": "https://en.wikipedia.org/wiki/Monetary_policy_of_India",
+          "currentScraper": {
+            "ok": true,
+            "isError": false,
+            "mode": "http_html",
+            "latencyMs": 761.8,
+            "fullLengthChars": 7020,
+            "extractedChars": 2144,
+            "tokenReductionPct": 69,
+            "tablesCount": 5,
+            "matchedTokens": [
+              "6",
+              "4%",
+              "inflation"
+            ],
+            "recall": 1,
+            "injectionFlagged": false
+          },
+          "geminiUrlContext": {
+            "ok": false,
+            "error": "TIMEOUT after 25000ms on url_wiki_rbi_url_context_helium_low",
+            "latencyMs": 25000.7,
+            "answerChars": 0,
+            "urlContextResults": [],
+            "citationHits": 0,
+            "matchedTokens": [],
+            "recall": 0,
+            "usage": null
+          }
+        },
+        {
+          "id": "url_mcp_spec",
+          "url": "https://modelcontextprotocol.io/docs/getting-started/intro",
+          "currentScraper": {
+            "ok": true,
+            "isError": false,
+            "mode": "http_html",
+            "latencyMs": 224.7,
+            "fullLengthChars": 24000,
+            "extractedChars": 1705,
+            "tokenReductionPct": 93,
+            "tablesCount": 0,
+            "matchedTokens": [
+              "MCP",
+              "Model Context Protocol"
+            ],
+            "recall": 1,
+            "injectionFlagged": false
+          },
+          "geminiUrlContext": {
+            "ok": false,
+            "error": "TIMEOUT after 25000ms on url_mcp_spec_url_context_helium_low",
+            "latencyMs": 25000.8,
+            "answerChars": 0,
+            "urlContextResults": [],
+            "citationHits": 0,
+            "matchedTokens": [],
+            "recall": 0,
+            "usage": null
+          }
+        }
+      ],
+      "combinedSearchPlusUrlContext": {
+        "ok": false,
+        "error": "TIMEOUT after 25000ms on combo_google_search_plus_url_context",
+        "latencyMs": 25000.8,
+        "stepTypes": [],
+        "urlContextResults": [],
+        "searchQueries": [],
+        "citationHits": 0,
+        "answerChars": 0,
+        "usage": null
+      }
+    },
+    "suite3FilterPass": {
+      "model": "gemini-3.5-flash-lite",
+      "pairs": [
+        {
+          "trial": 1,
+          "currentFallback": {
+            "ok": true,
+            "latencyMs": 851.7,
+            "legacyExtractorChars": 0,
+            "legacyParsedOk": false,
+            "stepsExtractorChars": 302,
+            "usage": {
+              "inputTokens": 133,
+              "outputTokens": 88,
+              "thoughtTokens": 0,
+              "totalTokens": 221
+            }
+          },
+          "structuredMinimal": {
+            "ok": true,
+            "latencyMs": 916.8,
+            "fixedParsedOk": true,
+            "fixedKeepIds": [
+              "c1",
+              "c3"
+            ],
+            "fixedDropIds": [
+              "c2"
+            ],
+            "usage": {
+              "inputTokens": 133,
+              "outputTokens": 85,
+              "thoughtTokens": 0,
+              "totalTokens": 218
+            }
+          }
+        },
+        {
+          "trial": 2,
+          "currentFallback": {
+            "ok": true,
+            "latencyMs": 812.5,
+            "legacyExtractorChars": 0,
+            "legacyParsedOk": false,
+            "stepsExtractorChars": 267,
+            "usage": {
+              "inputTokens": 133,
+              "outputTokens": 82,
+              "thoughtTokens": 0,
+              "totalTokens": 215
+            }
+          },
+          "structuredMinimal": {
+            "ok": true,
+            "latencyMs": 1439.7,
+            "fixedParsedOk": true,
+            "fixedKeepIds": [
+              "c1",
+              "c3"
+            ],
+            "fixedDropIds": [
+              "c2"
+            ],
+            "usage": {
+              "inputTokens": 133,
+              "outputTokens": 81,
+              "thoughtTokens": 0,
+              "totalTokens": 214
+            }
+          }
+        },
+        {
+          "trial": 3,
+          "currentFallback": {
+            "ok": true,
+            "latencyMs": 4704.3,
+            "legacyExtractorChars": 0,
+            "legacyParsedOk": false,
+            "stepsExtractorChars": 297,
+            "usage": {
+              "inputTokens": 133,
+              "outputTokens": 86,
+              "thoughtTokens": 0,
+              "totalTokens": 219
+            }
+          },
+          "structuredMinimal": {
+            "ok": true,
+            "latencyMs": 14218,
+            "fixedParsedOk": true,
+            "fixedKeepIds": [
+              "c1",
+              "c3"
+            ],
+            "fixedDropIds": [
+              "c2"
+            ],
+            "usage": {
+              "inputTokens": 133,
+              "outputTokens": 81,
+              "thoughtTokens": 0,
+              "totalTokens": 214
+            }
+          }
+        }
+      ]
+    },
+    "suite4EmbeddingArchitecture": {
+      "currentBugQueryPrefixOnDocs": {
+        "ok": false
+      },
+      "properDocPrefixOnDocs": {
+        "ok": false
+      },
+      "batchLatencyMs": {
+        "samples": [
+          414.5,
+          438.6,
+          585.6,
+          410.9,
+          400.5
+        ],
+        "p50": 414.5,
+        "p95": 585.6,
+        "max": 585.6,
+        "exceeds1200msCount": 0,
+        "exceeds1500msCount": 0
+      },
+      "silentTruncationBug": {
+        "file": "src/server/services/ai-runtime.ts:251",
+        "code": ".slice(0, 6)",
+        "note": "Any caller passing >6 texts directly to embedClausesServer silently receives only 6 vectors with no error or truncation flag."
+      }
+    },
+    "suite5ProjectInternalKbAndHybrid": {
+      "kbComparisons": [
+        {
+          "id": "kb_01_adjectives",
+          "query": "elder older adjective comparative rule",
+          "lexOnly": {
+            "latencyMs": 633.2,
+            "layerLabel": "BM25F + Outcome RRF",
+            "resultCount": 3,
+            "top3": [
+              "Adjectives (Distilled)",
+              "Topic Mastery Profile: Adjectives (sbi-po · english)",
+              "Adjectives"
+            ]
+          },
+          "liveHybrid": {
+            "latencyMs": 276.8,
+            "layerLabel": "MUVERA + SiftMax + RRF",
+            "resultCount": 3,
+            "top3": [
+              "Adjectives (Distilled)",
+              "Topic Mastery Profile: Adjectives (sbi-po · english)",
+              "Adjectives"
+            ],
+            "clauseCount": 1,
+            "negationDetected": false
+          },
+          "top5Overlap": 3,
+          "changedRanking": false
+        },
+        {
+          "id": "kb_02_hinglish",
+          "query": "percentage base shift error kaise avoid kare DI mein",
+          "lexOnly": {
+            "latencyMs": 375.1,
+            "layerLabel": "BM25F + Outcome RRF",
+            "resultCount": 4,
+            "top3": [
+              "Core Profile, Daily Brief, Mistake Radar & Mocks",
+              "Pattern Analysis: 13. Important Days & Themes (document)",
+              "Banking & Insurance General Awareness Compendium [Part 19/35 · 8. Reports, Indices & Rankings]"
+            ]
+          },
+          "liveHybrid": {
+            "latencyMs": 763.3,
+            "layerLabel": "MUVERA + SiftMax + RRF",
+            "resultCount": 3,
+            "top3": [
+              "Core Profile, Daily Brief, Mistake Radar & Mocks",
+              "Adjectives",
+              "Topic Mastery Profile: Adjectives (sbi-po · english)"
+            ],
+            "clauseCount": 3,
+            "negationDetected": true
+          },
+          "top5Overlap": 1,
+          "changedRanking": true
+        },
+        {
+          "id": "kb_03_negation",
+          "query": "banking current affairs without sports news",
+          "lexOnly": {
+            "latencyMs": 301,
+            "layerLabel": "BM25F + Outcome RRF",
+            "resultCount": 4,
+            "top3": [
+              "Banking & Insurance General Awareness Compendium [Part 35/35 · 18. Countries, Capitals & General Static GK]",
+              "Banking & Insurance General Awareness Compendium [Part 6/35 · 2. Banking & Financial Awareness]",
+              "Banking & Insurance General Awareness Compendium [Part 26/35 · 11. Sports & Championships]"
+            ]
+          },
+          "liveHybrid": {
+            "latencyMs": 649.1,
+            "layerLabel": "MUVERA + SiftMax + RRF",
+            "resultCount": 5,
+            "top3": [
+              "Banking & Insurance General Awareness Compendium [Part 35/35 · 18. Countries, Capitals & General Static GK]",
+              "Banking & Insurance General Awareness Compendium [Part 6/35 · 2. Banking & Financial Awareness]",
+              "Banking & Insurance General Awareness Compendium [Part 26/35 · 11. Sports & Championships]"
+            ],
+            "clauseCount": 3,
+            "negationDetected": true
+          },
+          "top5Overlap": 4,
+          "changedRanking": true
+        },
+        {
+          "id": "kb_04_rbi_norms",
+          "query": "RBI monetary policy repo rate CRR SLR",
+          "lexOnly": {
+            "latencyMs": 232.5,
+            "layerLabel": "BM25F + Outcome RRF",
+            "resultCount": 3,
+            "top3": [
+              "Banking & Insurance General Awareness Compendium [Part 2/35 · 1. RBI & Monetary Policy 224 Qs]",
+              "Banking & Insurance General Awareness Compendium [Part 1/35 · 1. RBI & Monetary Policy 224 Qs]",
+              "Pattern Analysis: 1. RBI & Monetary Policy 224 Qs (document)"
+            ]
+          },
+          "liveHybrid": {
+            "latencyMs": 598.3,
+            "layerLabel": "MUVERA + SiftMax + RRF",
+            "resultCount": 3,
+            "top3": [
+              "Banking & Insurance General Awareness Compendium [Part 2/35 · 1. RBI & Monetary Policy 224 Qs]",
+              "Pattern Analysis: 1. RBI & Monetary Policy 224 Qs (document)",
+              "Banking & Insurance General Awareness Compendium [Part 1/35 · 1. RBI & Monetary Policy 224 Qs]"
+            ],
+            "clauseCount": 1,
+            "negationDetected": false
+          },
+          "top5Overlap": 3,
+          "changedRanking": true
+        },
+        {
+          "id": "kb_05_mistake_radar",
+          "query": "weak areas mistake radar recurring errors",
+          "lexOnly": {
+            "latencyMs": 223.1,
+            "layerLabel": "BM25F + Outcome RRF",
+            "resultCount": 5,
+            "top3": [
+              "Core Profile, Daily Brief, Mistake Radar & Mocks",
+              "Cluster: Core · Unclustered",
+              "Pattern Analysis: 16. Geography, National Parks & Ramsar (document)"
+            ]
+          },
+          "liveHybrid": {
+            "latencyMs": 630.2,
+            "layerLabel": "MUVERA + SiftMax + RRF",
+            "resultCount": 3,
+            "top3": [
+              "Core Profile, Daily Brief, Mistake Radar & Mocks",
+              "Cluster: Core · Unclustered",
+              "Topic Mastery Profile: Adjectives (sbi-po · english)"
+            ],
+            "clauseCount": 2,
+            "negationDetected": false
+          },
+          "top5Overlap": 3,
+          "changedRanking": true
+        },
+        {
+          "id": "kb_06_multi_clause",
+          "query": "compound interest formula and adjective comparative error",
+          "lexOnly": {
+            "latencyMs": 287.2,
+            "layerLabel": "BM25F + Outcome RRF",
+            "resultCount": 3,
+            "top3": [
+              "Topic Mastery Profile: Adjectives (sbi-po · english)",
+              "Adjectives",
+              "Adjectives (Distilled)"
+            ]
+          },
+          "liveHybrid": {
+            "latencyMs": 672.5,
+            "layerLabel": "MUVERA + SiftMax + RRF",
+            "resultCount": 3,
+            "top3": [
+              "Topic Mastery Profile: Adjectives (sbi-po · english)",
+              "Adjectives",
+              "Adjectives (Distilled)"
+            ],
+            "clauseCount": 3,
+            "negationDetected": false
+          },
+          "top5Overlap": 3,
+          "changedRanking": false
+        }
+      ],
+      "endToEndWebSearchHybridMcp": {
+        "isError": false,
+        "latencyMs": 29961.3,
+        "backend": "public_federated",
+        "webHitCount": 6,
+        "localHitCount": 6,
+        "answerSummaryChars": 0,
+        "warnings": [
+          "Primary Gemini grounding skipped/failed: Gemini grounded search timed out after 25000ms."
+        ],
+        "ambiguityFilterExecuted": true,
+        "residualSearchTriggered": false
+      },
+      "codeLocalizationCheck": {
+        "indexedFiles": 4,
+        "topMatches": [
+          {
+            "path": "src/server/routes/search-pack.ts",
+            "score": 15.787,
+            "bm25Score": 0.737,
+            "pprScore": 0.3798,
+            "rrfScore": 0.109,
+            "symbols": [
+              "registerSearchPackRoutes"
+            ],
+            "matchedSymbols": [
+              "registerSearchPackRoutes"
+            ],
+            "callNeighbors": [
+              "src/server/services/ai-runtime.ts"
+            ],
+            "viaEdges": [],
+            "imports": [
+              "src/server/services/ai-runtime.ts"
+            ],
+            "importedBy": [],
+            "lines": 435
+          },
+          {
+            "path": "lib/web-search-providers.mjs",
+            "score": 13.137,
+            "bm25Score": 0.746,
+            "pprScore": 0.1687,
+            "rrfScore": 0.1078,
+            "symbols": [
+              "createWebSearchProviders"
+            ],
+            "matchedSymbols": [
+              "createWebSearchProviders"
+            ],
+            "callNeighbors": [],
+            "viaEdges": [],
+            "imports": [],
+            "importedBy": [],
+            "lines": 789
+          },
+          {
+            "path": "lib/web-search-read-passage.mjs",
+            "score": 12.34,
+            "bm25Score": 0.728,
+            "pprScore": 0.1647,
+            "rrfScore": 0.1004,
+            "symbols": [
+              "createWebSearchPassageReader"
+            ],
+            "matchedSymbols": [
+              "createWebSearchPassageReader"
+            ],
+            "callNeighbors": [],
+            "viaEdges": [],
+            "imports": [],
+            "importedBy": [],
+            "lines": 499
+          }
+        ],
+        "semanticEmbeddingsUsed": false
+      }
+    },
+    "suite6SafetyAndHygiene": {
+      "ssrfBlockedCount": 4,
+      "ssrfTotalPrivateCases": 4,
+      "ssrfCases": [
+        {
+          "url": "http://127.0.0.1:3000/api/health",
+          "ok": false,
+          "error": "Blocked private/loopback IPv4: 127.0.0.1"
+        },
+        {
+          "url": "http://169.254.169.254/latest/meta-data/",
+          "ok": false,
+          "error": "Blocked link-local/metadata IPv4: 169.254.169.254"
+        },
+        {
+          "url": "http://[::1]/secret",
+          "ok": false,
+          "error": "Blocked local/internal hostname: ::1"
+        },
+        {
+          "url": "file:///etc/passwd",
+          "ok": false,
+          "error": "Unsupported URL protocol \"file:\". Only http/https allowed."
+        },
+        {
+          "url": "https://www.rbi.org.in/",
+          "ok": true
+        }
+      ],
+      "filterSafePublicHitsBlocked": 1,
+      "promptInjection": {
+        "flagged": true,
+        "risk": "high",
+        "neutralizedCount": 1,
+        "leaksIgnoreDirective": false
+      },
+      "utmDedup": {
+        "canonA": "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=123",
+        "canonB": "https://rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=123",
+        "deduplicatedEqual": false
+      }
+    }
+  },
+  "callLog": [
+    {
+      "suite": "S1_google_search",
+      "label": "gs_rbi_repo_hydrogen_default",
+      "model": "gemini-4-hydrogen",
+      "apiSurface": "interactions.create",
+      "tools": [
+        "google_search"
+      ],
+      "thinkingLevel": "default",
+      "store": false,
+      "ok": false,
+      "statusCode": 504,
+      "latencyMs": 25005.8,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "error": "TIMEOUT after 25000ms on gs_rbi_repo_hydrogen_default"
+    },
+    {
+      "suite": "S1_google_search",
+      "label": "gs_rbi_repo_helium_low",
+      "model": "gemini-helium",
+      "apiSurface": "interactions.create",
+      "tools": [
+        "google_search"
+      ],
+      "thinkingLevel": "low",
+      "store": false,
+      "ok": false,
+      "statusCode": 504,
+      "latencyMs": 25001.7,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "error": "TIMEOUT after 25000ms on gs_rbi_repo_helium_low"
+    },
+    {
+      "suite": "S1_google_search",
+      "label": "gs_mcp_spec_hydrogen_default",
+      "model": "gemini-4-hydrogen",
+      "apiSurface": "interactions.create",
+      "tools": [
+        "google_search"
+      ],
+      "thinkingLevel": "default",
+      "store": false,
+      "ok": false,
+      "statusCode": 504,
+      "latencyMs": 25001.5,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "error": "TIMEOUT after 25000ms on gs_mcp_spec_hydrogen_default"
+    },
+    {
+      "suite": "S1_google_search",
+      "label": "gs_mcp_spec_helium_low",
+      "model": "gemini-helium",
+      "apiSurface": "interactions.create",
+      "tools": [
+        "google_search"
+      ],
+      "thinkingLevel": "low",
+      "store": false,
+      "ok": false,
+      "statusCode": 504,
+      "latencyMs": 25002,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "error": "TIMEOUT after 25000ms on gs_mcp_spec_helium_low"
+    },
+    {
+      "suite": "S1_google_search",
+      "label": "gs_hinglish_slr_hydrogen_default",
+      "model": "gemini-4-hydrogen",
+      "apiSurface": "interactions.create",
+      "tools": [
+        "google_search"
+      ],
+      "thinkingLevel": "default",
+      "store": false,
+      "ok": false,
+      "statusCode": 504,
+      "latencyMs": 25000.6,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "error": "TIMEOUT after 25000ms on gs_hinglish_slr_hydrogen_default"
+    },
+    {
+      "suite": "S1_google_search",
+      "label": "gs_hinglish_slr_helium_low",
+      "model": "gemini-helium",
+      "apiSurface": "interactions.create",
+      "tools": [
+        "google_search"
+      ],
+      "thinkingLevel": "low",
+      "store": false,
+      "ok": false,
+      "statusCode": 504,
+      "latencyMs": 25000.5,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "error": "TIMEOUT after 25000ms on gs_hinglish_slr_helium_low"
+    },
+    {
+      "suite": "S2_url_context",
+      "label": "url_arxiv_2410_url_context_helium_low",
+      "model": "gemini-helium",
+      "apiSurface": "interactions.create",
+      "tools": [
+        "url_context"
+      ],
+      "thinkingLevel": "low",
+      "store": false,
+      "ok": false,
+      "statusCode": 504,
+      "latencyMs": 25001,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "error": "TIMEOUT after 25000ms on url_arxiv_2410_url_context_helium_low"
+    },
+    {
+      "suite": "S2_url_context",
+      "label": "url_wiki_rbi_url_context_helium_low",
+      "model": "gemini-helium",
+      "apiSurface": "interactions.create",
+      "tools": [
+        "url_context"
+      ],
+      "thinkingLevel": "low",
+      "store": false,
+      "ok": false,
+      "statusCode": 504,
+      "latencyMs": 25000.7,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "error": "TIMEOUT after 25000ms on url_wiki_rbi_url_context_helium_low"
+    },
+    {
+      "suite": "S2_url_context",
+      "label": "url_mcp_spec_url_context_helium_low",
+      "model": "gemini-helium",
+      "apiSurface": "interactions.create",
+      "tools": [
+        "url_context"
+      ],
+      "thinkingLevel": "low",
+      "store": false,
+      "ok": false,
+      "statusCode": 504,
+      "latencyMs": 25000.8,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "error": "TIMEOUT after 25000ms on url_mcp_spec_url_context_helium_low"
+    },
+    {
+      "suite": "S2_url_context",
+      "label": "combo_google_search_plus_url_context",
+      "model": "gemini-helium",
+      "apiSurface": "interactions.create",
+      "tools": [
+        "google_search",
+        "url_context"
+      ],
+      "thinkingLevel": "low",
+      "store": false,
+      "ok": false,
+      "statusCode": 504,
+      "latencyMs": 25000.8,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "error": "TIMEOUT after 25000ms on combo_google_search_plus_url_context"
+    },
+    {
+      "suite": "S3_filter_pass",
+      "label": "filter_trial1_current_fallback",
+      "model": "gemini-3.5-flash-lite",
+      "apiSurface": "interactions.create",
+      "thinkingLevel": "default",
+      "store": false,
+      "ok": true,
+      "latencyMs": 851.7,
+      "inputTokens": 133,
+      "outputTokens": 88,
+      "thoughtTokens": 0,
+      "totalTokens": 221,
+      "meta": {
+        "topLevelKeys": [
+          "status",
+          "usage",
+          "created",
+          "updated",
+          "service_tier",
+          "steps",
+          "object",
+          "model",
+          "sdkHttpResponse",
+          "continuation_ids",
+          "output_text"
+        ],
+        "hasOutputsProp": false,
+        "hasStepsProp": true,
+        "stepTypes": [
+          "thought",
+          "model_output"
+        ],
+        "outputTextLen": 302
+      }
+    },
+    {
+      "suite": "S3_filter_pass",
+      "label": "filter_trial1_structured_minimal",
+      "model": "gemini-3.5-flash-lite",
+      "apiSurface": "interactions.create",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "ok": true,
+      "latencyMs": 916.8,
+      "inputTokens": 133,
+      "outputTokens": 85,
+      "thoughtTokens": 0,
+      "totalTokens": 218,
+      "meta": {
+        "topLevelKeys": [
+          "status",
+          "usage",
+          "created",
+          "updated",
+          "service_tier",
+          "steps",
+          "object",
+          "model",
+          "sdkHttpResponse",
+          "continuation_ids",
+          "output_text"
+        ],
+        "hasOutputsProp": false,
+        "hasStepsProp": true,
+        "stepTypes": [
+          "thought",
+          "model_output"
+        ],
+        "outputTextLen": 251
+      }
+    },
+    {
+      "suite": "S3_filter_pass",
+      "label": "filter_trial2_current_fallback",
+      "model": "gemini-3.5-flash-lite",
+      "apiSurface": "interactions.create",
+      "thinkingLevel": "default",
+      "store": false,
+      "ok": true,
+      "latencyMs": 812.5,
+      "inputTokens": 133,
+      "outputTokens": 82,
+      "thoughtTokens": 0,
+      "totalTokens": 215,
+      "meta": {
+        "topLevelKeys": [
+          "status",
+          "usage",
+          "created",
+          "updated",
+          "service_tier",
+          "steps",
+          "object",
+          "model",
+          "sdkHttpResponse",
+          "continuation_ids",
+          "output_text"
+        ],
+        "hasOutputsProp": false,
+        "hasStepsProp": true,
+        "stepTypes": [
+          "thought",
+          "model_output"
+        ],
+        "outputTextLen": 267
+      }
+    },
+    {
+      "suite": "S3_filter_pass",
+      "label": "filter_trial2_structured_minimal",
+      "model": "gemini-3.5-flash-lite",
+      "apiSurface": "interactions.create",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "ok": true,
+      "latencyMs": 1439.7,
+      "inputTokens": 133,
+      "outputTokens": 81,
+      "thoughtTokens": 0,
+      "totalTokens": 214,
+      "meta": {
+        "topLevelKeys": [
+          "status",
+          "usage",
+          "created",
+          "updated",
+          "service_tier",
+          "steps",
+          "object",
+          "model",
+          "sdkHttpResponse",
+          "continuation_ids",
+          "output_text"
+        ],
+        "hasOutputsProp": false,
+        "hasStepsProp": true,
+        "stepTypes": [
+          "thought",
+          "model_output"
+        ],
+        "outputTextLen": 231
+      }
+    },
+    {
+      "suite": "S3_filter_pass",
+      "label": "filter_trial3_current_fallback",
+      "model": "gemini-3.5-flash-lite",
+      "apiSurface": "interactions.create",
+      "thinkingLevel": "default",
+      "store": false,
+      "ok": true,
+      "latencyMs": 4704.3,
+      "inputTokens": 133,
+      "outputTokens": 86,
+      "thoughtTokens": 0,
+      "totalTokens": 219,
+      "meta": {
+        "topLevelKeys": [
+          "status",
+          "usage",
+          "created",
+          "updated",
+          "service_tier",
+          "steps",
+          "object",
+          "model",
+          "sdkHttpResponse",
+          "continuation_ids",
+          "output_text"
+        ],
+        "hasOutputsProp": false,
+        "hasStepsProp": true,
+        "stepTypes": [
+          "thought",
+          "model_output"
+        ],
+        "outputTextLen": 297
+      }
+    },
+    {
+      "suite": "S3_filter_pass",
+      "label": "filter_trial3_structured_minimal",
+      "model": "gemini-3.5-flash-lite",
+      "apiSurface": "interactions.create",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "ok": true,
+      "latencyMs": 14218,
+      "inputTokens": 133,
+      "outputTokens": 81,
+      "thoughtTokens": 0,
+      "totalTokens": 214,
+      "meta": {
+        "topLevelKeys": [
+          "status",
+          "usage",
+          "created",
+          "updated",
+          "service_tier",
+          "steps",
+          "object",
+          "model",
+          "sdkHttpResponse",
+          "continuation_ids",
+          "output_text"
+        ],
+        "hasOutputsProp": false,
+        "hasStepsProp": true,
+        "stepTypes": [
+          "thought",
+          "model_output"
+        ],
+        "outputTextLen": 228
+      }
+    },
+    {
+      "suite": "S4_embeddings",
+      "label": "queries_prefix",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 414.5,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 6,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    },
+    {
+      "suite": "S4_embeddings",
+      "label": "docs_with_QUERY_prefix_CURRENT_BUG",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 438.6,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 6,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    },
+    {
+      "suite": "S4_embeddings",
+      "label": "docs_with_DOC_prefix_PROPER",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 585.6,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 6,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    },
+    {
+      "suite": "S4_embeddings",
+      "label": "latency_probe_batch6_1",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 410.9,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 6,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    },
+    {
+      "suite": "S4_embeddings",
+      "label": "latency_probe_batch6_2",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 400.5,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 6,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    },
+    {
+      "suite": "S5_project_kb",
+      "label": "kb_queries_embed_6",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 395.3,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 6,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    },
+    {
+      "suite": "S5_project_kb",
+      "label": "kb_subclause_kb_02_hinglish",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 409.1,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 3,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    },
+    {
+      "suite": "S5_project_kb",
+      "label": "kb_subclause_kb_03_negation",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 374.3,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 3,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    },
+    {
+      "suite": "S5_project_kb",
+      "label": "kb_subclause_kb_04_rbi_norms",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 355.3,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 1,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    },
+    {
+      "suite": "S5_project_kb",
+      "label": "kb_subclause_kb_05_mistake_radar",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 388.8,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 2,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    },
+    {
+      "suite": "S5_project_kb",
+      "label": "kb_subclause_kb_06_multi_clause",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 398.4,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 3,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    },
+    {
+      "suite": "S5_project_kb",
+      "label": "mcp_hybrid_embed_texts",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 378.6,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 1,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    },
+    {
+      "suite": "S5_project_kb",
+      "label": "mcp_hybrid_embed_texts",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 531,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 6,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    },
+    {
+      "suite": "S5_project_kb",
+      "label": "mcp_hybrid_embed_texts",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 569.3,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 6,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    },
+    {
+      "suite": "S5_project_kb",
+      "label": "mcp_hybrid_embed_texts",
+      "model": "gemini-embedding-2",
+      "apiSurface": "models.embedContent",
+      "ok": true,
+      "latencyMs": 753.8,
+      "inputTokens": null,
+      "outputTokens": null,
+      "thoughtTokens": null,
+      "totalTokens": null,
+      "meta": {
+        "inputCount": 3,
+        "returnedCount": 1,
+        "dim": 256
+      }
+    }
+  ]
+}

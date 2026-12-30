@@ -270,9 +270,12 @@ export function stripDimSteerBlock(prompt) {
     if (startIdx === -1)
         return src.trim();
     const endIdx = src.indexOf(COMPACT_BLOCK_END, startIdx);
-    if (endIdx === -1)
-        return src.trim();
     const before = src.slice(0, startIdx).trim();
+    if (endIdx === -1) {
+        const nextBlank = src.indexOf('\n\n', startIdx);
+        const afterUnclosed = nextBlank === -1 ? '' : src.slice(nextBlank + 2).trim();
+        return [before, afterUnclosed].filter(Boolean).join('\n\n').trim();
+    }
     const after = src.slice(endIdx + COMPACT_BLOCK_END.length).trim();
     return [before, after].filter(Boolean).join('\n\n').trim();
 }

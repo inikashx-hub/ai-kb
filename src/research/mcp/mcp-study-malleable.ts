@@ -301,10 +301,13 @@ function stripFramingSuffix(text: string): string {
   return text.trim();
 }
 
-function fitWithFramingSuffix(core: string, suffix: string, maxLen: number): string {
+function fitWithFramingSuffix(core: string, suffix: string, maxLen: number, preserveCore = false): string {
   const cleanCore = cleanText(core, maxLen);
   const cleanSuffix = cleanText(suffix, maxLen);
   if (!cleanSuffix) return cleanCore;
+  if (preserveCore) {
+    return cleanCore ? `${cleanCore}${FRAMING_MARKER}${cleanSuffix}` : cleanSuffix;
+  }
   const overhead = FRAMING_MARKER.length + cleanSuffix.length;
   if (overhead >= maxLen) {
     return cleanSuffix.slice(0, maxLen);
@@ -329,42 +332,48 @@ export function adaptExplainerBody(
     return fitWithFramingSuffix(
       core,
       `Intuition view: focus on the direction and active reference base in the ${domainAdj} analogy before symbols.`,
-      480
+      480,
+      true
     );
   }
   if (controls.depth === 'intuition' && controls.abstraction === 'formal') {
     return fitWithFramingSuffix(
       core,
       `Intuition + Formal notation${fNote}: anchor what each symbolic multiplier represents physically before deriving digits.`,
-      480
+      480,
+      true
     );
   }
   if (controls.depth === 'rigorous' && controls.abstraction === 'formal') {
     return fitWithFramingSuffix(
       core,
       `Formal derivation${fNote}: verify factor composition, domain invariants, and second-order cross-terms explicitly.`,
-      480
+      480,
+      true
     );
   }
   if (controls.depth === 'rigorous') {
     return fitWithFramingSuffix(
       core,
       `Rigorous focus${fNote}: trace exact numeric sensitivity and boundary conditions across steps.`,
-      480
+      480,
+      true
     );
   }
   if (controls.depth === 'intuition') {
     return fitWithFramingSuffix(
       core,
       'Quick intuition: picture why sequential scaling behaves differently from simple addition.',
-      480
+      480,
+      true
     );
   }
   if (controls.abstraction === 'formal') {
     return fitWithFramingSuffix(
       core,
       `Formal notation${fNote}: keep symbolic multipliers and reference indices explicit.`,
-      480
+      480,
+      true
     );
   }
   return cleanText(core, 480);

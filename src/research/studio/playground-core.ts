@@ -402,7 +402,7 @@ export function estimateTokens(text: string): number {
 }
 function tokenizeContent(text: string): string[] {
     const stop = new Set(STOP_WORDS);
-    const raw = String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const raw = String(text || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
     return raw ? raw.split(/\s+/).filter((tok) => tok.length >= 2 && !stop.has(tok)) : [];
 }
 function jaccardSimilarity(a: readonly string[], b: readonly string[]): number {
@@ -554,13 +554,14 @@ export function evaluateGroundedCacheGates(entry: GroundedCacheEntry | null | un
         };
     }
     const qSim = jaccardSimilarity(tokenizeContent(query), tokenizeContent(entry.query));
-    const eOverlap = jaccardSimilarity(evidence.map((e) => e.id), entry.evidenceIds);
+    const hasEvidence = evidence.length > 0 && entry.evidenceIds.length > 0;
+    const eOverlap = hasEvidence ? jaccardSimilarity(evidence.map((e) => e.id), entry.evidenceIds) : 0;
     const versionMatch = Boolean(sourceVersion) && entry.sourceVersion === sourceVersion;
     const evidenceLexicon = new Set(tokenizeContent(evidence.map((e) => `${e.title} ${e.text}`).join(' ')));
-    const lexicalSupport = evidence.length === 0 ? 0.5 : tokenCoverage(tokenizeContent(entry.responseText), evidenceLexicon);
+    const lexicalSupport = evidence.length === 0 ? 0 : tokenCoverage(tokenizeContent(entry.responseText), evidenceLexicon);
     const gates: GroundedCacheGate[] = [
         { gate: 'query_similarity', label: 'Query Similarity', passed: qSim >= 0.72, score: Number(qSim.toFixed(2)), threshold: 0.72, detail: qSim >= 0.72 ? 'Query semantics align with cached prompt.' : 'Prompt drifted beyond safe similarity bound.' },
-        { gate: 'evidence_overlap', label: 'Evidence Overlap', passed: eOverlap >= 0.8, score: Number(eOverlap.toFixed(2)), threshold: 0.8, detail: eOverlap >= 0.8 ? 'Same attached KB evidence subset.' : 'Evidence chunks changed since cached run.' },
+        { gate: 'evidence_overlap', label: 'Evidence Overlap', passed: hasEvidence && eOverlap >= 0.8, score: Number(eOverlap.toFixed(2)), threshold: 0.8, detail: hasEvidence && eOverlap >= 0.8 ? 'Same attached KB evidence subset.' : 'Evidence chunks missing or changed since cached run.' },
         { gate: 'source_version', label: 'Source Version', passed: versionMatch, score: versionMatch ? 1 : 0, threshold: 1, detail: versionMatch ? `Matches build/source version ${sourceVersion}.` : `Stale version (${entry.sourceVersion || 'none'} vs ${sourceVersion || 'none'}).` },
         { gate: 'lexical_support', label: 'Lexical Support', passed: lexicalSupport >= 0.45, score: Number(lexicalSupport.toFixed(2)), threshold: 0.45, detail: lexicalSupport >= 0.45 ? 'Cached claims remain lexically grounded.' : 'Insufficient lexical overlap with current evidence.' },
     ];
@@ -607,7 +608,7 @@ export function auditCiteGuardSentences(responseText: string, evidence: readonly
         const isExplicitAbstain = lower.includes('not found in') || lower.includes('insufficient evidence') || lower.includes('cannot confirm');
         const claimPcts = [...sentence.matchAll(/\b\d+(?:\.\d+)?%/g)].map((m) => m[0]);
         const bestPcts = bestText ? new Set([...bestText.matchAll(/\b\d+(?:\.\d+)?%/g)].map((m) => m[0])) : null;
-        const hasConflictingPct = Boolean(claimPcts.length > 0 && bestPcts && bestPcts.size > 0 && claimPcts.some((p) => !bestPcts.has(p)));
+        const hasConflictingPct = Boolean(claimPcts.length > 0 && bestText && (!bestPcts || bestPcts.size === 0 || claimPcts.some((p) => !bestPcts.has(p))));
         const status: CiteGuardSentence['status'] =
             chunkIndexes.length === 0 ? (isExplicitAbstain ? 'weak' : 'abstain') :
             (hasUnknownCitationId || hasConflictingPct) ? 'abstain' :
@@ -725,7 +726,11 @@ function compareLeafValues(path: string, left: unknown, right: unknown, diffs: S
             return 1;
         }
         if (typeof left === 'string' && typeof right === 'string') {
-            const sim = jaccardSimilarity(tokenizeContent(left), tokenizeContent(right));
+            const tokL = tokenizeContent(left);
+            const tokR = tokenizeContent(right);
+            const sim = (tokL.length === 0 && tokR.length === 0)
+                ? (normalizeScalarString(left) === normalizeScalarString(right) ? 1 : 0)
+                : jaccardSimilarity(tokL, tokR);
             const kind = sim >= 0.65 ? 'type_equivalent' : 'value_drift';
             diffs.push({ path, kind, leftValue: left.slice(0, 80), rightValue: right.slice(0, 80), similarity: Number(sim.toFixed(2)) });
             return sim;
@@ -929,6 +934,12 @@ function validateSchemaNode(path: string, value: unknown, schema: Record<string,
     else if (expectedType === 'boolean' && typeof value !== 'boolean') {
         issues.push({ path, message: `Expected boolean, received ${typeof value}.` });
     }
+    if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+        const matched = schema.enum.some((allowed) => Object.is(allowed, value) || JSON.stringify(allowed) === JSON.stringify(value));
+        if (!matched) {
+            issues.push({ path, message: `Value ${JSON.stringify(value)} is not in allowed enum [${schema.enum.map((v) => JSON.stringify(v)).join(', ')}].` });
+        }
+    }
 }
 export function validateJsonAgainstSimpleSchema(rawJson: string, schemaRaw: string): SchemaCheckResult {
     const data = tryParseJson(rawJson);
@@ -964,7 +975,17 @@ export function validateJsonAgainstSimpleSchema(rawJson: string, schemaRaw: stri
  * diminishing marginal returns.
  */
 export function analyzeThinkingTrajectory(runs: readonly ThinkingBudgetPoint[]): ThinkingTrajectoryReport {
-    const ordered = [...runs].sort((a, b) => THINKING_LEVEL_RANK[a.thinkingLevel] - THINKING_LEVEL_RANK[b.thinkingLevel]);
+    const rankOf = (lvl: PlaygroundThinkingLevel): number => THINKING_LEVEL_RANK[lvl] ?? -1;
+    const sanitized: ThinkingBudgetPoint[] = runs
+        .filter((pt) => pt && typeof pt === 'object' && rankOf(pt.thinkingLevel) >= 0)
+        .map((pt) => ({
+            ...pt,
+            peemScore: Number.isFinite(pt.peemScore) ? pt.peemScore : 0,
+            outputTokensEst: Number.isFinite(pt.outputTokensEst) ? pt.outputTokensEst : 0,
+            groundedPct: Number.isFinite(pt.groundedPct) ? pt.groundedPct : 0,
+            latencyMs: Number.isFinite(pt.latencyMs) ? pt.latencyMs : 0,
+        }));
+    const ordered = sanitized.sort((a, b) => rankOf(a.thinkingLevel) - rankOf(b.thinkingLevel));
     if (ordered.length === 0) {
         return {
             points: [],
@@ -1130,8 +1151,23 @@ export function exportInteractionsSdkCode(config: PlaygroundRunConfig, lang: Exp
     const combinedInput = evidenceBlock ? `${evidenceBlock}\n\nUser Task:\n${config.prompt}` : config.prompt;
     const parsedSchema = config.structuredOutput ? tryParseJson(config.jsonSchemaText) : { ok: false, value: null };
     if (lang === 'python') {
+        const toPythonLiteral = (val: unknown): string => {
+            if (val === null || val === undefined) return 'None';
+            if (typeof val === 'boolean') return val ? 'True' : 'False';
+            if (typeof val === 'number') return Number.isFinite(val) ? String(val) : 'None';
+            if (typeof val === 'string') return JSON.stringify(val);
+            if (Array.isArray(val)) return `[${val.map(toPythonLiteral).join(', ')}]`;
+            if (typeof val === 'object') {
+                return `{${Object.entries(val as Record<string, unknown>).map(([k, v]) => `${JSON.stringify(k)}: ${toPythonLiteral(v)}`).join(', ')}}`;
+            }
+            return 'None';
+        };
+        const pyGenCfg: Record<string, unknown> = { thinking_level: safeLevel };
+        if (typeof config.seed === 'number' && Number.isFinite(config.seed)) {
+            pyGenCfg.seed = Math.trunc(config.seed);
+        }
         const schemaLine = parsedSchema.ok
-            ? `    response_format={"type": "text", "mime_type": "application/json", "schema": ${JSON.stringify(parsedSchema.value)}},\n`
+            ? `    response_format={"type": "text", "mime_type": "application/json", "schema": ${toPythonLiteral(parsedSchema.value)}},\n`
             : '';
         return [
             'from google import genai',
@@ -1142,7 +1178,7 @@ export function exportInteractionsSdkCode(config: PlaygroundRunConfig, lang: Exp
             `    model=${JSON.stringify(config.model)},`,
             `    system_instruction=${JSON.stringify(config.systemInstruction)},`,
             `    input=${JSON.stringify(combinedInput)},`,
-            `    generation_config={"thinking_level": ${JSON.stringify(safeLevel)}},`,
+            `    generation_config=${toPythonLiteral(pyGenCfg)},`,
             `${schemaLine}    store=False,`,
             ')',
             '',
@@ -1150,11 +1186,15 @@ export function exportInteractionsSdkCode(config: PlaygroundRunConfig, lang: Exp
         ].join('\n');
     }
     if (lang === 'curl') {
+        const curlGenCfg: Record<string, unknown> = { thinking_level: safeLevel };
+        if (typeof config.seed === 'number' && Number.isFinite(config.seed)) {
+            curlGenCfg.seed = Math.trunc(config.seed);
+        }
         const payload: Record<string, unknown> = {
             model: config.model,
             system_instruction: config.systemInstruction,
             input: combinedInput,
-            generation_config: { thinking_level: safeLevel },
+            generation_config: curlGenCfg,
             store: false,
         };
         if (parsedSchema.ok) {
@@ -1164,11 +1204,12 @@ export function exportInteractionsSdkCode(config: PlaygroundRunConfig, lang: Exp
                 schema: parsedSchema.value,
             };
         }
+        const shellBody = JSON.stringify(payload, null, 2).replace(/'/g, `'\\''`);
         return [
             'curl -X POST https://generativelanguage.googleapis.com/v1/interactions \\',
             '  -H "Content-Type: application/json" \\',
             '  -H "x-goog-api-key: $GEMINI_API_KEY" \\',
-            `  -d '${JSON.stringify(payload, null, 2)}'`,
+            `  -d '${shellBody}'`,
         ].join('\n');
     }
     const responseFormatBlock = parsedSchema.ok

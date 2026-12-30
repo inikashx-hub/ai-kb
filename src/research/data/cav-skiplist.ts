@@ -212,13 +212,15 @@ export function verifyCavMembershipProof(proof: CavMerkleProof = {}, expectedRoo
   }
   let cur = proof.entryHash;
   for (const sib of Array.isArray(proof.siblings) ? proof.siblings : []) {
-    if (!sib?.hash) continue;
+    if (!sib || typeof sib.hash !== 'string' || !sib.hash.trim()) {
+      return { valid: false, reason: 'invalid_sibling_hash' };
+    }
     cur = sib.position === 'left'
       ? sha256HexSync(`cav-node:${sib.hash}:${cur}`)
       : sha256HexSync(`cav-node:${cur}:${sib.hash}`);
   }
   const targetRoot = expectedRootHash || proof.rootHash || '';
-  const hasNsRoots = Boolean(proof.namespaceRoots && typeof proof.namespaceRoots === 'object');
+  const hasNsRoots = Boolean(proof.namespaceRoots && typeof proof.namespaceRoots === 'object' && !Array.isArray(proof.namespaceRoots));
   if (!proof.namespaceRoot && !hasNsRoots) {
     return { valid: false, reason: 'missing_namespace_roots' };
   }
@@ -229,10 +231,18 @@ export function verifyCavMembershipProof(proof: CavMerkleProof = {}, expectedRoo
     return { valid: false, reason: 'missing_namespace_roots' };
   }
   if (hasNsRoots) {
-    const recomputedGlobal = computeGlobalRootFromNamespaces({
-      ...proof.namespaceRoots,
-      [proof.namespace]: cur,
-    });
+    const safeNsRoots: Record<string, string> = Object.create(null);
+    for (const k of Object.keys(proof.namespaceRoots as Record<string, unknown>)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      if (Object.prototype.hasOwnProperty.call(proof.namespaceRoots, k)) {
+        safeNsRoots[k] = String((proof.namespaceRoots as Record<string, unknown>)[k] ?? '');
+      }
+    }
+    if (proof.namespace === '__proto__' || proof.namespace === 'constructor' || proof.namespace === 'prototype') {
+      return { valid: false, reason: 'invalid_namespace' };
+    }
+    safeNsRoots[proof.namespace] = cur;
+    const recomputedGlobal = computeGlobalRootFromNamespaces(safeNsRoots);
     if (targetRoot && recomputedGlobal !== targetRoot) {
       return { valid: false, reason: 'global_root_mismatch', computedGlobal: recomputedGlobal };
     }
@@ -390,7 +400,7 @@ export function createSqlCavSkipListStore({ sql }: { sql: CavSqlAdapter }) {
       versionCounter,
       nextHash,
       canonicalCavJson(payloadObj),
-      Math.trunc(Number(nowMs) || Date.now())
+      Math.trunc(Number.isFinite(Number(nowMs)) && Number(nowMs) > 0 ? Number(nowMs) : Date.now())
     );
     return true;
   };
@@ -581,20 +591,20 @@ export function createSqlCavSkipListStore({ sql }: { sql: CavSqlAdapter }) {
       }
       if (verifyProofs) {
         if (!e.proof) {
-          if (!e.deleted || expectedRemoteRoot) {
-            rejected.push({ namespace: e.namespace, key: e.key, reason: 'missing_proof' });
-            continue;
-          }
-        } else {
-          const ver = verifyCavMembershipProof(e.proof, expectedRemoteRoot || e.proof.rootHash || '');
-          if (!ver.valid) {
-            rejected.push({ namespace: e.namespace, key: e.key, reason: ver.reason || 'proof_failed' });
-            continue;
-          }
+          rejected.push({ namespace: e.namespace, key: e.key, reason: 'missing_proof' });
+          continue;
+        }
+        const proofToVerify: CavMerkleProof = e.deleted
+          ? e.proof
+          : { ...e.proof, namespace: e.namespace, key: e.key, payload: e.payload };
+        const ver = verifyCavMembershipProof(proofToVerify, expectedRemoteRoot || e.proof.rootHash || '');
+        if (!ver.valid) {
+          rejected.push({ namespace: e.namespace, key: e.key, reason: ver.reason || 'proof_failed' });
+          continue;
         }
       }
       if (e.deleted) removeEntry(e.namespace, e.key);
-      else upsertEntry(e.namespace, e.key, e.payload, e.updatedAtMs || Date.now());
+      else upsertEntry(e.namespace, e.key, e.payload, Number.isFinite(Number(e.updatedAtMs)) ? Number(e.updatedAtMs) : Date.now());
       appliedCount += 1;
     }
     const nextState = getMerkleState();

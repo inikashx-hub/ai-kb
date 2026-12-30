@@ -247,6 +247,7 @@ export function createRealtimeWebSearchExecutor({
   const {
     runGeminiGroundedSearch,
     runGeminiFilterPass,
+    runGeminiUrlContext,
     runSerpFallback,
     runSingleSubQuery,
   } = createWebSearchProviders({
@@ -277,6 +278,7 @@ export function createRealtimeWebSearchExecutor({
     workspaceId,
     enableCache,
     enableBrowserFallback,
+    runGeminiUrlContextImpl: runGeminiUrlContext,
     nowFn,
     effectiveResolvePublicHost,
     passageCache,

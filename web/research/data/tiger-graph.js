@@ -20,12 +20,21 @@ export function normalizeTemporalInterval({ validFromMs = undefined, validToMs =
     return { validFromMs: vf, validToMs: vt };
 }
 export function intervalOverlapsWindow(validFromMs, validToMs, startMs = 0, endMs = null) {
-    const vf = Math.max(0, Number(validFromMs) || 0);
-    const vt = validToMs === null || validToMs === undefined || validToMs === ''
+    const rawVf = Number(validFromMs);
+    let vf = Number.isFinite(rawVf) ? Math.max(0, rawVf) : 0;
+    const rawVt = validToMs === null || validToMs === undefined || validToMs === ''
         ? null
         : Number(validToMs);
-    const qs = Math.max(0, Number(startMs) || 0);
-    const qe = endMs === null || endMs === undefined || Number(endMs) <= 0 ? null : Number(endMs);
+    let vt = rawVt !== null && Number.isFinite(rawVt) ? Math.max(0, rawVt) : null;
+    if (vt !== null && vt < vf) {
+        const tmp = vf;
+        vf = vt;
+        vt = tmp;
+    }
+    const rawQs = Number(startMs);
+    const qs = Number.isFinite(rawQs) ? Math.max(0, rawQs) : 0;
+    const rawQe = endMs === null || endMs === undefined ? Number.NaN : Number(endMs);
+    const qe = Number.isFinite(rawQe) && rawQe > 0 ? rawQe : null;
     if (qe !== null && vf > qe) {
         return false;
     }
@@ -41,7 +50,8 @@ export function resolveTemporalQuerySpec(opts = {}, nowMs = Date.now()) {
     const tr = src.timeRange && typeof src.timeRange === 'object' ? src.timeRange : {};
     const merged = { ...tr, ...src };
     const label = String(merged.label || '').trim();
-    const refNow = Number(nowMs) || Date.now();
+    const rawNow = Number(nowMs);
+    const refNow = Number.isFinite(rawNow) && rawNow > 0 ? rawNow : Date.now();
     const asOfRaw = Number(merged.asOfMs);
     if (Number.isFinite(asOfRaw) && asOfRaw > 0) {
         const asOfMs = Math.trunc(asOfRaw);
@@ -354,9 +364,16 @@ export class TigerTemporalGraphIndex {
         return Array.from(dirty);
     }
     search({ localQVec = null, localQB1 = null, denseQVec = null, denseQB1 = null, startMs = 0, endMs = null, sourceKind = 'all', includeQuarantined = false, b1PruneThreshold = 0.08, queryTokens = [], topEntKeys = new Set(), limit = 10, nowMs = Date.now(), } = {}) {
-        const hasTimeFilter = (Number(startMs) > 0) || (endMs !== null && endMs !== undefined && Number(endMs) > 0);
-        const refEndMs = (hasTimeFilter && Number(endMs) > 0) ? Number(endMs) : (Number(nowMs) || Date.now());
-        const tokens = Array.isArray(queryTokens) ? queryTokens : [];
+        const rawStart = Number(startMs);
+        const effStart = Number.isFinite(rawStart) && rawStart > 0 ? rawStart : 0;
+        const rawEnd = endMs !== null && endMs !== undefined ? Number(endMs) : Number.NaN;
+        const effEnd = Number.isFinite(rawEnd) && rawEnd > 0 ? rawEnd : null;
+        const hasTimeFilter = effStart > 0 || effEnd !== null;
+        const rawNow = Number(nowMs);
+        const refEndMs = effEnd !== null ? effEnd : (Number.isFinite(rawNow) && rawNow > 0 ? rawNow : Date.now());
+        const tokens = Array.isArray(queryTokens)
+            ? queryTokens.map(t => String(t ?? '').trim().toLowerCase()).filter(Boolean)
+            : [];
         const entSet = topEntKeys instanceof Set ? topEntKeys : new Set(Array.isArray(topEntKeys) ? topEntKeys : []);
         const rangeCandidates = [];
         for (const node of this.nodes.values()) {
@@ -366,9 +383,9 @@ export class TigerTemporalGraphIndex {
                 continue;
             if (hasTimeFilter) {
                 const occ = Number(node.occurredAtMs || 0);
-                if (Number(startMs) > 0 && occ < Number(startMs))
+                if (effStart > 0 && occ < effStart)
                     continue;
-                if (endMs !== null && Number(endMs) > 0 && occ > Number(endMs))
+                if (effEnd !== null && occ > effEnd)
                     continue;
             }
             rangeCandidates.push(node);
@@ -388,9 +405,9 @@ export class TigerTemporalGraphIndex {
                     continue;
                 if (hasTimeFilter) {
                     const occ = Number(nObj.occurredAtMs || 0);
-                    if (Number(startMs) > 0 && occ < Number(startMs))
+                    if (effStart > 0 && occ < effStart)
                         continue;
-                    if (endMs !== null && Number(endMs) > 0 && occ > Number(endMs))
+                    if (effEnd !== null && occ > effEnd)
                         continue;
                 }
                 candidateMap.set(nObj.id, nObj);
@@ -428,7 +445,9 @@ export class TigerTemporalGraphIndex {
             const ageDays = Math.max(0, (refEndMs - Number(node.occurredAtMs || refEndMs)) / DAY_MS);
             const recencyBoost = 0.08 * Math.exp(-ageDays / 30);
             const entOverlap = entityKeys.reduce((acc, k) => acc + (entSet.has(k) ? 1 : 0), 0);
-            const score = Number(node.salience || 0.6) +
+            const rawSal = Number(node.salience);
+            const effSal = Number.isFinite(rawSal) ? Math.max(0, rawSal) : 0.6;
+            const score = effSal +
                 hits * 0.35 +
                 vecScore * 1.15 +
                 Math.min(0.24, entOverlap * 0.12) +
@@ -440,7 +459,7 @@ export class TigerTemporalGraphIndex {
                 title: node.title || '',
                 summary: node.summary || '',
                 entityKeys,
-                salience: Number(node.salience || 0.7),
+                salience: Number.isFinite(rawSal) ? rawSal : 0.7,
                 taintStatus: node.taintStatus || 'approved',
                 taintedReason: node.taintedReason || '',
                 occurredAtMs: Number(node.occurredAtMs || 0),

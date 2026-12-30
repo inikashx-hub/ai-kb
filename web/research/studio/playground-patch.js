@@ -373,6 +373,8 @@ function writeArrayFieldOp(arr, fieldPath, op, coercedValue) {
         return { ok: true, reverseOp: { op: 'add', path: op.path, value: prev } };
     }
     if (idx === -1) {
+        if (op.op !== 'add')
+            return { ok: false, error: `Append token "/-" is only valid for "add" operations, not "${op.op}".` };
         if (arr.length >= MAX_ARRAY_LEN)
             return { ok: false, error: `${fieldPath} is full (max ${MAX_ARRAY_LEN}).` };
         const pushedIdx = arr.length;
@@ -496,9 +498,7 @@ function conflictPathsOverlap(rootA, rootB) {
  * Checks whether proposed ops touch paths already modified after `baseRevision`.
  */
 export function detectPatchConflicts(ops, baseRevision, currentRevision, history) {
-    if (baseRevision === currentRevision)
-        return [];
-    if (baseRevision < 0 || baseRevision > currentRevision) {
+    if (!Number.isInteger(baseRevision) || !Number.isInteger(currentRevision) || baseRevision < 0 || baseRevision > currentRevision) {
         return [
             {
                 path: '/',
@@ -508,6 +508,8 @@ export function detectPatchConflicts(ops, baseRevision, currentRevision, history
             },
         ];
     }
+    if (baseRevision === currentRevision)
+        return [];
     const coveredRevs = new Set();
     const touchedSince = new Set();
     for (const entry of history) {
@@ -736,8 +738,18 @@ export function replayPatchLog(baseline, entries, targetRevision) {
         const entry = entries[i];
         if (!entry || typeof entry !== 'object' || !Array.isArray(entry.ops))
             continue;
-        if (!entry.undone && entry.revision <= maxRev) {
-            sorted.push(entry);
+        if (!entry.undone) {
+            if (!Number.isInteger(entry.revision) || entry.revision < 0) {
+                return {
+                    snapshot: working,
+                    revision,
+                    appliedCount,
+                    error: `Replay halted: invalid non-integer revision ${String(entry.revision)} at index ${i}.`,
+                };
+            }
+            if (entry.revision <= maxRev) {
+                sorted.push(entry);
+            }
         }
     }
     sorted.sort((a, b) => a.revision - b.revision);

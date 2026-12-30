@@ -12,7 +12,9 @@ export function resolveRetrievalIntentProfile(intent = "search") {
     const key = String(intent || "search").trim().toLowerCase();
     if (key === "side")
         return RETRIEVAL_INTENT_PROFILES.tutor;
-    return RETRIEVAL_INTENT_PROFILES[key] || RETRIEVAL_INTENT_PROFILES.search;
+    return Object.prototype.hasOwnProperty.call(RETRIEVAL_INTENT_PROFILES, key)
+        ? RETRIEVAL_INTENT_PROFILES[key]
+        : RETRIEVAL_INTENT_PROFILES.search;
 }
 export function inferItemHierarchyProfile(itemOrCand = {}) {
     const cand = itemOrCand && typeof itemOrCand === "object" ? itemOrCand : {};
@@ -106,7 +108,11 @@ export function classifyQueryGranularityIntent(query = "", intent = "search") {
         l1Score += 1.2;
         reasons.push("intent_synth_verify");
     }
-    if (/\b(?:examiner\s+patterns?|patterns?|digest|recurring|common\s+(?:mistakes?|traps?)|thought\s+shifts?|compare|comparison|difference\s+between|trends?)\b/i.test(qLow)) {
+    const l2CueWords = "(?:examiner\\s+patterns?|patterns?|digest|recurring|common\\s+(?:mistakes?|traps?)|thought\\s+shifts?|compare|comparison|difference\\s+between|trends?)";
+    const qForL2 = qLow
+        .replace(new RegExp(`\\b(?:no|not|without|skip|bina)\\s+${l2CueWords}\\b`, "gi"), " ")
+        .replace(new RegExp(`\\b${l2CueWords}\\s+(?:nahi|nhi|na|mat)\\b(?:\\s+(?:chahiye|chahie|do|batao|karna))?`, "gi"), " ");
+    if (new RegExp(`\\b${l2CueWords}\\b`, "i").test(qForL2)) {
         l2Score += 2.0;
         reasons.push("pattern_digest_cue");
     }
@@ -123,7 +129,11 @@ export function classifyQueryGranularityIntent(query = "", intent = "search") {
         l3Score += 1.5;
         reasons.push("numeric_or_year_token");
     }
-    if (/\b(?:formula|shortcut|trick|trap|solve|calculate|compute|prove|step\s+by\s+step|why\s+did|mistake|error|mock|circular)\b/i.test(qLow)) {
+    const l3CueWords = "(?:formula|shortcut|trick|trap|solve|calculate|compute|prove|step\\s+by\\s+step|why\\s+did|mistake|error|mock|circular)";
+    const qForL3 = qLow
+        .replace(new RegExp(`\\b(?:no|not|without|skip|bina)\\s+${l3CueWords}\\b`, "gi"), " ")
+        .replace(new RegExp(`\\b${l3CueWords}\\s+(?:nahi|nhi|na|mat)\\b(?:\\s+(?:chahiye|chahie|do|batao|karna))?`, "gi"), " ");
+    if (new RegExp(`\\b${l3CueWords}\\b`, "i").test(qForL3)) {
         l3Score += 1.6;
         reasons.push("granular_formula_or_trap_cue");
     }

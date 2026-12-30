@@ -1,0 +1,66 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 19,
+  "gate": "gate2",
+  "generatedAt": "2026-12-30T03:38:00.000Z",
+  "verdict": "SIMPLIFY_DEFERRED",
+  "originalGate1Sha256": "7b48fd25677f535c6555976dde6bca6b08cbd881fd97e58d1c351e58e7f1dd95",
+  "gate1RetestReport": "benchmarks/phase19-gate1-retest-report.json",
+  "gate1RetestSha256": "6d0ff6a6bdab47a1c131a455164fea0cc66e8a775b7d1ddedd916ac0bd485a99",
+  "closedGate1BugIds": [
+    "P19-B01",
+    "P19-B02",
+    "P19-B03",
+    "P19-B04",
+    "P19-B05",
+    "P19-B06",
+    "P19-B07",
+    "P19-B08",
+    "P19-B09",
+    "P19-B10",
+    "P19-B11",
+    "P19-B12",
+    "P19-B13",
+    "P19-B14",
+    "P19-B15",
+    "P19-B16",
+    "P19-B17",
+    "P19-B18"
+  ],
+  "openFindings": [
+    {
+      "id": "P19-G2-01",
+      "module": "playground-core",
+      "severity": "P2",
+      "status": "open",
+      "detail": "filterContextConformal at r=0.72 saved 48.8% live tokens (1214 vs 2372, 5/6 vs 5/6 accurate on retest; 4/6 vs 5/6 on baseline) but dropped edge chunk coverage on p19-rag-03 (quant_ds_edge). Evaluate raising default recall target to 0.85–0.90 during Gate-3 dogfooding."
+    }
+  ],
+  "physicalCleanup": {
+    "deleted": [],
+    "archived": [],
+    "simplifyDeferredModules": [
+      { "path": "src/research/studio/playground-core.ts", "loc": 1240, "reason": "19/19 exports actively used across 6 non-research callers" },
+      { "path": "src/research/studio/playground-mcp-web.ts", "loc": 979, "reason": "16/17 exports actively used across 6 non-research callers" },
+      { "path": "src/research/studio/playground-patch.ts", "loc": 996, "reason": "9/11 exports actively used across 6 non-research callers" },
+      { "path": "src/research/studio/playground-drive-bridge.ts", "loc": 799, "reason": "15/16 exports actively used across 3 non-research callers" },
+      { "path": "src/research/mcp/mcp-study-pedagogy.ts", "loc": 893, "reason": "13/17 exports actively used across 6 research callers" },
+      { "path": "src/research/data/search/knowledge-tracing.ts", "loc": 1423, "reason": "4/6 exports unused (67%); active callers in qbat, search/index, web-search-evidence" }
+    ]
+  },
+  "liveRetestSummary": {
+    "modelId": "gemini-3.5-flash-lite",
+    "thinkingLevel": "minimal",
+    "store": false,
+    "okPairs": 6,
+    "totalCalls": 12,
+    "failedCalls": 0,
+    "moduleAccurate": 5,
+    "baselineAccurate": 5,
+    "moduleTokensTotal": 1214,
+    "baselineTokensTotal": 2372,
+    "tokenSavingPct": 48.8,
+    "totalCostUsd": 0.000439
+  },
+  "safetySuite": "scripts/audit-phase19-gate2.test.ts"
+}

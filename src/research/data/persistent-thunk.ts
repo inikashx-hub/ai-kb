@@ -35,12 +35,15 @@ export function computeContentAddressedArtifactId({
   return `art_${key.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 56)}`;
 }
 
-function canonicalJson(val: unknown): string {
+function canonicalJson(val: unknown, seen = new WeakSet<object>()): string {
+  if (val === undefined) return 'null';
   if (val === null || typeof val !== 'object') return JSON.stringify(val);
-  if (Array.isArray(val)) return `[${val.map(canonicalJson).join(',')}]`;
+  if (seen.has(val as object)) return '"[Circular]"';
+  seen.add(val as object);
+  if (Array.isArray(val)) return `[${val.map(v => canonicalJson(v, seen)).join(',')}]`;
   const rec = val as Record<string, unknown>;
   const keys = Object.keys(rec).sort();
-  return `{${keys.map(k => `${JSON.stringify(k)}:${canonicalJson(rec[k])}`).join(',')}}`;
+  return `{${keys.map(k => `${JSON.stringify(k)}:${canonicalJson(rec[k], seen)}`).join(',')}}`;
 }
 
 export function computeSummaryThunkKey({
@@ -103,26 +106,28 @@ export function createPersistentThunkPool({
       creditCost?: number;
       saveFn?: (() => any) | null;
     } = {}) {
+      const safeBytes = Number.isFinite(Number(byteWeight)) && Number(byteWeight) > 0 ? Number(byteWeight) : 0;
+      const safeCharge = Number.isFinite(Number(creditCost)) && Number(creditCost) > 0 ? Number(creditCost) : 0;
       const key = String(contentKey || '').trim();
       if (key && offloadCache.has(key)) {
         offloadHits += 1;
-        bytesSaved += Math.max(0, Number(byteWeight) || 0);
+        bytesSaved += safeBytes;
         return { hit: true, value: offloadCache.get(key) };
       }
       if (key && inflightOffload.has(key)) {
         const val = await inflightOffload.get(key);
         offloadHits += 1;
-        bytesSaved += Math.max(0, Number(byteWeight) || 0);
+        bytesSaved += safeBytes;
         return { hit: true, value: val };
       }
       offloadMisses += 1;
       const runPromise = (async () => {
         const val = typeof saveFn === 'function' ? await saveFn() : { ok: true, contentKey: key };
-        if (Number(creditCost) > 0) {
+        if (safeCharge > 0) {
           if (typeof onQuotaCharge === 'function') {
-            await onQuotaCharge({ kind: 'offload', contentKey: key, creditCost: Number(creditCost), byteWeight });
+            await onQuotaCharge({ kind: 'offload', contentKey: key, creditCost: safeCharge, byteWeight: safeBytes });
           }
-          creditsCharged += Number(creditCost);
+          creditsCharged += safeCharge;
         }
         if (key) {
           offloadCache.set(key, val);
@@ -152,10 +157,11 @@ export function createPersistentThunkPool({
       quotaSpec?: any;
       computeFn?: (() => any) | null;
     } = {}) {
+      const safeBytes = Number.isFinite(Number(byteWeight)) && Number(byteWeight) > 0 ? Number(byteWeight) : 0;
       const key = String(summaryKey || '').trim();
       if (key && summaryCache.has(key)) {
         summaryHits += 1;
-        bytesSaved += Math.max(0, Number(byteWeight) || 0);
+        bytesSaved += safeBytes;
         return {
           hit: true,
           creditCharged: 0,
@@ -165,7 +171,7 @@ export function createPersistentThunkPool({
       if (key && inflightSummary.has(key)) {
         const val = await inflightSummary.get(key);
         summaryHits += 1;
-        bytesSaved += Math.max(0, Number(byteWeight) || 0);
+        bytesSaved += safeBytes;
         return {
           hit: true,
           creditCharged: 0,
@@ -173,12 +179,12 @@ export function createPersistentThunkPool({
         };
       }
       summaryMisses += 1;
-      const charge = Number(creditCost) || 0;
+      const charge = Number.isFinite(Number(creditCost)) && Number(creditCost) > 0 ? Number(creditCost) : 0;
       const runPromise = (async () => {
         const val = typeof computeFn === 'function' ? await computeFn() : null;
         if (charge > 0) {
           if (typeof onQuotaCharge === 'function') {
-            await onQuotaCharge({ kind: 'compaction_summary', summaryKey: key, creditCost: charge, byteWeight, quotaSpec });
+            await onQuotaCharge({ kind: 'compaction_summary', summaryKey: key, creditCost: charge, byteWeight: safeBytes, quotaSpec });
           }
           creditsCharged += charge;
         }

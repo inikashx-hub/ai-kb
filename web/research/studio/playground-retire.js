@@ -22,7 +22,7 @@ export function computeCachePrefixKey(params) {
         sys: String(params.systemInstruction || '').trim(),
         so: Boolean(params.structuredOutput),
         sc: params.structuredOutput ? String(params.jsonSchemaText || '').trim() : '',
-        ev: params.evidenceIds.map((id) => String(id).trim()),
+        ev: Array.isArray(params.evidenceIds) ? params.evidenceIds.map((id) => String(id).trim()) : [],
         evv: Array.isArray(params.evidenceVersions) ? params.evidenceVersions.map((v) => String(v || '').trim()) : [],
         evc: Array.isArray(params.evidenceContents) ? params.evidenceContents.map((c) => String(c || '').trim()) : [],
     });
@@ -112,9 +112,11 @@ export function authorizeChunkWrite(state, branchId, versionId, deltaChars, now 
     }
     const isFirstToken = active.firstTokenMs === undefined;
     if (isFirstToken) {
-        active.firstTokenMs = Math.max(0, now - active.startedAt);
+        const safeNow = Number.isFinite(now) ? now : active.startedAt;
+        active.firstTokenMs = Math.max(0, safeNow - active.startedAt);
     }
-    active.outputChars += Math.max(0, Math.trunc(deltaChars));
+    const safeDelta = Number.isFinite(deltaChars) ? Math.max(0, Math.trunc(deltaChars)) : 0;
+    active.outputChars += safeDelta;
     recordHistory(state, active);
     return { allowed: true, isFirstToken };
 }

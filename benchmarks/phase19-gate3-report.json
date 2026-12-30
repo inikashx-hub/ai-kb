@@ -1,0 +1,30 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 19,
+  "gate": "gate3",
+  "generatedAt": "2026-12-30T03:38:00.000Z",
+  "status": "PENDING_DOGFOOD",
+  "dependable": false,
+  "reason": "No real multi-session AI-KB study/research dogfood logs exist yet for Phase 19 modules. Synthetic unit checks do not satisfy Gate 3 dogfooding.",
+  "subtractionSummary": {
+    "gate1TotalWcLoc": 7902,
+    "gate2TotalWcLoc": 8019,
+    "gate3TotalWcLoc": 8019,
+    "netDelta": 117,
+    "justification": "Mandatory +117 LOC added solely for schema enum enforcement, curl/Python export escaping, CiteGuard numeric % checks without literals, Unicode STED tokens, non-finite guards, RFC 6902 /- rejection, unclosed DimSteer/Bidi stripping, replay footer hijack & javascript: URL blocking, delimiter-bounded Drive trigger markers, Hinglish misconception/negation handling, non-destructive explainer toggles, and safe curriculum bitmasks (P19-B01..P19-B18). No subtraction pass has been executed yet."
+  },
+  "modules": [
+    { "path": "src/research/studio/playground-core.ts", "gate1Loc": 1199, "gate2Loc": 1240, "gate3Loc": 1240, "netDelta": 41 },
+    { "path": "src/research/studio/playground-mcp-web.ts", "gate1Loc": 967, "gate2Loc": 979, "gate3Loc": 979, "netDelta": 12 },
+    { "path": "src/research/studio/playground-patch.ts", "gate1Loc": 985, "gate2Loc": 996, "gate3Loc": 996, "netDelta": 11 },
+    { "path": "src/research/studio/playground-dimsteer.ts", "gate1Loc": 439, "gate2Loc": 442, "gate3Loc": 442, "netDelta": 3 },
+    { "path": "src/research/studio/playground-drive-bridge.ts", "gate1Loc": 786, "gate2Loc": 799, "gate3Loc": 799, "netDelta": 13 },
+    { "path": "src/research/studio/playground-retire.ts", "gate1Loc": 266, "gate2Loc": 268, "gate3Loc": 268, "netDelta": 2 },
+    { "path": "src/research/mcp/mcp-study-pedagogy.ts", "gate1Loc": 887, "gate2Loc": 893, "gate3Loc": 893, "netDelta": 6 },
+    { "path": "src/research/mcp/mcp-study-malleable.ts", "gate1Loc": 497, "gate2Loc": 506, "gate3Loc": 506, "netDelta": 9 },
+    { "path": "src/research/data/search/curriculum.ts", "gate1Loc": 471, "gate2Loc": 473, "gate3Loc": 473, "netDelta": 2 },
+    { "path": "src/research/data/search/knowledge-tracing.ts", "gate1Loc": 1405, "gate2Loc": 1423, "gate3Loc": 1423, "netDelta": 18 }
+  ],
+  "dogfoodSessions": [],
+  "blindAbJudge": null
+}

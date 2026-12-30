@@ -917,12 +917,17 @@ export function extractGeminiInteractionSearchResult(
   interaction: any = {},
   { domains = [] }: { domains?: string[] } = {}
 ): { answerSummary: string; hits: SearchHit[]; searchQueries: string[] } {
-  const outputs = Array.isArray(interaction?.outputs) ? interaction.outputs : [];
+  const entries =
+    Array.isArray(interaction?.steps) && interaction.steps.length > 0
+      ? interaction.steps
+      : Array.isArray(interaction?.outputs)
+        ? interaction.outputs
+        : [];
   const textChunks: string[] = [];
   const seenUrlMap = new Map<string, any>();
   const searchQueries: string[] = [];
 
-  for (const out of outputs) {
+  for (const out of entries) {
     if (!out || typeof out !== "object") continue;
 
     if (out.type === "google_search_call") {
@@ -961,8 +966,9 @@ export function extractGeminiInteractionSearchResult(
       continue;
     }
 
-    if (Array.isArray(out.content)) {
-      for (const block of out.content) {
+    if (out.type === "model_output" || Array.isArray(out.content)) {
+      const blocks = Array.isArray(out.content) ? out.content : [];
+      for (const block of blocks) {
         if (!block || typeof block !== "object") continue;
         if (block.type === "text" && typeof block.text === "string") {
           textChunks.push(block.text);
@@ -974,7 +980,9 @@ export function extractGeminiInteractionSearchResult(
     }
   }
 
-  const answerSummary = textChunks.join("\n\n").trim();
+  const joinedText = textChunks.join("\n\n").trim();
+  const fallbackOutputText = typeof interaction?.output_text === "string" ? interaction.output_text.trim() : "";
+  const answerSummary = joinedText || fallbackOutputText;
   let hits = assignWebCiteKeys(Array.from(seenUrlMap.values()));
   if (domains.length > 0) {
     const filtered = filterHitsByDomains(hits, domains);

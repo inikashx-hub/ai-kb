@@ -128,7 +128,7 @@ export class PermArtTree {
         let consolidated = 0;
         const remaining = [];
         for (const ep of this.epochs) {
-            if (pruneOldEpochs && (ep.epoch <= minPinnedEpoch || this.epochs.length - consolidated > this.maxHistoryEpochs)) {
+            if (pruneOldEpochs && ep.epoch < minPinnedEpoch && (this.epochs.length - consolidated > this.maxHistoryEpochs || ep.epoch < minPinnedEpoch)) {
                 applyOpsToMap(this.baseMap, ep.ops);
                 this.baseEpoch = Math.max(this.baseEpoch, ep.epoch);
                 consolidated += 1;
@@ -164,16 +164,26 @@ export function createPermArtShardRegistry({ maxRecentDeltas = 64 } = {}) {
             const shardKey = cleanShardKey(delta?.idxPath || delta?.shardId || delta?.id || delta?.path || 'default') || 'default';
             const upserts = Array.isArray(delta?.upserts) ? delta.upserts : [];
             const deletes = Array.isArray(delta?.deletes) ? delta.deletes : [];
-            const nowMs = Number(delta?.updatedAtMs || Date.now()) || Date.now();
+            const rawNowMs = Number(delta?.updatedAtMs);
+            const nowMs = Number.isFinite(rawNowMs) && rawNowMs > 0 ? Math.trunc(rawNowMs) : Date.now();
             const curSnap = shards.beginSnapshot();
             const prevState = curSnap.get(shardKey) || { epoch: 0, deletedKeys: [], upserts: {} };
             curSnap.release();
             const deletedSet = new Set(prevState.deletedKeys);
-            const upsertsMap = { ...prevState.upserts };
+            const upsertsMap = Object.create(null);
+            if (prevState.upserts && typeof prevState.upserts === 'object') {
+                for (const k of Object.keys(prevState.upserts)) {
+                    if (k === '__proto__' || k === 'constructor' || k === 'prototype')
+                        continue;
+                    if (Object.prototype.hasOwnProperty.call(prevState.upserts, k)) {
+                        upsertsMap[k] = prevState.upserts[k];
+                    }
+                }
+            }
             const nextEpoch = shards.epoch + 1;
             for (const rawDel of deletes) {
                 const dk = typeof rawDel === 'string' ? rawDel.trim() : docKeyOf(rawDel);
-                if (!dk)
+                if (!dk || dk === '__proto__' || dk === 'constructor' || dk === 'prototype')
                     continue;
                 deletedSet.add(dk);
                 delete upsertsMap[dk];
@@ -182,7 +192,7 @@ export function createPermArtShardRegistry({ maxRecentDeltas = 64 } = {}) {
                 if (!rawUp || typeof rawUp !== 'object')
                     continue;
                 const uk = docKeyOf(rawUp);
-                if (!uk)
+                if (!uk || uk === '__proto__' || uk === 'constructor' || uk === 'prototype')
                     continue;
                 deletedSet.delete(uk);
                 upsertsMap[uk] = { item: { ...rawUp, _mvccEpoch: nextEpoch }, epoch: nextEpoch };

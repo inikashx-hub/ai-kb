@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   decomposeQueryClausesDetailed,
   detectClausePolarity,
+  stripNegatedClausesForLexical,
 } from './lexical.js';
 import {
   scoreChamferMultiVec,
@@ -151,6 +152,22 @@ test('decomposeQueryClausesDetailed splits bare negation cues and strips markers
   const notOnly = decomposeQueryClausesDetailed('not only repo rate but also CRR');
   assert.equal(notOnly.hasNegation, false);
   assert.ok(notOnly.signs.every(s => s === 1));
+
+  const hinglishAvoid = decomposeQueryClausesDetailed('percentage base shift error kaise avoid kare DI mein');
+  assert.equal(hinglishAvoid.hasNegation, false);
+  assert.ok(hinglishAvoid.signs.every(s => s === 1));
+
+  const howToAvoid = decomposeQueryClausesDetailed('how to avoid trap errors in DI percentage');
+  assert.equal(howToAvoid.hasNegation, false);
+  assert.ok(howToAvoid.signs.every(s => s === 1));
+
+  const realAvoid = decomposeQueryClausesDetailed('solve ratio, avoid algebra');
+  assert.equal(realAvoid.hasNegation, true);
+  assert.ok(realAvoid.clauses.some((c, i) => /^algebra$/i.test(c) && realAvoid.signs[i] === -1));
+
+  const stripped = stripNegatedClausesForLexical('banking current affairs without sports news');
+  assert.match(stripped, /banking current affairs/i);
+  assert.doesNotMatch(stripped, /\bsports\b|\bnews\b/i);
 });
 
 test('siftMaxEstimateBinary and siftMaxScoreItem preserve upper-bound soundness on Signed MaxSim contrast queries', () => {
