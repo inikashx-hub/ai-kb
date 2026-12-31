@@ -239,12 +239,9 @@ function baselineMergeSources(existing: Array<Record<string, unknown>>, incoming
 }
 
 function baselineRelayUrlCheck(rawUrl: string): boolean {
-  try {
-    const u = new URL(rawUrl);
-    return u.protocol === 'https:' && u.hostname.endsWith('.workers.dev') && u.pathname.startsWith('/api/');
-  } catch {
-    return false;
-  }
+  if (!URL.canParse(rawUrl)) return false;
+  const u = new URL(rawUrl);
+  return u.protocol === 'https:' && u.hostname.endsWith('.workers.dev') && u.pathname.startsWith('/api/');
 }
 
 function baselineModelRouter(model: string, level: string): { model: string; level: string } {

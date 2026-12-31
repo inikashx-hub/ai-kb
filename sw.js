@@ -1,4 +1,4 @@
-const CACHE_VERSION = "ai-kb-duet-v19";
+const CACHE_VERSION = "ai-kb-duet-v21";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",

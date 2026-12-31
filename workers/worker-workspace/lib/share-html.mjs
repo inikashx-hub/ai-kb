@@ -63,7 +63,7 @@ export function renderShareHtml(snapshot) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${title} — AI KB Shared Snapshot</title>
+  <title>${title} — Threadbook Shared Snapshot</title>
   <style>
     body{margin:0;background:#0b1020;color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif;line-height:1.55;}
     main{max-width:880px;margin:0 auto;padding:28px 18px 64px;}
@@ -87,7 +87,7 @@ export function renderShareHtml(snapshot) {
     <header>
       <span class="badge">${role} · Read-Only Snapshot</span>
       <h1>${title}</h1>
-      <div class="meta">${updated ? `Updated ${updated}` : "AI KB Study Workspace"}</div>
+      <div class="meta">${updated ? `Updated ${updated}` : "Threadbook Study Workspace"}</div>
     </header>
     ${turnsHtml || '<div class="meta">No messages in this snapshot.</div>'}
     ${artifactsHtml}

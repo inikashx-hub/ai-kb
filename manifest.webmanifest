@@ -1,14 +1,14 @@
 {
   "id": "/",
-  "name": "AI KB — SBI PO 2027",
-  "short_name": "AI KB Duet",
+  "name": "Threadbook — SBI PO 2027",
+  "short_name": "Threadbook",
   "description": "Autonomous SBI PO 2027 study chief-of-staff with 5-layer hybrid retrieval, scheduled study routines, voice-in-chat, and Workspace sync.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "theme_color": "#f3f6fb",
-  "background_color": "#f3f6fb",
+  "theme_color": "#0b111e",
+  "background_color": "#0b111e",
   "categories": ["education", "productivity"],
   "icons": [
     {

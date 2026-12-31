@@ -87,12 +87,12 @@ export const BASELINE_LOC = {
   styles: 28,
 } as const;
 
-const BASELINE_ALLOWED_READ_TOOLS = new Set([
+const BASELINE_ALLOWED_READ_TOOLS: readonly string[] = [
   'get_study_artifact',
   'read_study_artifact',
   'list_study_artifacts',
   'create_study_artifact',
-]);
+];
 
 /** 32-line boring security baseline: regex blocklist + explicit tool allowlist. */
 export function baselineSecurityScanHtml(html: string): { blocked: boolean; reasons: string[] } {
@@ -116,7 +116,7 @@ export function baselineSecurityScanTool(tool: Record<string, unknown>): { block
   const meta = tool._meta && typeof tool._meta === 'object' ? (tool._meta as Record<string, unknown>) : null;
   const ui = meta?.ui && typeof meta.ui === 'object' ? (meta.ui as Record<string, unknown>) : null;
   const vis = Array.isArray(ui?.visibility) ? ui.visibility.map(String) : [];
-  if (vis.includes('app') && !BASELINE_ALLOWED_READ_TOOLS.has(name)) {
+  if (vis.includes('app') && !BASELINE_ALLOWED_READ_TOOLS.includes(name)) {
     reasons.push('unallowlisted-app-tool');
   }
   return { blocked: reasons.length > 0, reasons };

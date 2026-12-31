@@ -159,16 +159,14 @@ export function baselineCanonicalizeUrl(raw: string): string {
 }
 
 export function baselineIsSafePublicUrl(raw: string): boolean {
-  try {
-    const u = new URL(String(raw || '').trim());
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-    const h = u.hostname.toLowerCase();
-    if (h === 'localhost' || h === '127.0.0.1' || h === '0.0.0.0' || h === '::1') return false;
-    if (/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(h)) return false;
-    return true;
-  } catch {
-    return false;
-  }
+  const trimmed = String(raw || '').trim();
+  if (!URL.canParse(trimmed)) return false;
+  const u = new URL(trimmed);
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+  const h = u.hostname.toLowerCase();
+  if (h === 'localhost' || h === '127.0.0.1' || h === '0.0.0.0' || h === '::1') return false;
+  if (/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(h)) return false;
+  return true;
 }
 
 export function baselineSanitizeWebText(raw: string): { cleanText: string; flagged: boolean } {

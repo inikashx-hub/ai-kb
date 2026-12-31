@@ -871,7 +871,7 @@ export function renderTutorConversation(): void {
   if (!nodes.length) {
     const chromeCopy = getDomainPackChromeCopy(pack);
     const starterTitle = isCoordActive
-      ? `${pack?.shortLabel || pack?.name || "AI KB"} Coordinator`
+      ? `${pack?.shortLabel || pack?.name || "Threadbook"} Coordinator`
       : active.title || chromeCopy.workerFallbackTitle;
     const starterButtons = Array.isArray(chromeCopy?.starterButtons) ? chromeCopy.starterButtons : [];
     const starterBtnsHtml = starterButtons
@@ -2997,7 +2997,7 @@ export function initCodingWorkbenchBindings(): void {
         }
         return;
       }
-      const title = String((domEl("codingPrTitleInput") as HTMLInputElement | null)?.value || "").trim() || "AI KB Worktree Changes";
+      const title = String((domEl("codingPrTitleInput") as HTMLInputElement | null)?.value || "").trim() || "Threadbook Worktree Changes";
       const baseBranch = String((domEl("codingPrBaseInput") as HTMLInputElement | null)?.value || "main").trim() || "main";
       const body = String((domEl("codingPrBodyInput") as HTMLTextAreaElement | null)?.value || "").trim();
       const draft = Boolean((domEl("codingPrDraftCheckbox") as HTMLInputElement | null)?.checked ?? true);

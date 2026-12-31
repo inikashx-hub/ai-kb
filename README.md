@@ -1,4 +1,4 @@
-# ai-kb
+# Threadbook (`ai-kb`)
 
 Knowledge-base builder, multi-surface research workspace, MCP tooling server, and coding console.
 

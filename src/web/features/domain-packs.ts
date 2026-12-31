@@ -75,7 +75,7 @@ export function renderActiveDomainPackChrome(): void {
 
   const label = pack?.shortLabel || pack?.name || "SBI PO 2027";
   const slots = Array.isArray(pack?.workspaceSlots) ? pack.workspaceSlots : [];
-  if (brandTitle) brandTitle.textContent = `AI KB · ${label}`;
+  if (brandTitle) brandTitle.textContent = `Threadbook · ${label}`;
   if (activeLbl) activeLbl.textContent = label;
   if (slotMeta) slotMeta.textContent = `${slots.length} slot${slots.length === 1 ? "" : "s"}`;
   if (tagline) tagline.textContent = pack?.tagline || "";
