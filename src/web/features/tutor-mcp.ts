@@ -6,7 +6,7 @@ import {
   MCP_MARKETPLACE_CATALOG,
   mergeMcpMarketplaceWithRegistry,
 } from "../../research/mcp/mcp-directory.js";
-import { normalizeMcpSubTab, resolveMarketplaceConnectStrategy } from "./mcp-helpers.js";
+import { canAccessMcpApi, normalizeMcpSubTab, resolveMarketplaceConnectStrategy } from "./mcp-helpers.js";
 import {
   bindMcpWorkbenchEvents,
   getMcpBaseUrl,
@@ -18,7 +18,15 @@ import {
   renderMcpWorkbench,
   switchMcpSubTab,
 } from "./mcp-workbench.js";
-import { edgeAuthHeaders, edgeRelayAwareFetch } from "./tutor-storage.js";
+import { edgeAuthHeaders, edgeRelayAwareFetch, getUnifiedEdgeEndpoints } from "./tutor-storage.js";
+
+function isMcpApiAccessible(): boolean {
+  const endpoints = getUnifiedEdgeEndpoints();
+  return canAccessMcpApi(appState.edgeAuthState, {
+    isLocalExpress: Boolean(endpoints?.isLocalExpress),
+    unlocked: Boolean(appState.edgeWorkspaceUnlocked),
+  });
+}
 
 let marketplaceSearchTimer: any = null;
 let activeTokenTarget: { providerId: string; name: string; endpoint: string; oauthMode: string } | null = null;
@@ -167,7 +175,7 @@ function openTokenDrawerForItem(item: any, hint = ""): void {
 }
 
 export async function refreshMarketplaceCatalog(): Promise<void> {
-  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+  if (!isMcpApiAccessible()) {
     renderMcpSection();
     return;
   }
@@ -199,7 +207,7 @@ export function renderMcpSection(): void {
   const tokenDrawer = domEl("tutorMcpTokenDrawer");
 
   const connectors = Array.isArray(appState.mcpConnectors) ? appState.mcpConnectors : [];
-  const isLockedOut = Boolean(appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked);
+  const isLockedOut = !isMcpApiAccessible();
   domEl("view-mcp")?.classList.toggle("mcp-locked", isLockedOut && !connectors.length);
   const enabledCount = connectors.filter((c: any) => c.enabled !== false).length;
   const toolTotal = connectors.reduce((acc: number, c: any) => acc + (Array.isArray(c?.tools) ? c.tools.length : 0), 0);
@@ -572,7 +580,8 @@ export function bindMcpUiEvents(): void {
         setMcpDirectoryNotice(`Connected ${connectedLabel}.`, "ok");
         await loadMcpConnectors({ quiet: true });
       } else {
-        setMcpDirectoryNotice("Failed to connect with that token.", "err");
+        const errData = await resp?.json().catch(() => ({}));
+        setMcpDirectoryNotice(errData?.error || "Failed to connect with that token.", "err");
       }
     });
   }
@@ -760,7 +769,7 @@ export function enterMcpTab(subTab = ""): void {
 
 export async function loadMcpConnectors(opts: { quiet?: boolean } = {}): Promise<any[]> {
   bindMcpUiEvents();
-  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+  if (!isMcpApiAccessible()) {
     renderMcpSection();
     return appState.mcpConnectors || [];
   }

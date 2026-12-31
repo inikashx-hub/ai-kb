@@ -1472,6 +1472,7 @@ function buildReassignedSearchHits(cappedCandidates: any[] = [], query = ""): Se
         contentFingerprint: loc.contentFingerprint,
         prefetched: Boolean(c.prefetched ?? h.prefetched),
         subQueryMatches: h.subQueryMatches || 1,
+        ...(Number(h.consensusProviders || 0) > 1 ? { consensusProviders: Number(h.consensusProviders) } : {}),
         recencyScore: Number(((c.recencyScore ?? h.recencyScore) || 0).toFixed(3)),
         ...(Number(c.chamfer ?? h.chamferScore ?? 0) > 0
           ? { chamferScore: Number(Number(c.chamfer ?? h.chamferScore).toFixed(4)) }
@@ -1505,6 +1506,7 @@ function buildReassignedSearchHits(cappedCandidates: any[] = [], query = ""): Se
     h.contentFingerprint = loc.contentFingerprint;
     h.prefetched = Boolean(src.prefetched ?? origHit.prefetched);
     h.subQueryMatches = Number(origHit.subQueryMatches || 1);
+    if (Number(origHit.consensusProviders || 0) > 1) h.consensusProviders = Number(origHit.consensusProviders);
     h.recencyScore = Number(((src.recencyScore ?? origHit.recencyScore) || 0).toFixed(3));
     const chVal = Number(src.chamfer ?? origHit.chamferScore ?? 0);
     if (chVal > 0) h.chamferScore = Number(chVal.toFixed(4));
@@ -1761,8 +1763,13 @@ export function rerankAndPruneWebHits({
   const candidates = syntheticItems.map((entry, idx) => {
     const bmRes = bm25fScore(entry.it, qTok, rawQLow, idfMap, avgDocLen, candSubClauses);
     const subMatches = Math.max(1, Number(entry.hit.subQueryMatches || 1));
+    const distinctFamilies = Math.max(1, Number(entry.hit.consensusProviders || 1));
     const providerPrior = Number(entry.hit.score || 0) > 0 ? Number(entry.hit.score) * 2.0 : Math.max(0, 1.5 - idx * 0.12);
-    const consensusBoost = (subMatches - 1) * 3.0 + (entry.prefetched ? 1.8 : 0);
+    // Concave cross-paradigm consensus (AgreRank, arXiv:2612.27849): independent provider agreement beats same-provider repeats
+    const consensusBoost =
+      Math.log1p(distinctFamilies - 1) * 2.4 +
+      Math.log1p(subMatches - 1) * 1.1 +
+      (entry.prefetched ? 1.6 : 0);
     let chamfer = 0;
     let clauseRisk = 0;
     let spikeFlagged = false;
@@ -1882,21 +1889,8 @@ export function rerankAndPruneWebHits({
       }
     }
 
-    let temporalFactor = 1.0;
-    const isTemporalQuery =
-      policy.effectiveRecencyDays > 0 || /\b(?:202[4-9]|latest|current|recent|today|updated?)\b/i.test(query);
-    if (isTemporalQuery) {
-      const pubMs = c.hit?.publishedAt ? Date.parse(String(c.hit.publishedAt)) : NaN;
-      if (Number.isFinite(pubMs)) {
-        const ageDays = Math.max(0, (nowMs - pubMs) / 86_400_000);
-        if (ageDays <= 180) temporalFactor = 1.06;
-        else if (ageDays <= 365) temporalFactor = 1.02;
-        else if (ageDays >= 730) temporalFactor = 0.90;
-        else if (ageDays >= 450) temporalFactor = 0.96;
-      }
-    }
-
-    c.rrf = Number((Number(c.rrf || 0) * authFactor * ktFactor * temporalFactor).toFixed(6));
+    // Temporal decay is already applied continuously via recencyScore inside rrfFuseCandidates (no duplicate step cliff).
+    c.rrf = Number((Number(c.rrf || 0) * authFactor * ktFactor).toFixed(6));
   }
   fused.sort((a, b) => Number(b.rrf || 0) - Number(a.rrf || 0) || Number(b.bm || 0) - Number(a.bm || 0));
 

@@ -76,6 +76,33 @@ test("PYQ compendium chapters reference real distilled/kb pattern files and buil
   assert.ok(dailyBackends.includes("pib_rss"));
   assert.equal(dailyBackends.includes("arxiv"), false);
   assert.equal(dailyBackends.includes("openalex"), false);
+
+  // Bare General Awareness and Hindi/Hinglish GA triggers activate daily CA intent & authority routing
+  assert.equal(detectDailyCurrentAffairsIntent("general awareness").isDaily, true);
+  assert.equal(detectDailyCurrentAffairsIntent("GA digest for SBI PO").isDaily, true);
+  const hinglishDaily = detectDailyCurrentAffairsIntent("aaj ka current affairs RBI repo rate");
+  assert.equal(hinglishDaily.isDaily, true);
+  assert.equal(hinglishDaily.recencyHintDays, 2);
+  assert.equal(detectDailyCurrentAffairsIntent("pichle hafte ka samachar").recencyHintDays, 7);
+  assert.equal(detectDailyCurrentAffairsIntent("आज का सामान्य जागरूकता और करेंट अफेयर्स").isDaily, true);
+
+  const hinglishBackends = planPublicFallbackBackends({ query: "aaj ka samachar" });
+  assert.ok(hinglishBackends.includes("rbi_rss"));
+  assert.ok(hinglishBackends.includes("pib_rss"));
+  assert.equal(hinglishBackends.includes("arxiv"), false);
+
+  const unBackends = planPublicFallbackBackends({ query: "United Nations COP30 climate summit" });
+  assert.ok(unBackends.includes("un_news_rss"));
+
+  const wtoBackends = planPublicFallbackBackends({ query: "WTO trade agreement tariff update" });
+  assert.ok(wtoBackends.includes("wto_news_rss"));
+
+  const hinglishPlan = buildPyqCurrentAffairsPlan("aaj ka current affairs RBI repo rate", {
+    enableKbHybrid: true,
+    nowIsoDate: "2026-12-30",
+  });
+  assert.equal(hinglishPlan.isDailyCurrentAffairs, true);
+  assert.ok(!/^aaj\s+ka\b/i.test(hinglishPlan.expandedSubQueries[0] || ""));
 });
 
 test("createRealtimeWebSearchExecutor executes PYQ-aligned daily current affairs with local pattern fusion", async () => {
@@ -1468,4 +1495,250 @@ test("all 18 PYQ chapters have calibrated sub-weight templates, high/low discrim
   );
 });
 
+test("unified calibrated GA scoring removes day-3/3.5 cliffs, length-normalizes concave sub-weights, rewards cross-paradigm consensus, and keeps diversity monotone", async () => {
+  const {
+    scorePyqTargetDateFreshness,
+    computePyqFactSubWeight,
+    mergeParallelSearchResults,
+    rerankAndPruneWebHits,
+    filterAndDiversifyPyqDailyCaHits,
+    buildPyqCurrentAffairsPlan,
+  } = await import("../web/lib/web-search-mcp-core.mjs");
 
+  // 1. Smooth continuous freshness decay: no jump across day 3.0 -> 3.1
+  const d30 = scorePyqTargetDateFreshness(
+    { title: "RBI circular", url: "https://rbi.org.in/1", publishedAt: "2026-12-22T00:00:00Z" },
+    "2026-12-25"
+  );
+  const d31 = scorePyqTargetDateFreshness(
+    { title: "RBI circular", url: "https://rbi.org.in/1", publishedAt: "2026-12-21T21:36:00Z" },
+    "2026-12-25"
+  );
+  assert.ok(d30 > d31, "Decay must be strictly decreasing with age");
+  assert.ok(d30 - d31 < 0.15, `Expected smooth day-3 boundary delta < 0.15, got ${(d30 - d31).toFixed(3)}`);
+
+  // 2. Concave + BM25-style length norm prevents padded fluff from inflating sub-weight over crisp release
+  const coreText = "RBI releases Final Amendment Directions 2026 on G-Secs DvP T+1 settlement; Rs 27,455 crore outlay.";
+  const paddedText = `${coreText} ${"Background commentary without new statutory rules or numeric anchors. ".repeat(30)}`;
+  const crispSub = computePyqFactSubWeight(coreText);
+  const paddedSub = computePyqFactSubWeight(paddedText);
+  assert.ok(crispSub.multiplier > paddedSub.multiplier, `Expected crisp (${crispSub.multiplier}) > padded (${paddedSub.multiplier})`);
+
+  // 3. Cross-paradigm consensus: independent provider families outrank same-provider repeats
+  const merged = mergeParallelSearchResults([
+    {
+      subQuery: "rbi dvp",
+      ok: true,
+      backend: "rbi_rss",
+      hits: [
+        { title: "RBI DvP T+1 Circular", url: "https://www.rbi.org.in/dvp", snippet: "RBI Master Direction", provider: "rbi_rss", score: 0.8 },
+        { title: "Repeated Host Article", url: "https://example.com/rep", snippet: "RBI Master Direction", provider: "tavily", score: 0.8 },
+      ],
+    },
+    {
+      subQuery: "rbi gsec",
+      ok: true,
+      backend: "exa",
+      hits: [
+        { title: "RBI DvP T+1 Circular", url: "https://www.rbi.org.in/dvp", snippet: "RBI Master Direction", provider: "exa", score: 0.8 },
+        { title: "Repeated Host Article", url: "https://example.com/rep", snippet: "RBI Master Direction", provider: "tavily", score: 0.8 },
+      ],
+    },
+  ]);
+  const crossHit = merged.hits.find(h => h.url === "https://www.rbi.org.in/dvp");
+  const repeatHit = merged.hits.find(h => h.url === "https://example.com/rep");
+  assert.equal(crossHit.consensusProviders, 2);
+  assert.equal(repeatHit.consensusProviders || 1, 1);
+
+  const reranked = rerankAndPruneWebHits({
+    query: "RBI Master Direction DvP T+1",
+    hits: merged.hits,
+    nowMs: Date.parse("2026-12-25T00:00:00Z"),
+    maxHits: 2,
+  });
+  assert.equal(reranked.hits[0].url, "https://www.rbi.org.in/dvp");
+
+  // 4. Official RSS feeds collapse into one provider family (no fake multi-provider boost)
+  const rssOnly = mergeParallelSearchResults([
+    { subQuery: "q1", ok: true, backend: "rbi_rss", hits: [{ title: "Same", url: "https://www.rbi.org.in/x", snippet: "s", provider: "rbi_rss", score: 0.8 }] },
+    { subQuery: "q2", ok: true, backend: "pib_rss", hits: [{ title: "Same", url: "https://www.rbi.org.in/x", snippet: "s", provider: "pib_rss", score: 0.8 }] },
+  ]);
+  assert.equal(rssOnly.hits[0].consensusProviders || 1, 1);
+
+  // 5. Monotone diversity keeps multiple Tier-1 stories ahead of low-weight filler without day-3.5 cliff
+  const plan = buildPyqCurrentAffairsPlan("daily current affairs 25 December 2026", { nowIsoDate: "2026-12-25" });
+  const picked = filterAndDiversifyPyqDailyCaHits(
+    [
+      { title: "RBI circular on PSL 60% norm", url: "https://www.rbi.org.in/1", provider: "rbi_rss", publishedAt: "2026-12-22", score: 0.8 },
+      { title: "RBI circular on SLR maintenance", url: "https://www.rbi.org.in/2", provider: "rbi_rss", publishedAt: "2026-12-21", score: 0.8 },
+      { title: "SEBI mutual fund TER framework", url: "https://www.sebi.gov.in/3", provider: "sebi_rss", publishedAt: "2026-12-24", score: 0.8 },
+      { title: "Local poet obituary passes away", url: "https://example.org/4", publishedAt: "2026-12-25", score: 0.9 },
+    ],
+    plan,
+    { maxHits: 3, targetIsoDate: "2026-12-25" }
+  );
+  assert.equal(picked.some(h => /obituary/i.test(h.title)), false);
+  assert.equal(picked.length, 3);
+});
+
+test("live official RSS fixes: decodes numeric entities, blocks title-date double-count, and demotes routine VRR/SEBI orders", async () => {
+  const { normalizeSerpSearchHits } = await import("../web/research/mcp/web-search-normalize.js");
+  const {
+    scorePyqTargetDateFreshness,
+    computePyqFactSubWeight,
+  } = await import("../web/research/mcp/pyq-current-affairs.js");
+
+  // 1. Numeric decimal & hex HTML entities (e.g. &#8377; / &#x20B9;) decode cleanly in real RBI RSS XML
+  const rss = `<rss version="2.0"><channel><item>
+    <title>Underwriting Auction for G-Secs for &#8377;36,000 crore &amp; &#x20B9;8,000 crore T-Bills</title>
+    <link>https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=999</link>
+    <description>Notified amount &nbsp;&#8377;36,000 crore&apos;s cut-off.</description>
+    <pubDate>Thu, 31 Dec 2026 06:00:00 GMT</pubDate>
+  </item></channel></rss>`;
+  const { hits } = normalizeSerpSearchHits("rbi_rss", rss, { query: "", limit: 5 });
+  assert.equal(hits.length, 1);
+  assert.equal(/&#\d+;|&#x[0-9a-f]+;/i.test(hits[0].title + hits[0].snippet), false);
+  assert.match(hits[0].title, /₹36,000 crore & ₹8,000 crore/);
+
+  // 2. Structured publishedAt must NOT double-count target date echoed in the title (no 6.30 spike)
+  const vrrFresh = scorePyqTargetDateFreshness(
+    {
+      title: "RBI to conduct Overnight Variable Rate Repo (VRR) auction under LAF on December 31, 2026",
+      url: "https://www.rbi.org.in/vrr",
+      publishedAt: "2026-12-31",
+    },
+    "2026-12-31",
+    "31 December 2026"
+  );
+  assert.equal(vrrFresh, 3.5, `Expected no title-date double-count (3.5), got ${vrrFresh}`);
+
+  // Undated feeds (e.g. PIB/SEBI without pubDate) still get text-level date cue fallback
+  const undatedExact = scorePyqTargetDateFreshness(
+    { title: "Policy circular released on 31 December 2026", url: "https://www.pib.gov.in/1" },
+    "2026-12-31",
+    "31 December 2026"
+  );
+  assert.equal(undatedExact, 2.8);
+
+  // 3. Routine (VRR) auction, fortnightly bank statement, and individual SEBI recovery/settlement orders demote below policy circulars
+  const vrrSub = computePyqFactSubWeight(
+    "RBI to conduct Overnight Variable Rate Repo (VRR) auction under LAF on December 31, 2026",
+    {},
+    "ch01"
+  );
+  const stmtSub = computePyqFactSubWeight(
+    "Scheduled Banks’ Statement of Position in India as on December 15, 2026",
+    {},
+    "ch01"
+  );
+  const sebiRecoverySub = computePyqFactSubWeight(
+    "SEBI Order for Compliance - Completion Order for Recovery Certificate No. 7981 of 2024 against XYZ Pvt Ltd",
+    {},
+    "ch02"
+  );
+  const sebiSettlementSub = computePyqFactSubWeight(
+    "Settlement order in respect of Summary Settlement Applications in the matter of Altacura AI Fund LLP",
+    {},
+    "ch02"
+  );
+  const fsrSub = computePyqFactSubWeight(
+    "RBI releases the Financial Stability Report, December 2026 covering CRAR and GNPA ratio",
+    { numbers: ["2.6%"] },
+    "ch08"
+  );
+  assert.ok(vrrSub.signals.includes("routine_bulletin_or_auction"));
+  assert.ok(stmtSub.signals.includes("routine_bulletin_or_auction"));
+  assert.ok(sebiRecoverySub.signals.includes("routine_bulletin_or_auction"));
+  assert.ok(sebiSettlementSub.signals.includes("routine_bulletin_or_auction"));
+  assert.ok(vrrSub.multiplier < 1.0, `Expected routine VRR < 1.0, got ${vrrSub.multiplier}`);
+  assert.ok(sebiRecoverySub.multiplier < 1.0, `Expected SEBI recovery order < 1.0, got ${sebiRecoverySub.multiplier}`);
+  assert.ok(fsrSub.multiplier > 1.0, `Expected FSR > 1.0, got ${fsrSub.multiplier}`);
+
+  // 4. Single freshness channel: 2-day-old flagship RBI Digital Banking direction beats same-day routine VRR auction
+  const {
+    buildPyqCurrentAffairsPlan,
+    filterAndDiversifyPyqDailyCaHits,
+    matchPyqCompendiumChapters,
+  } = await import("../web/research/mcp/pyq-current-affairs.js");
+  const plan = buildPyqCurrentAffairsPlan("daily current affairs 31 December 2026", { nowIsoDate: "2026-12-31" });
+  const rbiPick = filterAndDiversifyPyqDailyCaHits(
+    [
+      {
+        title: "RBI to conduct Overnight Variable Rate Repo (VRR) auction under LAF on December 31, 2026",
+        url: "https://www.rbi.org.in/vrr",
+        domain: "rbi.org.in",
+        provider: "rbi_rss",
+        publishedAt: "2026-12-31",
+        score: 0.6,
+      },
+      {
+        title: "Reserve Bank of India (Commercial Banks – Digital Banking Channels Authorisation) Amendment Directions, 2026",
+        url: "https://www.rbi.org.in/digital-banking",
+        domain: "rbi.org.in",
+        provider: "rbi_rss",
+        publishedAt: "2026-12-29",
+        score: 0.6,
+      },
+    ],
+    plan,
+    { maxHits: 1, targetIsoDate: "2026-12-31" }
+  );
+  assert.equal(rbiPick[0].url, "https://www.rbi.org.in/digital-banking");
+
+  // 5. UN briefing merely quoting "Secretary-General" must NOT pollute ch05 (Appointments & Resignations)
+  const unMatches = matchPyqCompendiumChapters(
+    "Security Council LIVE: US attack on Cuba. UN Secretary-General António Guterres addressed the Security Council.",
+    2
+  );
+  assert.equal(unMatches.some(m => m.chapter.id === "ch05"), false);
+  const realApptMatches = matchPyqCompendiumChapters(
+    "Former Deputy Governor appointed as new Chairman of SEBI for a 3-year tenure",
+    2
+  );
+  assert.equal(realApptMatches[0].chapter.id, "ch05");
+
+  // 6. Canonical SEBI/G-Sec/T-Bill terms route to ch02 (not ch04/ch10/ch15) & routine auctions cap below 0.70
+  assert.equal(
+    matchPyqCompendiumChapters("Securities and Exchange Board of India (Foreign Portfolio Investors) (Second Amendment) Regulations, 2026", 1)[0].chapter.id,
+    "ch02"
+  );
+  assert.equal(
+    matchPyqCompendiumChapters("Underwriting Auction for sale of Government Securities for ₹36,000 crore under Scheme of Underwriting", 1)[0].chapter.id,
+    "ch02"
+  );
+  assert.equal(
+    matchPyqCompendiumChapters("Settlement order in respect of Summary Settlement Applications in the matter of Altacura AI Absolute Return Fund LLP", 1)[0].chapter.id,
+    "ch02"
+  );
+  const tbillSub = computePyqFactSubWeight(
+    "91-Day, 182-Day and 364-Day T-Bill Auction Result: Cut-off 6.45% for ₹8,000 Crore",
+    { numbers: ["6.45%", "₹8,000 Crore"] },
+    "ch02"
+  );
+  assert.ok(tbillSub.multiplier <= 0.7, `Expected routine T-Bill auction <= 0.70, got ${tbillSub.multiplier}`);
+
+  // 7. Live SEBI ("31 Dec, 2026 +0530") and TZ-less RBI ("Tue, 29 Dec 2026 16:25:00") pubDate formats parse cleanly
+  const sebiXml = `<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel>
+    <item>
+      <title>SEBI (Issue of Capital and Disclosure Requirements) (Second Amendment) Regulations, 2026</title>
+      <description>SEBI amends ICDR norms for faster IPO allotments.</description>
+      <link>https://www.sebi.gov.in/legal/regulations/dec-2026/icdr-amendment_106564.html</link>
+      <pubDate>31 Dec, 2026 +0530</pubDate>
+    </item>
+  </channel></rss>`;
+  const sebiParsed = normalizeSerpSearchHits("sebi_rss", sebiXml, { limit: 4 });
+  assert.equal(sebiParsed.hits.length, 1);
+  assert.equal(sebiParsed.hits[0].publishedAt, "2026-12-31");
+
+  const rbiXml = `<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel>
+    <item>
+      <title>RBI Master Direction on Digital Lending Updates</title>
+      <description>Directs NBFCs to disclose APR clearly.</description>
+      <link>https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=29122</link>
+      <pubDate>Tue, 29 Dec 2026 16:25:00</pubDate>
+    </item>
+  </channel></rss>`;
+  const rbiParsed = normalizeSerpSearchHits("rbi_rss", rbiXml, { limit: 4 });
+  assert.equal(rbiParsed.hits.length, 1);
+  assert.equal(rbiParsed.hits[0].publishedAt, "2026-12-29");
+});

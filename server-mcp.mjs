@@ -1501,7 +1501,7 @@ export function createMcpRegistry({
         }),
         { timeoutMs }
       );
-      if (initMsg?.error && isProtocolVersionMismatchError(initMsg.error.message)) {
+      if (initMsg?.error && (isProtocolVersionMismatchError(initMsg.error.message) || initMsg.error.code === -32020)) {
         requestedVersion = MCP_PROTOCOL_LEGACY;
         initMsg = await sendStdioRawRpc(
           entry,
@@ -1635,7 +1635,9 @@ export function createMcpRegistry({
     } catch (err) {
       const canFallback =
         requestedVersion === MCP_PROTOCOL_LATEST &&
-        (isProtocolVersionMismatchError(err) || /unsupported/i.test(String(err?.message || "")));
+        (err?.httpStatus === 400 ||
+          isProtocolVersionMismatchError(err) ||
+          /unsupported/i.test(String(err?.message || "")));
       if (!canFallback) throw err;
       requestedVersion = MCP_PROTOCOL_LEGACY;
       initResp = await callStreamableHttpRpc(

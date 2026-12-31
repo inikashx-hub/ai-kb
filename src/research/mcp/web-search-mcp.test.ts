@@ -2105,7 +2105,10 @@ test('web-search-mcp SBI PO Step 1: banking zero-key RSS feeds, AuthGR vs coachi
   assert.match(BANKING_AUTHORITY_FEEDS.rbi_press_releases, /^https:\/\/rbi\.org\.in\//);
   assert.match(BANKING_AUTHORITY_FEEDS.rbi_notifications, /^https:\/\/m\.rbi\.org\.in\//);
   assert.match(BANKING_AUTHORITY_FEEDS.sebi_rss, /^https:\/\/www\.sebi\.gov\.in\//);
-  assert.match(BANKING_AUTHORITY_FEEDS.pib_rss, /^https:\/\/www\.pib\.gov\.in\//);
+  assert.match(BANKING_AUTHORITY_FEEDS.pib_rss, /^https:\/\/www\.pib\.gov\.in\/RssMain\.aspx\?ModId=6&Lang=1/);
+  assert.match(BANKING_AUTHORITY_FEEDS.pib_hindi_rss, /^https:\/\/www\.pib\.gov\.in\/RssMain\.aspx\?ModId=6&Lang=2/);
+  assert.match(BANKING_AUTHORITY_FEEDS.un_news_rss, /^https:\/\/news\.un\.org\//);
+  assert.match(BANKING_AUTHORITY_FEEDS.wto_news_rss, /^https:\/\/www\.wto\.org\//);
   assert.match(BANKING_AUTHORITY_FEEDS.sbi_careers, /^https:\/\/sbi\.co\.in\//);
   assert.match(BANKING_AUTHORITY_FEEDS.ibps_notices, /^https:\/\/www\.ibps\.in\//);
   assert.match(BANKING_AUTHORITY_FEEDS.budget_releases, /^https:\/\/www\.indiabudget\.gov\.in\//);

@@ -301,7 +301,7 @@ export function isProtocolVersionMismatchError(errOrMsg: unknown): boolean {
       : errOrMsg || ""
   );
   if (!msg) return false;
-  return /unsupported\s+protocol\s+version|protocol\s*version.*(?:mismatch|unsupported|not\s+supported|invalid)|2026-07-28.*(?:unsupported|not\s+supported|invalid)|(?:unsupported|not\s+supported|invalid).*2026-07-28/i.test(
+  return /unsupported\s+protocol\s+version|protocol\s*version.*(?:mismatch|unsupported|not\s+supported|invalid)|2026-07-28.*(?:unsupported|not\s+supported|invalid)|(?:unsupported|not\s+supported|invalid).*2026-07-28|headers\s+and\s+body\s+disagree|legacy\s+handshake|-32020|params\._meta\s+must\s+be\s+an\s+object|io\.modelcontextprotocol\/protocolVersion/i.test(
     msg
   );
 }

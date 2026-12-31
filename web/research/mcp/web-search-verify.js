@@ -973,6 +973,8 @@ export function formatRealtimeSearchMcpResult({ query, mode, scope = "web", scop
                 ch.contentFingerprint = String(orig.contentFingerprint);
             if (orig.subQueryMatches)
                 ch.subQueryMatches = orig.subQueryMatches;
+            if (Number(orig.consensusProviders || 0) > 1)
+                ch.consensusProviders = Number(orig.consensusProviders);
             if (orig.recencyScore !== undefined)
                 ch.recencyScore = orig.recencyScore;
             if (orig.chamferScore !== undefined)

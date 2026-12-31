@@ -42,6 +42,16 @@ export function resolveMarketplaceConnectStrategy(item: any): MarketplaceConnect
   return { kind: "registry_connect", providerId };
 }
 
+export function canAccessMcpApi(
+  edgeAuthState: any = null,
+  opts: { isLocalExpress?: boolean; unlocked?: boolean } = {}
+): boolean {
+  if (!edgeAuthState?.checked) return true;
+  if (opts.unlocked) return true;
+  if (opts.isLocalExpress && edgeAuthState?.needsBootstrap) return true;
+  return false;
+}
+
 export function buildToolArgsTemplate(inputSchema: any): string {
   const schema = inputSchema && typeof inputSchema === "object" ? inputSchema : {};
   const props = schema.properties && typeof schema.properties === "object" ? schema.properties : {};

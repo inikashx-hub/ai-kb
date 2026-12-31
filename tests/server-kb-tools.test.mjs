@@ -1,17 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import {
   consolidateServerKbDeltas,
   executeServerKbTool,
   getServerLiveBankingIndexMeta,
   getServerMuveraProjectionTables,
+  ingestServerBankingWebHits,
   promoteVerifiedServerWebPassages,
   queryServerBiTemporalFacts,
   readVecSlabRanges,
   recordServerBiTemporalSupersessions,
   resetServerKbCacheForTest,
 } from '../server-kb-tools.mjs';
+
+function makeIsolatedCatalogRoot(prefix = '/tmp/aikb-kbtools-') {
+  const tempRoot = fs.mkdtempSync(prefix);
+  fs.symlinkSync(path.resolve(process.cwd(), '_ai_bundles'), path.join(tempRoot, '_ai_bundles'), 'dir');
+  return tempRoot;
+}
 
 test('readVecSlabRanges slices live .bin slabs accurately and rejects disallowed paths', () => {
   const slabPath = '_ai_bundles/vecs/general/compendiums.bin';
@@ -135,8 +143,13 @@ test('executeServerKbTool read_pack_section stitches adjacent sibling parts and 
   assert.match(res.toolResult.excerpt, /Whole Time Directors|Monetary Policy|Statutory Liquidity Ratio/i);
 });
 
-test('server-kb-tools Step 4: promoteVerifiedServerWebPassages writes MUVERA/LSH/DeltaMem deltas into MVCC and consolidates slab', async () => {
-  const fdeTables = getServerMuveraProjectionTables(process.cwd());
+test('server-kb-tools Step 4: promoteVerifiedServerWebPassages writes MUVERA/LSH/DeltaMem deltas into MVCC and consolidates slab', async (t) => {
+  const testRoot = makeIsolatedCatalogRoot('/tmp/aikb-step4-');
+  t.after(() => {
+    resetServerKbCacheForTest(testRoot);
+    fs.rmSync(testRoot, { recursive: true, force: true });
+  });
+  const fdeTables = getServerMuveraProjectionTables(testRoot);
   assert.ok(fdeTables && fdeTables.dim > 0 && fdeTables.reps > 0);
 
   const mkVec = (seed = 1) =>
@@ -188,7 +201,7 @@ test('server-kb-tools Step 4: promoteVerifiedServerWebPassages writes MUVERA/LSH
   ];
 
   const promo = promoteVerifiedServerWebPassages(
-    process.cwd(),
+    testRoot,
     {
       verdicts,
       hits: [rbiHit, seoHit],
@@ -218,7 +231,7 @@ test('server-kb-tools Step 4: promoteVerifiedServerWebPassages writes MUVERA/LSH
   assert.ok(promo.baseConceptsLinked.length >= 1);
 
   // Explicit consolidation compacts MVCC epochs & builds EraRAG/DeltaMem/PCA slab
-  const cons = consolidateServerKbDeltas(process.cwd(), {
+  const cons = consolidateServerKbDeltas(testRoot, {
     pruneOldEpochs: true,
     rebuildWebSlab: true,
     nowMs: Date.parse('2026-08-09T09:05:00Z'),
@@ -231,7 +244,7 @@ test('server-kb-tools Step 4: promoteVerifiedServerWebPassages writes MUVERA/LSH
   assert.ok(cons.webSlab.lshBucketCount >= 1);
   assert.equal(cons.webSlab.pcaSummary.hasCentroid, true);
 
-  const meta = getServerLiveBankingIndexMeta(process.cwd());
+  const meta = getServerLiveBankingIndexMeta(testRoot);
   assert.equal(meta.pendingDeltaCount, 0);
   assert.ok(meta.consolidationCount >= 1);
   assert.ok(meta.verifiedPromotionsCount >= 1);
@@ -242,7 +255,7 @@ test('server-kb-tools Step 4: promoteVerifiedServerWebPassages writes MUVERA/LSH
   const searchOut = await executeServerKbTool(
     'search_kb_hybrid',
     { query: 'RBI/2026-27/188 MPC repo rate 6.00%', topK: 8 },
-    { rootDir: process.cwd(), citedSources: [], filterEnabled: false }
+    { rootDir: testRoot, citedSources: [], filterEnabled: false }
   );
   assert.ok(
     searchOut.toolResult.results.some(r => String(r.url || '').includes('Id=18888') || String(r.title || '').includes('RBI/2026-27/188')),
@@ -266,7 +279,7 @@ test('server-kb-tools Step 4: promoteVerifiedServerWebPassages writes MUVERA/LSH
     },
   };
   const pf = promoteVerifiedServerWebPassages(
-    process.cwd(),
+    testRoot,
     {
       verdicts: [],
       hits: [prefetchHit],
@@ -281,7 +294,7 @@ test('server-kb-tools Step 4: promoteVerifiedServerWebPassages writes MUVERA/LSH
   assert.equal(pf.withMuveraFdeCount, 1);
 
   const upg = promoteVerifiedServerWebPassages(
-    process.cwd(),
+    testRoot,
     {
       verdicts: [
         {
@@ -302,15 +315,20 @@ test('server-kb-tools Step 4: promoteVerifiedServerWebPassages writes MUVERA/LSH
   );
   assert.equal(upg.promotedCount, 1);
   assert.ok(upg.shardDescriptor.embedded_units_count >= 2);
-  const consAfter = consolidateServerKbDeltas(process.cwd(), { rebuildWebSlab: true });
+  const consAfter = consolidateServerKbDeltas(testRoot, { rebuildWebSlab: true });
   assert.equal(consAfter.ok, true);
   assert.ok(consAfter.webSlab.embeddedCount >= 2, 'Carried-forward vector must survive verification upgrade consolidation');
   assert.ok(consAfter.webSlab.muveraFdeCount >= 2, 'Carried-forward MUVERA FDE must survive verification upgrade consolidation');
 });
 
-test('server-kb-tools Step 5: recordServerBiTemporalSupersessions invalidates stale claims non-destructively and gates search_kb_hybrid', async () => {
+test('server-kb-tools Step 5: recordServerBiTemporalSupersessions invalidates stale claims non-destructively and gates search_kb_hybrid', async (t) => {
+  const testRoot = makeIsolatedCatalogRoot('/tmp/aikb-step5-');
+  t.after(() => {
+    resetServerKbCacheForTest(testRoot);
+    fs.rmSync(testRoot, { recursive: true, force: true });
+  });
   const rec1 = recordServerBiTemporalSupersessions(
-    process.cwd(),
+    testRoot,
     {
       facts: [
         {
@@ -338,7 +356,7 @@ test('server-kb-tools Step 5: recordServerBiTemporalSupersessions invalidates st
   const oldFactId = rec1.upsertedFactIds[0];
 
   const rec2 = recordServerBiTemporalSupersessions(
-    process.cwd(),
+    testRoot,
     {
       facts: [
         {
@@ -370,13 +388,13 @@ test('server-kb-tools Step 5: recordServerBiTemporalSupersessions invalidates st
   assert.ok(rec2.supersededFacts >= 1);
 
   // Default query returns only the current SLR value (18.00%)
-  const currentQ = queryServerBiTemporalFacts(process.cwd(), { query: 'current SLR' });
+  const currentQ = queryServerBiTemporalFacts(testRoot, { query: 'current SLR' });
   assert.equal(currentQ.intent, 'current');
   assert.equal(currentQ.supersededCount, 0);
   assert.equal(currentQ.facts.filter(f => f.factKey === 'slr:pct')[0]?.valueText, '18.00%');
 
   // Historical comparison query returns both superseded (18.50%) and current (18.00%) with delta
-  const histQ = queryServerBiTemporalFacts(process.cwd(), {
+  const histQ = queryServerBiTemporalFacts(testRoot, {
     query: 'what changed in SLR from FY25 to FY26?',
   });
   assert.equal(histQ.intent, 'historical_comparison');
@@ -387,7 +405,7 @@ test('server-kb-tools Step 5: recordServerBiTemporalSupersessions invalidates st
   assert.equal(slrPair.numericDelta, -0.5);
 
   // Metadata surfaces bi-temporal counts & edges
-  const meta = getServerLiveBankingIndexMeta(process.cwd());
+  const meta = getServerLiveBankingIndexMeta(testRoot);
   assert.ok(meta.factsTotal >= 2);
   assert.ok(meta.factsCurrent >= 1);
   assert.ok(meta.factsSuperseded >= 1);
@@ -397,7 +415,7 @@ test('server-kb-tools Step 5: recordServerBiTemporalSupersessions invalidates st
   const currentSearch = await executeServerKbTool(
     'search_kb_hybrid',
     { query: 'RBI SLR Statutory Liquidity Ratio 18.50%', topK: 8 },
-    { rootDir: process.cwd(), citedSources: [], filterEnabled: false }
+    { rootDir: testRoot, citedSources: [], filterEnabled: false }
   );
   assert.equal(
     currentSearch.toolResult.results.some(r => String(r.title || '').includes('SLR: 18.50% (Superseded')),
@@ -686,4 +704,76 @@ test('server-kb-tools Step 4+5 persistence: delta slab, MVCC items, factsById, a
   }
 });
 
+test('ingestServerBankingWebHits indexes authoritative banking hits, rejects low_trust_seo/invalid URLs, and deduplicates repeat URLs', async (t) => {
+  const testRoot = makeIsolatedCatalogRoot('/tmp/aikb-banking-ingest-');
+  t.after(() => {
+    resetServerKbCacheForTest(testRoot);
+    fs.rmSync(testRoot, { recursive: true, force: true });
+  });
 
+  const officialHit = {
+    title: 'RBI/2026-27/402: Revised Priority Sector Lending Targets for Small Finance Banks',
+    url: 'https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=40201',
+    snippet: 'Priority sector lending target revised to 60% of ANBC effective April 2026.',
+    publishedAt: '2026-04-15',
+    provider: 'rbi_rss',
+    authorityTier: 'primary_authority',
+    authorityScore: 0.97,
+    syllabusMeta: {
+      exam: 'sbi-po',
+      stage: 'mains',
+      subject: 'general-awareness',
+      syllabusNodes: ['ga-priority-sector-lending'],
+    },
+  };
+  const seoHit = {
+    title: 'Download Free PSL Notes PDF Crack SBI PO',
+    url: 'https://spam-coaching.example/psl-pdf',
+    snippet: 'Guaranteed selection coupon',
+    authorityTier: 'low_trust_seo',
+    authorityScore: 0.1,
+  };
+  const badHit = {
+    title: 'Broken local file link',
+    url: 'javascript:alert(1)',
+    snippet: 'Bad URL scheme',
+    authorityTier: 'standard',
+  };
+
+  const first = ingestServerBankingWebHits(
+    testRoot,
+    [officialHit, seoHit, badHit],
+    { query: 'RBI priority sector lending', reason: 'test_banking_ingest' }
+  );
+
+  assert.equal(first.ok, true);
+  assert.equal(first.shardId, 'live-banking-web');
+  assert.equal(first.idxPath, '_ai_bundles/idx/general/live-banking-web.json');
+  assert.equal(first.upserts, 1);
+  assert.equal(first.skipped, 0);
+  assert.equal(first.rejected, 2);
+  assert.equal(first.totalIndexed, 1);
+  assert.equal(first.pendingDeltaCount, 1);
+  assert.equal(first.shardDescriptor?.doc_count, 1);
+
+  const dup = ingestServerBankingWebHits(
+    testRoot,
+    [officialHit],
+    { query: 'RBI priority sector lending', reason: 'test_banking_ingest_repeat' }
+  );
+  assert.equal(dup.ok, true);
+  assert.equal(dup.upserts, 0);
+  assert.equal(dup.skipped, 1);
+  assert.equal(dup.rejected, 0);
+  assert.equal(dup.totalIndexed, 1);
+
+  const searchOut = await executeServerKbTool(
+    'search_kb_hybrid',
+    { query: 'RBI/2026-27/402 Priority Sector Lending Small Finance Banks', topK: 6 },
+    { rootDir: testRoot, citedSources: [], filterEnabled: false }
+  );
+  assert.ok(
+    searchOut.toolResult.results.some(r => String(r.url || '').includes('Id=40201')),
+    'Indexed banking hit should be searchable immediately in hybrid KB search'
+  );
+});

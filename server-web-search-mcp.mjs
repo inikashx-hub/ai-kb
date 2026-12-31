@@ -572,8 +572,21 @@ export function createRealtimeWebSearchExecutor({
         { feedKey: "rbi_notifications", provider: "rbi_rss", host: "rbi.org.in" },
         { feedKey: "pib_rss", provider: "pib_rss", host: "pib.gov.in" },
       ];
+      const wantsHindiFeed =
+        /[\u0900-\u097F]/.test(query) ||
+        /\b(?:aaj\s+(?:ka|ki|ke)|kal\s+(?:ka|ki|ke)|samachar|samsamayiki|samanya\s+jagrukta|taza\s+khabar|taaza\s+khabar|hinglish|hindi)\b/i.test(query);
+      if (wantsHindiFeed) {
+        specs.push({ feedKey: "pib_hindi_rss", provider: "pib_rss", host: "pib.gov.in" });
+      }
       if (Array.isArray(pyqPlan.recommendedFeeds) && pyqPlan.recommendedFeeds.includes("sebi_rss")) {
         specs.push({ feedKey: "sebi_rss", provider: "sebi_rss", host: "sebi.gov.in" });
+      }
+      if (Array.isArray(pyqPlan.recommendedFeeds) && pyqPlan.recommendedFeeds.includes("un_news_rss")) {
+        specs.push({ feedKey: "un_news_rss", provider: "un_news_rss", host: "news.un.org" });
+      }
+      const explicitlyWantsTrade = /\b(?:wto|world\s+trade|tariff|trade\s+agreement|trade\s+deficit|trade\s+war|export|import|commerce)\b/i.test(query);
+      if (explicitlyWantsTrade && Array.isArray(pyqPlan.recommendedFeeds) && pyqPlan.recommendedFeeds.includes("wto_news_rss")) {
+        specs.push({ feedKey: "wto_news_rss", provider: "wto_news_rss", host: "wto.org" });
       }
       const explicitlyWantsBudget = /\b(?:union\s+budget|outcome\s+budget|economic\s+survey|finance\s+bill|budget\s+highlights?)\b/i.test(query);
       if (explicitlyWantsBudget && Array.isArray(pyqPlan.recommendedFeeds) && pyqPlan.recommendedFeeds.includes("budget_releases")) {

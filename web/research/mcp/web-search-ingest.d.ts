@@ -78,10 +78,27 @@ export declare function extractBiTemporalFactsFromText(textOrInput: string | {
     publishedDate?: string;
     ingestedAt?: string;
 }): BiTemporalFact[];
+export interface BiTemporalFactQueryResult {
+    intent: 'current' | 'historical_comparison';
+    supersededCount: number;
+    facts: Array<Record<string, unknown>>;
+    comparisonPairs: Array<{
+        factKey: string;
+        from: Record<string, unknown>;
+        to: Record<string, unknown>;
+        numericDelta: number | null;
+    }>;
+}
 export declare function filterBiTemporalFactsForQuery(facts?: BiTemporalFact[], query?: string, opts?: {
     asOfDate?: string;
     includeSuperseded?: boolean;
 }): BiTemporalFact[];
+export declare function filterBiTemporalFactsForQuery(input: {
+    facts?: Array<Record<string, unknown>>;
+    query?: string;
+    asOfDate?: string;
+    includeSuperseded?: boolean;
+}): BiTemporalFactQueryResult;
 export declare function buildBiTemporalSupersessionPlan(input?: {
     existingFacts?: BiTemporalFact[];
     incomingFacts?: BiTemporalFact[];

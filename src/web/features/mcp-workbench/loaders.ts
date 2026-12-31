@@ -1,4 +1,4 @@
-import { normalizeMcpSubTab } from "../mcp-helpers.js";
+import { canAccessMcpApi, normalizeMcpSubTab } from "../mcp-helpers.js";
 import { edgeAuthHeaders, edgeRelayAwareFetch, getUnifiedEdgeEndpoints } from "../tutor-storage.js";
 import { appState } from "../../core/state.js";
 import { domEl } from "../../core/helpers.js";
@@ -29,8 +29,16 @@ import {
 } from "./render-panes.js";
 import { renderMcpAppsPane } from "./render-apps-pane.js";
 
+function isWorkbenchApiAccessible(): boolean {
+  const endpoints = getUnifiedEdgeEndpoints();
+  return canAccessMcpApi(appState.edgeAuthState, {
+    isLocalExpress: Boolean(endpoints?.isLocalExpress),
+    unlocked: Boolean(appState.edgeWorkspaceUnlocked),
+  });
+}
+
 export async function refreshPoolAndTasks(): Promise<void> {
-  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+  if (!isWorkbenchApiAccessible()) {
     renderOverviewKpis();
     renderPoolPane();
     return;
@@ -53,7 +61,7 @@ export async function refreshPoolAndTasks(): Promise<void> {
 }
 
 export async function refreshMcpTelemetryAndPool(): Promise<void> {
-  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+  if (!isWorkbenchApiAccessible()) {
     renderOverviewKpis();
     if (normalizeMcpSubTab(appState.mcpActiveSubTab) === "benchmarks") renderBenchmarksPane();
     if (normalizeMcpSubTab(appState.mcpActiveSubTab) === "pool") renderPoolPane();
@@ -79,7 +87,7 @@ export async function refreshMcpTelemetryAndPool(): Promise<void> {
 }
 
 export async function loadLineageReport(): Promise<void> {
-  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+  if (!isWorkbenchApiAccessible()) {
     renderLineagePane();
     return;
   }
@@ -148,7 +156,7 @@ export async function loadMcpAppsSurfaces(): Promise<void> {
 }
 
 export async function loadSharedContextSummary(): Promise<void> {
-  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+  if (!isWorkbenchApiAccessible()) {
     renderSharedContextCard();
     return;
   }
@@ -213,7 +221,7 @@ export async function loadDesignAndEcosystem(): Promise<void> {
 }
 
 export async function loadIdentityGatewaySummary(): Promise<void> {
-  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+  if (!isWorkbenchApiAccessible()) {
     renderOverviewKpis();
     if (normalizeMcpSubTab(appState.mcpActiveSubTab) === "security") renderIdentityGatewayPane();
     return;
@@ -232,7 +240,7 @@ export async function loadIdentityGatewaySummary(): Promise<void> {
 }
 
 export async function loadCrossSiteTrustSummary(): Promise<void> {
-  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+  if (!isWorkbenchApiAccessible()) {
     if (normalizeMcpSubTab(appState.mcpActiveSubTab) === "security") renderCrossSiteTrustPane();
     return;
   }
@@ -251,7 +259,7 @@ export async function loadCrossSiteTrustSummary(): Promise<void> {
 }
 
 export async function loadTwoWayBridgeSummary(): Promise<void> {
-  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+  if (!isWorkbenchApiAccessible()) {
     renderTwoWayBridgeCard();
     return;
   }
@@ -266,7 +274,7 @@ export async function loadTwoWayBridgeSummary(): Promise<void> {
 }
 
 export async function loadReversePrimitivesSummary(): Promise<void> {
-  if (appState.edgeAuthState?.checked && !appState.edgeWorkspaceUnlocked) {
+  if (!isWorkbenchApiAccessible()) {
     renderReversePrimitivesSection();
     return;
   }

@@ -1461,17 +1461,22 @@ export function detectTemporalRecencyQuery(
   const isExplicitDate = TEMPORAL_EXPLICIT_ISO_DATE_RE.test(q) || TEMPORAL_MONTH_YEAR_DATE_RE.test(q);
   const isCurrentYear = currentYearRe.test(q);
   const isShortFresh = TEMPORAL_SHORT_FRESHNESS_RE.test(q);
-  if (isShortFresh || isCurrentYear || isExplicitDate) {
+  if (isShortFresh || isExplicitDate) {
     return {
       hasRecencyCue: true,
       inferredHalfLifeDays: /\b(yesterday|this\s+week)\b/i.test(q) ? 14 : 10,
       volatilityTier: "semi_static",
       inferredRecencyDays: 14,
-      cueReason: isExplicitDate
-        ? "explicit_date_cue"
-        : isCurrentYear
-          ? "current_year_cue"
-          : "short_freshness_cue",
+      cueReason: isExplicitDate ? "explicit_date_cue" : "short_freshness_cue",
+    };
+  }
+  if (isCurrentYear) {
+    return {
+      hasRecencyCue: true,
+      inferredHalfLifeDays: 180,
+      volatilityTier: "semi_static",
+      inferredRecencyDays: 365,
+      cueReason: "current_year_cue",
     };
   }
 

@@ -106,6 +106,18 @@ test("mcp-protocol-core: AttestMCP fail-closed governance revokes mcpAppsOptIn o
 
 test("mcp-protocol-core: mismatch detection, headers, task extraction, and bounded async polling/cancel", async () => {
   assert.equal(isProtocolVersionMismatchError("JSON-RPC -32602: Unsupported protocol version 2026-07-28"), true);
+  assert.equal(
+    isProtocolVersionMismatchError(
+      'MCP server HTTP 400: {"jsonrpc":"2.0","error":{"code":-32020,"message":"Bad Request: the request headers and body disagree: an initialize request (legacy handshake) was sent with a modern MCP-Protocol-Version header"}}'
+    ),
+    true
+  );
+  assert.equal(
+    isProtocolVersionMismatchError(
+      `MCP server HTTP 400: {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"params._meta must be an object carrying the required 'io.modelcontextprotocol/protocolVersion' and 'io.modelcontextprotocol/clientCapabilities' envelope keys"}}`
+    ),
+    true
+  );
   assert.equal(isProtocolVersionMismatchError("Network ECONNREFUSED"), false);
 
   const headers = buildMcpRequestHeaders({

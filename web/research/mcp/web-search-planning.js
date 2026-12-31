@@ -1379,6 +1379,13 @@ export function planResidualWebSearchQueries({ query = "", mode = "balanced", do
     };
 }
 export function mergeParallelSearchResults(subResults = [], { domains = [], limit = 12 } = {}) {
+    const normalizeProviderFamily = (p) => {
+        const low = String(p || "web").toLowerCase().trim();
+        if (/^(?:rbi_rss|sebi_rss|pib_rss|un_news_rss|wto_news_rss|budget_releases)$/.test(low)) {
+            return "official_rss";
+        }
+        return low || "web";
+    };
     const byCanonicalUrl = new Map();
     const summaryParts = [];
     const searchQueries = [];
@@ -1426,22 +1433,28 @@ export function mergeParallelSearchResults(subResults = [], { domains = [], limi
             if (!rawUrl || !/^https?:\/\//i.test(rawUrl))
                 continue;
             const canon = canonicalizeWebSearchUrl(rawUrl) || rawUrl;
+            const fam = normalizeProviderFamily(h.provider || res.backend);
             const existing = byCanonicalUrl.get(canon);
             if (!existing) {
+                const pSet = new Set([fam]);
                 byCanonicalUrl.set(canon, {
                     ...h,
                     url: rawUrl,
                     domain: h.domain || extractDomainFromUrl(rawUrl),
                     subQueryMatches: Math.max(1, Number(h.subQueryMatches || 1)),
+                    consensusProviders: Math.max(pSet.size, Number(h.consensusProviders || 1)),
                     _subMatchSet: new Set([subIdx]),
+                    _providerSet: pSet,
                 });
             }
             else {
                 const hadSub = existing._subMatchSet.has(subIdx);
                 existing._subMatchSet.add(subIdx);
+                existing._providerSet.add(fam);
                 if (!hadSub) {
                     existing.subQueryMatches = Math.max(existing._subMatchSet.size, Number(existing.subQueryMatches || 1) + 1);
                 }
+                existing.consensusProviders = Math.max(existing._providerSet.size, Number(existing.consensusProviders || 1));
                 if ((!existing.snippet || existing.snippet.length < 40) && h.snippet) {
                     existing.snippet = h.snippet;
                 }
@@ -1458,7 +1471,7 @@ export function mergeParallelSearchResults(subResults = [], { domains = [], limi
             }
         }
     });
-    let mergedList = Array.from(byCanonicalUrl.values()).map(({ _subMatchSet, ...rest }) => rest);
+    let mergedList = Array.from(byCanonicalUrl.values()).map(({ _subMatchSet, _providerSet, ...rest }) => rest);
     if (domains.length > 0) {
         const filtered = filterHitsByDomains(mergedList, domains);
         if (filtered.length > 0) {
@@ -1466,10 +1479,14 @@ export function mergeParallelSearchResults(subResults = [], { domains = [], limi
             mergedList = filtered.map(f => ({
                 ...f,
                 subQueryMatches: byUrlMeta.get(f.url)?.subQueryMatches || f.subQueryMatches || 1,
+                consensusProviders: byUrlMeta.get(f.url)?.consensusProviders || f.consensusProviders || 1,
             }));
         }
     }
     mergedList.sort((a, b) => {
+        const famDiff = Number(b.consensusProviders || 1) - Number(a.consensusProviders || 1);
+        if (famDiff !== 0)
+            return famDiff;
         const matchDiff = Number(b.subQueryMatches || 1) - Number(a.subQueryMatches || 1);
         if (matchDiff !== 0)
             return matchDiff;
@@ -1484,6 +1501,8 @@ export function mergeParallelSearchResults(subResults = [], { domains = [], limi
         const src = cleanByUrl.get(h.url);
         if (src?.subQueryMatches)
             h.subQueryMatches = src.subQueryMatches;
+        if (src?.consensusProviders && src.consensusProviders > 1)
+            h.consensusProviders = src.consensusProviders;
     }
     return {
         ok: anyOk || cleanHits.length > 0,

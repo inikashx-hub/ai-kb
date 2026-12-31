@@ -302,13 +302,15 @@ export function registerMcpOAuthRoutes(app: Express, ctx: ServerRuntimeContext):
           });
         }
       }
-      return res.json({
-        ok: true,
-        action: 'needs_token',
+      if (out.connector?.id) wsMcp.removeConnector(out.connector.id);
+      return res.status(502).json({
+        ok: false,
+        action: 'error',
         providerId: providerId || out.connector?.id || '',
         name,
         endpoint: urlCheck.url,
-        message: errText || 'Could not auto-connect; provide a token or verify endpoint.',
+        error: errText || 'Could not connect to MCP server.',
+        discoveryError: errText || 'Could not connect to MCP server.',
       });
     } catch (err: unknown) {
       return res.status(400).json({ error: toErrorMessage(err, 'Failed to connect MCP server.') });

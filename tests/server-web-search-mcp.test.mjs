@@ -96,6 +96,7 @@ test("server-mcp & server-web-search-mcp: built-in registration, role enablement
       );
     },
     allowLoopbackForTest: false,
+    rootDir: tmpDir,
     workspaceId: "ws-search-test",
   });
 
@@ -125,6 +126,7 @@ test("server-mcp & server-web-search-mcp: built-in registration, role enablement
     allowLoopbackForTest: true,
     shadowRouteGraph: mockGraph,
     env: { TAVILY_API_KEY: "tvly-secret-test-key" },
+    rootDir: tmpDir,
     workspaceId: "ws-search-test",
   });
 
@@ -347,9 +349,12 @@ test("server-web-search-mcp Step 2-8: parallel clause fan-out, speculative prefe
   t.after(() => srv.close());
   const port = srv.address().port;
 
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   let geminiPrompts = [];
   let fakeNow = Date.parse("2026-12-17T12:00:00Z");
   const exec = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     getGeminiApiKeys: () => ["AIzaFakeKey0002"],
     getServerAiClient: async () => ({
       interactions: {
@@ -421,11 +426,13 @@ test("server-web-search-mcp Step 2-8: parallel clause fan-out, speculative prefe
   assert.ok(statusJson.cacheStats.passages.hits >= 1);
 });
 
-test("server-web-search-mcp Step 3: Path 2 SPA shell -> Path 3 Chromium fallback learns Shadow route -> Path 1 Shadow API replays in 1 hop", async () => {
+test("server-web-search-mcp Step 3: Path 2 SPA shell -> Path 3 Chromium fallback learns Shadow route -> Path 1 Shadow API replays in 1 hop", async (t) => {
   const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
   const { createShadowApiRouteGraph, extractShadowApiCandidate } = await import("../web/lib/shadow-api-core.mjs");
   const { planSpeculativePrefetchFollowups } = await import("../web/lib/managed-agent-harness.mjs");
 
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   const shadowGraph = createShadowApiRouteGraph();
   const spaUrl = "https://spa.example.com/releases/2026";
   const apiUrl = "https://spa.example.com/api/v1/releases";
@@ -435,6 +442,7 @@ test("server-web-search-mcp Step 3: Path 2 SPA shell -> Path 3 Chromium fallback
   let shadowReplayCalls = 0;
 
   const exec = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     shadowRouteGraph: shadowGraph,
     workspaceId: "ws-spa-step3",
     detectBrowserCapabilityImpl: () => ({ browserRunner: "playwright", executablePath: "/mock/chrome" }),
@@ -547,13 +555,16 @@ test("server-web-search-mcp Step 3: Path 2 SPA shell -> Path 3 Chromium fallback
   assert.equal(followups[0].args.url, spaUrl);
 });
 
-test("server-web-search-mcp Step 4: temporal freshness routing and Asteria staticity-aware TTL caching", async () => {
+test("server-web-search-mcp Step 4: temporal freshness routing and Asteria staticity-aware TTL caching", async (t) => {
   const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   let fakeNow = Date.parse("2026-12-17T12:00:00Z");
   let searchBackendCalls = 0;
   let fetchCalls = 0;
 
   const exec = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     nowFn: () => fakeNow,
     enableSpeculativePrefetch: false,
     allowLoopbackForTest: false,
@@ -672,8 +683,10 @@ test("server-web-search-mcp Step 4: temporal freshness routing and Asteria stati
   assert.equal(fetchCalls, 3); // volatile passage expired and re-fetched
 });
 
-test("server-web-search-mcp Step 5: ephemeral chunking, boilerplate pruning, and batched BM25F+Chamfer late-interaction reranking", async () => {
+test("server-web-search-mcp Step 5: ephemeral chunking, boilerplate pruning, and batched BM25F+Chamfer late-interaction reranking", async (t) => {
   const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   const batchSizes = [];
   const semanticUrl = "https://research.example.org/hybrid-rerank";
   const decoyUrl = "https://seo.example.com/generic-guide";
@@ -684,6 +697,7 @@ test("server-web-search-mcp Step 5: ephemeral chunking, boilerplate pruning, and
   ).join(" ");
 
   const exec = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     enableAmbiguityFilter: false,
     getGeminiApiKeys: () => ["AIzaFakeKeyStep5"],
     embedTextsImpl: async batch => {
@@ -780,11 +794,14 @@ test("server-web-search-mcp Step 5: ephemeral chunking, boilerplate pruning, and
   assert.equal(statusJson.pipelineCapabilities.lateInteractionChamfer, true);
 });
 
-test("server-web-search-mcp Step 6: ambiguity-gated dual-order Flash-Lite filter drops SEO/injection spam and decisive winner bypasses filter", async () => {
+test("server-web-search-mcp Step 6: ambiguity-gated dual-order Flash-Lite filter drops SEO/injection spam and decisive winner bypasses filter", async (t) => {
   const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   const filterCalls = [];
 
   const exec = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     enableSpeculativePrefetch: false,
     allowLoopbackForTest: false,
     getGeminiApiKeys: () => ["AIzaFakeKeyStep6"],
@@ -945,7 +962,10 @@ test("server-web-search-mcp Step 7: SemanticCite 4-tier claim audit against cach
   let searchInteractionsCalls = 0;
   let flashLiteVerifyCalls = 0;
 
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   const exec = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     allowLoopbackForTest: true,
     enableAmbiguityFilter: false,
     getGeminiApiKeys: () => ["AIzaFakeKeyStep7"],
@@ -1113,8 +1133,11 @@ test("server-web-search-mcp Step 8: DNS-rebinding SSRF guard, MCPSHIELD injectio
   t.after(() => srv.close());
   const port = srv.address().port;
 
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   // 1. DNS-rebinding attack blocked before any HTTP/browser fetch executes
   const execDnsGuarded = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     allowLoopbackForTest: false,
     resolvePublicHostImpl: async hostname => ({
       ok: false,
@@ -1131,6 +1154,7 @@ test("server-web-search-mcp Step 8: DNS-rebinding SSRF guard, MCPSHIELD injectio
 
   // 2. Poisoned SERP hits with IMDS/RFC1918 SSRF URLs are dropped by search tool, while hostile HTML directives are scrubbed
   const execLoopback = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     allowLoopbackForTest: true,
     enableAmbiguityFilter: false,
     getGeminiApiKeys: () => ["AIzaFakeKeyStep8"],
@@ -1232,12 +1256,15 @@ test("server-web-search-mcp Step 8: DNS-rebinding SSRF guard, MCPSHIELD injectio
   assert.equal(statusJson.untrustedExternalQuarantine, true);
 });
 
-test("server-web-search-mcp Step 4+5: zero-key public fallback federation, SearXNG SSRF guard, sentence pruning, and AuthGR authority boost", async () => {
+test("server-web-search-mcp Step 4+5: zero-key public fallback federation, SearXNG SSRF guard, sentence pruning, and AuthGR authority boost", async (t) => {
   const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   const calledUrls = [];
 
   // 1. Zero API keys + blocked loopback SEARXNG_URL -> SSRF guard blocks SearXNG and falls back cleanly to arXiv + OpenAlex
   const execZeroKey = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     enableAmbiguityFilter: false,
     allowLoopbackForTest: false,
     env: { SEARXNG_URL: "http://127.0.0.1:8888/search" },
@@ -1334,11 +1361,14 @@ test("server-web-search-mcp Step 4+5: zero-key public fallback federation, SearX
   assert.equal(statusJson.pipelineCapabilities.authGrAuthorityScoring, true);
 });
 
-test("server-web-search-mcp Step 2: one-round self-evaluative residual search (Seek + WebFilter) recovers missing clauses and respects fast mode", async () => {
+test("server-web-search-mcp Step 2: one-round self-evaluative residual search (Seek + WebFilter) recovers missing clauses and respects fast mode", async (t) => {
   const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   const seenPrompts = [];
 
   const exec = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     enableCache: false,
     enableAmbiguityFilter: false,
     getGeminiApiKeys: () => ["AIzaFakeKeyResidual"],
@@ -1450,6 +1480,7 @@ test("server-web-search-mcp Step 2: one-round self-evaluative residual search (S
   // 4. Zero-key public fallback strips site:/-site: operators from arXiv API query & filters -site: hits
   const arxivQueriesSeen = [];
   const execZero = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     enableCache: false,
     enableAmbiguityFilter: false,
     enableResidualSearch: false,
@@ -1486,13 +1517,16 @@ test("server-web-search-mcp Step 2: one-round self-evaluative residual search (S
   assert.doesNotMatch(arxivQueriesSeen[0], /-?site:/i);
 });
 
-test("server-web-search-mcp Step 3: PromptPRF deterministic cache reuse without LLM overhead and LiR³AG evidence-chain formatting", async () => {
+test("server-web-search-mcp Step 3: PromptPRF deterministic cache reuse without LLM overhead and LiR³AG evidence-chain formatting", async (t) => {
   const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   let geminiCalls = 0;
   let httpCalls = 0;
   const seenPrompts = [];
 
   const exec = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     enableAmbiguityFilter: false,
     enableResidualSearch: false,
     getGeminiApiKeys: () => ["AIzaFakeKeyStep3"],
@@ -1581,9 +1615,11 @@ test("server-web-search-mcp Step 3: PromptPRF deterministic cache reuse without 
   assert.equal(statusJson.pipelineCapabilities.liragEvidenceChains, true);
 });
 
-test("server-web-search-mcp Step 1: KB-aware P-PRF expansion, auto hybrid/web/local scope routing, and single-pass RRF fusion", async () => {
+test("server-web-search-mcp Step 1: KB-aware P-PRF expansion, auto hybrid/web/local scope routing, and single-pass RRF fusion", async (t) => {
   const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
   const { formatMcpToolResultAsCitation } = await import("../web/lib/mcp-core.mjs");
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
 
   const kbCatalogFixture = {
     topics: [
@@ -1612,6 +1648,7 @@ test("server-web-search-mcp Step 1: KB-aware P-PRF expansion, auto hybrid/web/lo
   const kbSearchQueries = [];
 
   const exec = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     enableCache: false,
     enableAmbiguityFilter: false,
     enableResidualSearch: false,
@@ -1760,7 +1797,10 @@ test("server-web-search-mcp Step 6: verbatim quoteSpan offsets + fingerprints on
   const port = srv.address().port;
   const pageUrl = `http://127.0.0.1:${port}/photondb-v4`;
 
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   const exec = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     allowLoopbackForTest: true,
     enableAmbiguityFilter: false,
     getGeminiApiKeys: () => ["AIzaFakeKeyStep6"],
@@ -1875,10 +1915,13 @@ test("server-web-search-mcp Step 6: verbatim quoteSpan offsets + fingerprints on
 });
 
 
-test("server-web-search-mcp Step 6 (HippoRAG 2): forwards cached PromptPRF entities to local & hybrid KB search and advertises PPR capabilities", async () => {
+test("server-web-search-mcp Step 6 (HippoRAG 2): forwards cached PromptPRF entities to local & hybrid KB search and advertises PPR capabilities", async (t) => {
   const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   const seenKbCalls = [];
   const exec = createRealtimeWebSearchExecutor({
+    rootDir: tmpDir,
     enableAmbiguityFilter: false,
     enableResidualSearch: false,
     enableKbHybrid: true,

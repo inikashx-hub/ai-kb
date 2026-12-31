@@ -1264,6 +1264,7 @@ export function formatRealtimeSearchMcpResult({
       if (orig.quoteFingerprint) ch.quoteFingerprint = String(orig.quoteFingerprint);
       if (orig.contentFingerprint) ch.contentFingerprint = String(orig.contentFingerprint);
       if (orig.subQueryMatches) ch.subQueryMatches = orig.subQueryMatches;
+      if (Number(orig.consensusProviders || 0) > 1) ch.consensusProviders = Number(orig.consensusProviders);
       if (orig.recencyScore !== undefined) ch.recencyScore = orig.recencyScore;
       if (orig.chamferScore !== undefined) ch.chamferScore = orig.chamferScore;
       if (orig.prefetched !== undefined) ch.prefetched = orig.prefetched;

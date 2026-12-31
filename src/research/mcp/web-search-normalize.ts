@@ -34,6 +34,8 @@ export type WebSearchProvider =
   | "rbi_rss"
   | "sebi_rss"
   | "pib_rss"
+  | "un_news_rss"
+  | "wto_news_rss"
   | "sbi_careers"
   | "ibps_notices"
   | "budget_releases"
@@ -157,6 +159,7 @@ export interface SearchHit {
   quoteFingerprint?: string;
   contentFingerprint?: string;
   subQueryMatches?: number;
+  consensusProviders?: number;
   recencyScore?: number;
   prefetched?: boolean;
   chamferScore?: number;
@@ -998,7 +1001,16 @@ function stripHtmlTags(raw = ""): string {
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, "\"")
-    .replace(/&#39;/gi, "'")
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -1034,7 +1046,10 @@ export const BANKING_AUTHORITY_FEEDS = Object.freeze({
   rbi_press_releases: "https://rbi.org.in/pressreleases_rss.xml",
   rbi_notifications: "https://m.rbi.org.in/notifications_rss.xml",
   sebi_rss: "https://www.sebi.gov.in/sebirss.xml",
-  pib_rss: "https://www.pib.gov.in/RssMain.aspx?ModId=18&Lang=1&Regid=3&reg=3",
+  pib_rss: "https://www.pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3&reg=3",
+  pib_hindi_rss: "https://www.pib.gov.in/RssMain.aspx?ModId=6&Lang=2&Regid=3&reg=3",
+  un_news_rss: "https://news.un.org/feed/subscribe/en/news/all/rss.xml",
+  wto_news_rss: "https://www.wto.org/library/rss/latest_news_e.xml",
   sbi_careers: "https://sbi.co.in/web/careers/current-openings",
   ibps_notices: "https://www.ibps.in/",
   budget_releases: "https://www.indiabudget.gov.in/",
@@ -1067,6 +1082,12 @@ const PIB_BUDGET_QUERY_HINT_RE =
 const BUDGET_SURVEY_HINT_RE =
   /\b(?:union\s+budget|economic\s+survey|budget\s+202\d|budget\s+speech|finance\s+bill|budget\s+highlights|fiscal\s+deficit)\b/i;
 
+const UN_NEWS_QUERY_HINT_RE =
+  /\b(?:united\s+nations|un\s+news|unga|unsc|unhrc|undp|unep|unesco|unicef|who\b|world\s+health|important\s+day|international\s+day|world\s+day|global\s+summit|cop\d+|climate\s+summit|human\s+development\s+index|hdi)\b/i;
+
+const WTO_QUERY_HINT_RE =
+  /\b(?:wto|world\s+trade\s+organi[sz]ation|trade\s+agreement|tariff|trade\s+deficit|trade\s+war|export\s+subsidy|free\s+trade)\b/i;
+
 const SBI_CAREERS_HINT_RE =
   /\b(?:sbi\s*po|sbi\s*clerk|sbi\s+cbo|sbi\s+so|state\s+bank\s+of\s+india\s+(?:notification|recruitment|careers?|vacancy|opening|probationary))\b/i;
 
@@ -1091,6 +1112,29 @@ export function isBankingStudyQuery(query = "", domains: string[] = []): boolean
   return BANKING_QUERY_HINT_RE.test(String(query || ""));
 }
 
+const LOOSE_MONTH_MAP: Record<string, number> = {
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  sept: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12,
+};
+
+function formatValidYmd(yyyy: number, mm: number, dd: number): string | undefined {
+  if (yyyy < 1990 || yyyy > 2100 || mm < 1 || mm > 12 || dd < 1 || dd > 31) return undefined;
+  const dt = new Date(Date.UTC(yyyy, mm - 1, dd));
+  if (dt.getUTCFullYear() !== yyyy || dt.getUTCMonth() !== mm - 1 || dt.getUTCDate() !== dd) return undefined;
+  return `${String(yyyy).padStart(4, "0")}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+}
+
 function parseLooseDateToIso(raw = ""): string | undefined {
   const s = String(raw || "").trim().replace(/,/g, "");
   if (!s) return undefined;
@@ -1098,11 +1142,23 @@ function parseLooseDateToIso(raw = ""): string | undefined {
   if (isoMatch) return isoMatch[1];
   const dmyMatch = s.match(/^(\d{1,2})[./\-](\d{1,2})[./\-](\d{4})$/);
   if (dmyMatch) {
-    const dd = Number(dmyMatch[1]);
-    const mm = Number(dmyMatch[2]);
-    const yyyy = Number(dmyMatch[3]);
-    if (yyyy >= 1990 && yyyy <= 2100 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
-      return `${String(yyyy).padStart(4, "0")}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+    return formatValidYmd(Number(dmyMatch[3]), Number(dmyMatch[2]), Number(dmyMatch[1]));
+  }
+  const hasExplicitTime = /\b\d{1,2}:\d{2}(?::\d{2})?\b/.test(s);
+  const hasExplicitTz = /(?:GMT|UTC|[+-]\d{2}:?\d{2}|Z)\b/i.test(s);
+  // Handle SEBI RSS dates like "31 Dec, 2026 +0530" (no HH:MM:SS) & TZ-less RBI RSS dates deterministically
+  if (!hasExplicitTime || !hasExplicitTz) {
+    const dMonY = s.match(/\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+(\d{4})\b/i);
+    if (dMonY) {
+      const mm = LOOSE_MONTH_MAP[dMonY[2].toLowerCase()] || 0;
+      const ymd = formatValidYmd(Number(dMonY[3]), mm, Number(dMonY[1]));
+      if (ymd) return ymd;
+    }
+    const monDY = s.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+(\d{1,2})\s+(\d{4})\b/i);
+    if (monDY) {
+      const mm = LOOSE_MONTH_MAP[monDY[1].toLowerCase()] || 0;
+      const ymd = formatValidYmd(Number(monDY[3]), mm, Number(monDY[2]));
+      if (ymd) return ymd;
     }
   }
   const parsed = Date.parse(s);
@@ -1247,7 +1303,7 @@ function parseRssFeedEntries(
     query = "",
     limit = 8,
   }: {
-    provider: "rbi_rss" | "sebi_rss" | "pib_rss";
+    provider: "rbi_rss" | "sebi_rss" | "pib_rss" | "un_news_rss" | "wto_news_rss";
     defaultDomain: string;
     query?: string;
     limit?: number;
@@ -1434,6 +1490,8 @@ export type PublicFallbackBackend =
   | "rbi_rss"
   | "sebi_rss"
   | "pib_rss"
+  | "un_news_rss"
+  | "wto_news_rss"
   | "sbi_careers"
   | "ibps_notices"
   | "budget_releases"
@@ -1466,13 +1524,16 @@ export function planPublicFallbackBackends({
 
   const isArxivExplicit = /\b(?:arxiv|preprint)\b/i.test(query);
   const isDailyCaHint =
-    /\b(?:daily\s+(?:current\s+affairs|ca|ga|news)|today(?:'s)?\s+(?:current\s+affairs|ca|news)|current\s+affairs|general\s+awareness|previous\s+year\s+question|pyq)\b/i.test(query);
+    /\b(?:daily\s+(?:current\s+affairs|ca|ga|news|digest|briefing|update)|today(?:'s)?\s+(?:current\s+affairs|ca|ga|news)|current\s+affairs|general\s+awareness|ga\s+(?:digest|updates?|news|briefing|notes|current\s+affairs)|previous\s+year\s+question|pyq|aaj\s+(?:ka|ki|ke)\s+(?:current\s+affairs|ca|ga|news|samachar|khabar|taaza|taza)|kal\s+(?:ka|ki|ke)\s+(?:current\s+affairs|ca|ga|news|samachar)|taza\s+khabar|taaza\s+khabar|samsamayiki|samanya\s+jagrukta|samachar)\b/i.test(query) ||
+    /(?:समसामयिकी|करेंट\s*अफेयर्स|सामान्य\s*जागरूकता|आज\s+क[ाीे]\s+(?:समाचार|खबर|न्यूज़|न्यूज|करेंट|सामान्य)|दैनिक\s+(?:समाचार|समसामयिकी|करेंट)|ताज[ा़]\s*खबर)/i.test(query);
   const isAcademicHint =
     /\b(?:paper|arxiv|study|benchmark|theorem|survey|algorithm|doi|journal|dataset|preprint|citation)\b/i.test(query) ||
     (!isDailyCaHint && /\b202\d\b/.test(query));
   const isBankingHint = isBankingStudyQuery(query, cleanDomains) || isDailyCaHint;
   const isSebiExplicit = SEBI_QUERY_HINT_RE.test(query) || hasExplicitDomain(["sebi.gov.in"]);
   const isBudgetSurveyExplicit = BUDGET_SURVEY_HINT_RE.test(query) || hasExplicitDomain(["indiabudget.gov.in"]);
+  const isUnNewsExplicit = UN_NEWS_QUERY_HINT_RE.test(query) || hasExplicitDomain(["news.un.org", "un.org"]);
+  const isWtoNewsExplicit = WTO_QUERY_HINT_RE.test(query) || hasExplicitDomain(["wto.org"]);
   const isPibOrBudgetHint =
     PIB_BUDGET_QUERY_HINT_RE.test(query) ||
     isDailyCaHint ||
@@ -1499,6 +1560,12 @@ export function planPublicFallbackBackends({
     if (domainAllows("ibps.in") && isIbpsNoticeHint) {
       out.push("ibps_notices");
     }
+  }
+  if (isUnNewsExplicit && (domainAllows("news.un.org") || domainAllows("un.org"))) {
+    out.push("un_news_rss");
+  }
+  if (isWtoNewsExplicit && domainAllows("wto.org")) {
+    out.push("wto_news_rss");
   }
 
   if (domainAllows("arxiv.org") && !isDailyCaHint && (cleanDomains.length > 0 || isAcademicHint)) {
@@ -1563,6 +1630,8 @@ export function normalizeSerpSearchHits(
     | "rbi_rss"
     | "sebi_rss"
     | "pib_rss"
+    | "un_news_rss"
+    | "wto_news_rss"
     | "sbi_careers"
     | "ibps_notices"
     | "budget_releases",
@@ -1705,10 +1774,24 @@ export function normalizeSerpSearchHits(
         score: cited > 0 ? Math.min(1, 0.55 + Math.log10(cited + 1) * 0.12) : 0.55,
       });
     }
-  } else if (provider === "rbi_rss" || provider === "sebi_rss" || provider === "pib_rss") {
+  } else if (
+    provider === "rbi_rss" ||
+    provider === "sebi_rss" ||
+    provider === "pib_rss" ||
+    provider === "un_news_rss" ||
+    provider === "wto_news_rss"
+  ) {
     const xml = typeof rawJson === "string" ? rawJson : String(rawJson?.xml || rawJson?.text || "");
     const defaultDomain =
-      provider === "rbi_rss" ? "rbi.org.in" : provider === "sebi_rss" ? "sebi.gov.in" : "pib.gov.in";
+      provider === "rbi_rss"
+        ? "rbi.org.in"
+        : provider === "sebi_rss"
+          ? "sebi.gov.in"
+          : provider === "un_news_rss"
+            ? "news.un.org"
+            : provider === "wto_news_rss"
+              ? "wto.org"
+              : "pib.gov.in";
     rawList.push(
       ...parseRssFeedEntries(xml, {
         provider,

@@ -88,29 +88,123 @@ export function extractBiTemporalFactsFromText(textOrInput, metaArg = {}) {
     }
     return facts;
 }
-export function filterBiTemporalFactsForQuery(facts = [], query = '', opts = {}) {
-    const includeOld = Boolean(opts.includeSuperseded || detectHistoricalComparisonIntent(query));
+function parseFactNumericValue(rawVal, fallbackNum) {
+    if (typeof fallbackNum === 'number' && Number.isFinite(fallbackNum))
+        return fallbackNum;
+    const s = String(rawVal ?? '').trim();
+    if (!s)
+        return null;
+    const m = s.match(/-?\d+(?:\.\d+)?/);
+    if (!m)
+        return null;
+    const n = Number(m[0]);
+    return Number.isFinite(n) ? n : null;
+}
+export function filterBiTemporalFactsForQuery(factsOrInput = [], queryArg = '', optsArg = {}) {
+    const isObjInput = Boolean(factsOrInput && typeof factsOrInput === 'object' && !Array.isArray(factsOrInput));
+    const rawFacts = isObjInput
+        ? Array.isArray(factsOrInput.facts)
+            ? factsOrInput.facts
+            : []
+        : Array.isArray(factsOrInput)
+            ? factsOrInput
+            : [];
+    const query = isObjInput
+        ? String(factsOrInput.query || '')
+        : String(queryArg || '');
+    const opts = isObjInput
+        ? {
+            asOfDate: factsOrInput.asOfDate,
+            includeSuperseded: factsOrInput.includeSuperseded,
+        }
+        : optsArg;
+    const isHistorical = detectHistoricalComparisonIntent(query);
+    const includeOld = Boolean(opts.includeSuperseded || isHistorical);
     const asOf = opts.asOfDate ? normalizeTemporalDateIso(opts.asOfDate, '') : '';
-    const qToks = String(query || '')
+    const qToks = query
         .toLowerCase()
         .split(/[^a-z0-9]+/)
         .filter(t => t.length >= 2);
-    const filtered = facts.filter(f => {
-        const rec = f;
-        if (!includeOld) {
-            if (rec.isCurrent === false || rec.is_current === false)
-                return false;
-            if (f.validTo && (!asOf || f.validTo < asOf))
-                return false;
-        }
-        if (asOf && f.validFrom > asOf)
-            return false;
+    const matchesQueryTokens = (f) => {
         if (qToks.length === 0)
             return true;
-        const hay = `${f.label} ${f.factKey}`.toLowerCase();
+        const hay = `${String(f.label || '')} ${String(f.factKey || f.key || '')} ${String(f.title || '')}`.toLowerCase();
         return qToks.some(t => hay.includes(t));
+    };
+    const getValidFrom = (f) => String(f.validFrom || f.valid_from || '');
+    const getValidTo = (f) => String(f.validTo || f.valid_to || '');
+    const isSupersededFact = (f) => f.isCurrent === false ||
+        f.is_current === false ||
+        f.temporal_status === 'superseded' ||
+        Boolean(getValidTo(f) && (!asOf || getValidTo(f) < asOf));
+    const filtered = rawFacts.filter(f => {
+        if (!f || typeof f !== 'object')
+            return false;
+        if (!includeOld && isSupersededFact(f))
+            return false;
+        const vf = getValidFrom(f);
+        if (asOf && vf > asOf)
+            return false;
+        return matchesQueryTokens(f);
     });
-    return filtered.sort((a, b) => (b.validFrom || '').localeCompare(a.validFrom || ''));
+    filtered.sort((a, b) => getValidFrom(b).localeCompare(getValidFrom(a)));
+    if (!isObjInput) {
+        return filtered;
+    }
+    const normalizedFacts = filtered.map(f => {
+        const valueText = String(f.valueText ?? f.value ?? '').trim();
+        const numericValue = parseFactNumericValue(valueText, f.numericValue);
+        const superseded = isSupersededFact(f);
+        return {
+            ...f,
+            valueText,
+            value: String(f.value ?? valueText),
+            ...(numericValue !== null ? { numericValue } : {}),
+            temporal_status: String(f.temporal_status || (superseded ? 'superseded' : 'current')),
+        };
+    });
+    const comparisonPairs = [];
+    if (isHistorical) {
+        const byKey = new Map();
+        for (const f of rawFacts) {
+            if (!f || typeof f !== 'object' || !matchesQueryTokens(f))
+                continue;
+            const key = String(f.factKey || f.key || '');
+            if (!key)
+                continue;
+            const arr = byKey.get(key) || [];
+            arr.push(f);
+            byKey.set(key, arr);
+        }
+        for (const [factKey, list] of byKey.entries()) {
+            if (list.length < 2)
+                continue;
+            const sorted = [...list]
+                .map(f => {
+                const vt = String(f.valueText ?? f.value ?? '').trim();
+                return {
+                    ...f,
+                    valueText: vt,
+                    numericValue: parseFactNumericValue(vt, f.numericValue),
+                };
+            })
+                .sort((a, b) => getValidFrom(a).localeCompare(getValidFrom(b)));
+            const from = sorted[0];
+            const to = sorted[sorted.length - 1];
+            if (!from || !to)
+                continue;
+            const fromNum = parseFactNumericValue(from.valueText, from.numericValue);
+            const toNum = parseFactNumericValue(to.valueText, to.numericValue);
+            const numericDelta = fromNum !== null && toNum !== null ? Number((toNum - fromNum).toFixed(6)) : null;
+            comparisonPairs.push({ factKey, from, to, numericDelta });
+        }
+    }
+    return {
+        intent: isHistorical ? 'historical_comparison' : 'current',
+        supersededCount: normalizedFacts.filter(f => isSupersededFact(f)).length,
+        facts: normalizedFacts,
+        comparisonPairs,
+    };
 }
 function toServerFactKey(rawKey, unit) {
     const k = String(rawKey || '').trim();
@@ -162,13 +256,14 @@ export function buildBiTemporalSupersessionPlan(input = {}) {
             if (!f || typeof f !== 'object')
                 continue;
             const factKey = toServerFactKey(String(f.factKey || f.label || f.topic || ''), String(f.unit || ''));
-            const val = String(f.value ?? f.new_value ?? '').trim();
+            const val = String(f.value ?? f.valueText ?? f.new_value ?? '').trim();
+            const numVal = parseFactNumericValue(val, f.numericValue);
             const validFrom = normalizeTemporalDateIso(f.validFrom || f.valid_from || f.publishedDate || nowIso.slice(0, 10), nowIso.slice(0, 10));
             const label = String(f.label || factKey.split(':')[0].replace(/_/g, ' '));
             const sourceUrl = String(f.sourceUrl || f.url || '');
             const factId = String(f.factId || `fact:${factKey}:${validFrom}:${simplePromoFingerprint(`${factKey}|${val}|${validFrom}`)}`);
             const prev = activeByKey.get(factKey);
-            const prevVal = String(prev?.value ?? '');
+            const prevVal = String(prev?.value ?? prev?.valueText ?? '').trim();
             const prevDate = normalizeTemporalDateIso(prev?.valid_from || prev?.validFrom || '', '');
             const prevId = String(prev?.factId || '');
             const prevUrl = String(prev?.sourceUrl || prev?.url || '');
@@ -177,7 +272,10 @@ export function buildBiTemporalSupersessionPlan(input = {}) {
                     ...prev,
                     factId: prevId,
                     factKey,
+                    value: prevVal,
+                    valueText: String(prev?.valueText ?? prevVal),
                     is_current: false,
+                    temporal_status: 'superseded',
                     valid_to: validFrom,
                     superseded_by_id: factId,
                     updated_at: nowIso,
@@ -194,10 +292,14 @@ export function buildBiTemporalSupersessionPlan(input = {}) {
                     factKey,
                     label,
                     value: val,
+                    valueText: val,
+                    ...(numVal !== null ? { numericValue: numVal } : {}),
                     unit: String(f.unit || (val.endsWith('%') ? '%' : 'num')),
                     valid_from: validFrom,
                     validFrom,
+                    valid_to: null,
                     is_current: true,
+                    temporal_status: 'current',
                     supersedes_id: prevId,
                     sourceUrl,
                     recordedAt: nowIso,
@@ -239,10 +341,14 @@ export function buildBiTemporalSupersessionPlan(input = {}) {
                     factKey,
                     label,
                     value: val,
+                    valueText: val,
+                    ...(numVal !== null ? { numericValue: numVal } : {}),
                     unit: String(f.unit || (val.endsWith('%') ? '%' : 'num')),
                     valid_from: validFrom,
                     validFrom,
+                    valid_to: null,
                     is_current: true,
+                    temporal_status: 'current',
                     sourceUrl,
                     recordedAt: nowIso,
                 };
@@ -251,7 +357,10 @@ export function buildBiTemporalSupersessionPlan(input = {}) {
                         ...prev,
                         factId: prevId,
                         factKey,
+                        value: prevVal,
+                        valueText: String(prev?.valueText ?? prevVal),
                         is_current: false,
+                        temporal_status: 'superseded',
                         valid_to: validFrom,
                         superseded_by_id: factId,
                         updated_at: nowIso,
@@ -337,33 +446,45 @@ export function buildBiTemporalSupersessionShardItems(edgesOrInput = []) {
     const out = [];
     for (const inv of plan.invalidatedFacts || []) {
         const id = String(inv.factId || '');
+        const vText = String(inv.valueText ?? inv.value ?? '');
         out.push({
             doc_id: id,
             id,
             kind: 'bi_temporal_fact',
             factKey: inv.factKey,
             label: inv.label,
+            title: `${String(inv.label || inv.factKey || 'Fact')}: ${vText} (Superseded)`,
+            summary: `${String(inv.label || inv.factKey || 'Fact')} ${vText} superseded effective ${String(inv.valid_to || '')}.`,
             value: inv.value,
+            valueText: vText,
             is_current: false,
+            temporal_status: 'superseded',
             valid_from: inv.valid_from,
             valid_to: inv.valid_to,
             superseded_by_id: inv.superseded_by_id,
+            url: String(inv.sourceUrl || ''),
             sourceUrl: inv.sourceUrl || '',
             updated_at: nowIso,
         });
     }
     for (const up of plan.upsertedFacts || []) {
         const id = String(up.factId || '');
+        const vText = String(up.valueText ?? up.value ?? '');
         out.push({
             doc_id: id,
             id,
             kind: 'bi_temporal_fact',
             factKey: up.factKey,
             label: up.label,
+            title: `${String(up.label || up.factKey || 'Fact')}: ${vText} (Current)`,
+            summary: `${String(up.label || up.factKey || 'Fact')} current value ${vText} effective ${String(up.valid_from || '')}.`,
             value: up.value,
+            valueText: vText,
             is_current: true,
+            temporal_status: 'current',
             valid_from: up.valid_from,
             ...(up.supersedes_id ? { supersedes_id: up.supersedes_id } : {}),
+            url: String(up.sourceUrl || ''),
             sourceUrl: up.sourceUrl || '',
             updated_at: nowIso,
         });
@@ -665,6 +786,9 @@ export function planVerifiedWebPassagePromotion(input = {}) {
     let withEmbeddingsCount = 0;
     let withMuveraFdeCount = 0;
     let withLshCount = 0;
+    const policy = (input.policy && typeof input.policy === 'object' ? input.policy : {});
+    const allowOfficialPrefetch = Boolean(policy.allowOfficialAuthorityPrefetch);
+    const requireVerdict = policy.requireSemanticCiteVerdict !== false;
     for (const hit of hits) {
         if (!hit || typeof hit !== 'object')
             continue;
@@ -672,6 +796,12 @@ export function planVerifiedWebPassagePromotion(input = {}) {
         const urlLow = url.toLowerCase();
         const citeKey = String(hit.citeKey || '').trim();
         const authorityTier = String(hit.authorityTier || hit.authority_tier || 'standard').toLowerCase();
+        const provider = String(hit.provider || '').toLowerCase();
+        const isOfficialAuthority = authorityTier === 'primary_authority' ||
+            authorityTier === 'official_reference' ||
+            provider === 'rbi_rss' ||
+            provider === 'sebi_rss' ||
+            provider === 'pib_rss';
         if (authorityTier === 'low_trust_seo') {
             rejected.push({ url, reason: 'low_trust_seo_blocked' });
             continue;
@@ -687,14 +817,20 @@ export function planVerifiedWebPassagePromotion(input = {}) {
             rejected.push({ url, reason: 'semantic_cite_contradicted' });
             continue;
         }
-        if (vStatus !== 'supported' && vStatus !== 'partially_supported') {
-            rejected.push({ url, reason: 'semantic_cite_unverified' });
-            continue;
+        const isPrefetchAllowed = !verdict && allowOfficialPrefetch && !requireVerdict && isOfficialAuthority;
+        if (!isPrefetchAllowed) {
+            if (vStatus !== 'supported' && vStatus !== 'partially_supported') {
+                rejected.push({ url, reason: 'semantic_cite_unverified' });
+                continue;
+            }
+            if (vConf < minConf) {
+                rejected.push({ url, reason: 'low_verification_confidence' });
+                continue;
+            }
         }
-        if (vConf < minConf) {
-            rejected.push({ url, reason: 'low_verification_confidence' });
-            continue;
-        }
+        const effectiveVerStatus = isPrefetchAllowed ? 'prefetched_official' : vStatus;
+        const effectiveConf = isPrefetchAllowed ? Number(hit.authorityScore ?? hit.authority_score ?? 0.85) : vConf;
+        const deltaLayer = isPrefetchAllowed ? 'web_prefetch_delta' : 'web_verified_delta';
         const title = String(hit.title || '').trim();
         const summary = String(hit.snippet || hit.summary || fullTextByUrl[url] || '').trim();
         const docId = makePromoDocId(url, title);
@@ -702,7 +838,12 @@ export function planVerifiedWebPassagePromotion(input = {}) {
         const spanForHit = spans.find(sp => String(sp?.url || '').trim().toLowerCase() === urlLow || (citeKey && String(sp?.citeKey || '') === citeKey));
         const evidenceFp = String(spanForHit?.quoteFingerprint || simplePromoFingerprint(`${url}|${title}|${summary}`));
         const prevEntry = nextEntriesByDocId[docId];
-        if (prevEntry && String(prevEntry.evidence_fingerprint || prevEntry.fingerprint || '') === evidenceFp) {
+        const prevStatus = String(prevEntry?.verification_status || '');
+        const isUpgradeToVerified = !isPrefetchAllowed &&
+            (prevStatus === '' || prevStatus === 'prefetched_official' || prevStatus === 'unverified');
+        if (prevEntry &&
+            !isUpgradeToVerified &&
+            String(prevEntry.evidence_fingerprint || prevEntry.fingerprint || '') === evidenceFp) {
             skipped.push({ url, docId, reason: 'unchanged_fingerprint' });
             continue;
         }
@@ -761,6 +902,8 @@ export function planVerifiedWebPassagePromotion(input = {}) {
             withMuveraFdeCount++;
             withLshCount++;
         }
+        const hadPriorEmbedding = Boolean(prevEntry?.hasEmbedding || prevEntry?.has_embedding);
+        const hasEmbeddingNow = Boolean(vec || hadPriorEmbedding);
         const upsert = {
             doc_id: docId,
             url,
@@ -773,10 +916,12 @@ export function planVerifiedWebPassagePromotion(input = {}) {
             ...(syllabusNodes.length ? { syllabus_nodes: syllabusNodes } : {}),
             authority_tier: authorityTier,
             authority_score: Number(hit.authorityScore ?? hit.authority_score ?? 0.75),
-            delta_layer: 'web_verified_delta',
-            verification_status: vStatus,
-            semantic_cite_class: String(verdict?.semanticCiteClass || (vStatus === 'supported' ? 'Supported' : 'Partially Supported')),
-            verification_confidence: vConf,
+            delta_layer: deltaLayer,
+            verification_status: effectiveVerStatus,
+            semantic_cite_class: isPrefetchAllowed
+                ? 'Prefetched Official'
+                : String(verdict?.semanticCiteClass || (vStatus === 'supported' ? 'Supported' : 'Partially Supported')),
+            verification_confidence: effectiveConf,
             is_current: true,
             date: String(meta.effectiveDate || hit.publishedAt || nowIso).slice(0, 10),
             fingerprint: evidenceFp,
@@ -794,12 +939,14 @@ export function planVerifiedWebPassagePromotion(input = {}) {
             fingerprint: evidenceFp,
             evidence_fingerprint: evidenceFp,
             updated_at: nowIso,
-            verification_status: vStatus,
+            verification_status: effectiveVerStatus,
+            hasEmbedding: hasEmbeddingNow,
         };
         if (baseTopicKey) {
             residualLinks.push({ docId, baseTopicKey, baseConceptKey });
         }
     }
+    const embeddedUnitsCount = Object.values(nextEntriesByDocId).filter(e => e && (e.hasEmbedding === true || e.has_embedding === true)).length;
     return {
         promoted: upserts,
         heldBack: rejected,
@@ -816,6 +963,7 @@ export function planVerifiedWebPassagePromotion(input = {}) {
             idx_path: LIVE_BANKING_WEB_SHARD_PATH,
             doc_count: Object.keys(nextEntriesByDocId).length,
             units_count: Object.keys(nextEntriesByDocId).length,
+            embedded_units_count: embeddedUnitsCount,
         },
         withEmbeddingsCount,
         withMuveraFdeCount,

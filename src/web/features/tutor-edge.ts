@@ -592,6 +592,9 @@ export async function refreshEdgeAuthStatus(): Promise<any> {
       } else if (data?.needsBootstrap) {
         initPhoneWakeLifecycleListeners();
         void fetchPhoneOffCatchupDigest();
+        if (endpoints.isLocalExpress) {
+          void getFeatureHooks().loadMcpConnectors({ quiet: true });
+        }
       }
       updateTopbarAuthBadge();
       const syncBtn = domEl("tutorEdgeSyncNowBtn");

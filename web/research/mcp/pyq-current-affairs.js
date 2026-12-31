@@ -33,6 +33,7 @@ export const PYQ_COMPENDIUM_CHAPTERS = [
             'nclt', 'insurance', 'bancassurance', 'reinsurance', 'annuity', 'pension', 'nps', 'apy', 'demat',
             'ifsc', 'micr', 'swift', 'bic', 'lei', 'ckyc', 'aadhaar', 'digilocker', 'account aggregator',
             'dvp', 'ccil', 't+1', 'when issued', 'secondary market', 'aif', 'syndicated loan', 'miga', 'control functions', 'outsourcing',
+            'securities and exchange board', 'foreign portfolio', 'fpi', 'treasury bill', 'government securities', 'underwriting auction', 'settlement order', 'recovery certificate',
         ],
         archetypes: ['Numerical Threshold', 'Regulator / Ownership', 'New Product / Account / Portal', 'Penalty / Licence Action', 'Capital Market Instrument'],
         examinerTraps: ['Regulator misattribution (RBI vs SEBI vs IRDAI vs PFRDA)', 'Stakeholding / subsidiary ownership swap', 'Tiered slab / tenure / cap trap'],
@@ -56,7 +57,7 @@ export const PYQ_COMPENDIUM_CHAPTERS = [
         archetypes: ['GDP / Forecast Revision', 'Budget Outlay / Allocation', 'Tax Slab / Threshold', 'Macroeconomic Indicator', 'Committee / Commission'],
         examinerTraps: ['FY25 vs FY26 vs FY27 projection swap', 'Agency attribution mismatch (IMF vs WB vs RBI vs ADB)', 'Nominal vs real / QoQ vs YoY confusion'],
         preferredDomains: ['indiabudget.gov.in', 'finmin.gov.in', 'pib.gov.in', 'rbi.org.in', 'dea.gov.in'],
-        recommendedFeeds: ['budget_releases', 'pib_rss', 'rbi_rss'],
+        recommendedFeeds: ['budget_releases', 'pib_rss', 'rbi_rss', 'wto_news_rss'],
     },
     {
         id: 'ch04',
@@ -126,7 +127,7 @@ export const PYQ_COMPENDIUM_CHAPTERS = [
         archetypes: ['Summit / Theme', 'Host City / Country', 'Edition Number', 'Next Host / Presidency'],
         examinerTraps: ['Current vs next vs previous host country trap', 'Theme wording substitution', 'Edition off-by-one error'],
         preferredDomains: ['pib.gov.in', 'mea.gov.in', 'un.org'],
-        recommendedFeeds: ['pib_rss'],
+        recommendedFeeds: ['pib_rss', 'un_news_rss'],
     },
     {
         id: 'ch08',
@@ -143,7 +144,7 @@ export const PYQ_COMPENDIUM_CHAPTERS = [
         archetypes: ['Index / Ranking', 'Issuing Organisation', 'Top-Ranked Country', 'India Score vs Rank', 'Bottom / Total Countries'],
         examinerTraps: ['Score vs rank swap', 'Previous year rank vs current year rank', 'Publisher confusion (WEF vs UNDP vs World Bank vs WIPO)'],
         preferredDomains: ['pib.gov.in', 'rbi.org.in', 'worldbank.org', 'imf.org', 'who.int', 'un.org'],
-        recommendedFeeds: ['pib_rss', 'rbi_rss'],
+        recommendedFeeds: ['pib_rss', 'rbi_rss', 'un_news_rss'],
     },
     {
         id: 'ch09',
@@ -227,7 +228,7 @@ export const PYQ_COMPENDIUM_CHAPTERS = [
         archetypes: ['Observance Date', 'Annual Theme', 'Designating UN Body / Ministry'],
         examinerTraps: ['National vs International date difference (e.g. National vs World)', 'Last year theme vs current year theme'],
         preferredDomains: ['pib.gov.in', 'un.org', 'who.int'],
-        recommendedFeeds: ['pib_rss'],
+        recommendedFeeds: ['pib_rss', 'un_news_rss'],
     },
     {
         id: 'ch14',
@@ -243,7 +244,7 @@ export const PYQ_COMPENDIUM_CHAPTERS = [
         archetypes: ['Headquarters Location', 'New Member Addition', 'Chief / Director-General', 'Founding Year'],
         examinerTraps: ['Geneva vs Vienna vs Paris vs Rome vs Washington DC HQ swap', 'Member count off-by-one after new accession'],
         preferredDomains: ['un.org', 'imf.org', 'worldbank.org', 'who.int', 'wto.org', 'bis.org', 'pib.gov.in'],
-        recommendedFeeds: ['pib_rss'],
+        recommendedFeeds: ['pib_rss', 'un_news_rss', 'wto_news_rss'],
     },
     {
         id: 'ch15',
@@ -310,9 +311,9 @@ export const PYQ_COMPENDIUM_CHAPTERS = [
         recommendedFeeds: ['pib_rss'],
     },
 ];
-const DAILY_CA_INTENT_RE = /\b(?:daily\s+(?:current\s+affairs|ca|ga|news|digest|briefing|update)|today(?:'s)?\s+(?:current\s+affairs|ca|ga|news|rbi|pib|updates?)|current\s+affairs|weekly\s+(?:current\s+affairs|ca|ga)|monthly\s+(?:current\s+affairs|ca)|banking\s+(?:ca|current\s+affairs)|pyq(?:s)?\b|previous\s+year\s+question(?:s)?|exam[- ]oriented\s+(?:news|ca|updates?)|high[- ]yield\s+(?:ca|current\s+affairs|ga))\b/i;
-const WEEKLY_CA_RE = /\b(?:weekly|past\s+week|last\s+7\s+days|this\s+week)\b/i;
-const TODAY_DAILY_CA_RE = /\b(?:daily|today(?:'s)?|yesterday|latest\s+news|this\s+morning)\b/i;
+const DAILY_CA_INTENT_RE = /(?:\b(?:daily\s+(?:current\s+affairs|ca|ga|news|digest|briefing|update)|today(?:'s)?\s+(?:current\s+affairs|ca|ga|news|rbi|pib|updates?)|current\s+affairs|general\s+awareness|ga\s+(?:digest|updates?|news|briefing|notes|current\s+affairs)|weekly\s+(?:current\s+affairs|ca|ga)|monthly\s+(?:current\s+affairs|ca|ga)|banking\s+(?:ca|current\s+affairs)|pyq(?:s)?\b|previous\s+year\s+question(?:s)?|exam[- ]oriented\s+(?:news|ca|ga|updates?)|high[- ]yield\s+(?:ca|current\s+affairs|ga)|aaj\s+(?:ka|ki|ke)\s+(?:current\s+affairs|ca|ga|news|samachar|khabar|taaza|taza)|kal\s+(?:ka|ki|ke)\s+(?:current\s+affairs|ca|ga|news|samachar)|taza\s+khabar|taaza\s+khabar|hal\s+hi\s+mein|haali\s+mein|pichle\s+hafte\s+(?:ka|ki|ke)\s+(?:news|ca|ga|current\s+affairs|samachar)|is\s+hafte\s+(?:ka|ki|ke)\s+(?:news|ca|ga|current\s+affairs|samachar)|is\s+mahine\s+(?:ka|ki|ke)\s+(?:news|ca|ga|current\s+affairs|samachar)|samsamayiki|samanya\s+jagrukta|samachar)\b|(?:समसामयिकी|करेंट\s*अफेयर्स|सामान्य\s*जागरूकता|आज\s+क[ाीे]\s+(?:समाचार|खबर|न्यूज़|न्यूज|करेंट|सामान्य)|कल\s+क[ाीे]\s+(?:समाचार|खबर|करेंट)|दैनिक\s+(?:समाचार|समसामयिकी|करेंट)|ताज[ा़]\s*खबर|हाल\s+ही\s+में|पिछले\s+हफ्ते|इस\s+हफ्ते|इस\s+महीने|नवीनतम\s+(?:समाचार|खबर|करेंट)))/i;
+const WEEKLY_CA_RE = /\b(?:weekly|past\s+week|last\s+7\s+days|this\s+week|pichle\s+hafte|is\s+hafte)\b|(?:पिछले\s+हफ्ते|इस\s+हफ्ते|साप्ताहिक)/i;
+const TODAY_DAILY_CA_RE = /\b(?:daily|today(?:'s)?|yesterday|latest\s+news|this\s+morning|aaj\s+(?:ka|ki|ke)|kal\s+(?:ka|ki|ke)|taza\s+khabar|taaza\s+khabar|hal\s+hi\s+mein|haali\s+mein)\b|(?:आज|कल|ताज[ा़]\s*खबर|दैनिक|हाल\s+ही\s+में)/i;
 export const PYQ_DAILY_CA_EXCLUDED_DOMAINS = [
     'youtube.com',
     'youtu.be',
@@ -434,8 +435,13 @@ export function matchPyqCompendiumChapters(query = '', maxChapters = 4) {
             }
         }
         if (kwScore > 0) {
-            // Weight prior gently by compendium historical question count so higher-yield chapters break ties
-            const weightPrior = Math.log1p(ch.questionCount) * 0.25;
+            // Prevent UN/policy briefings that merely quote a "Secretary-General" / "Governor" from polluting Appointments (ch05)
+            if (ch.id === 'ch05' &&
+                !/\b(?:appoint(?:ed|s|ment|ing)?|resign(?:ed|s|ation)?|elect(?:ed|ion|s)?|re-?elect(?:ed|ion)?|nam(?:ed|es)|sworn|took\s+charge|takes\s+charge|assumed\s+office|step(?:ped|s)?\s+down|successor|replaces|replaced|outgoing|incoming|tenure|term\s+extended)\b/i.test(qLow)) {
+                continue;
+            }
+            // Single source of truth: reuse PYQ chapter weight prior instead of a separate log1p(questionCount) scale
+            const weightPrior = 0.6 + getPyqChapterWeightEntry(ch.id).weight * 0.45;
             scored.push({
                 chapter: ch,
                 score: Number((kwScore + weightPrior).toFixed(3)),
@@ -446,13 +452,13 @@ export function matchPyqCompendiumChapters(query = '', maxChapters = 4) {
     scored.sort((a, b) => b.score - a.score || b.chapter.questionCount - a.chapter.questionCount);
     if (scored.length > 0)
         return scored.slice(0, cap);
-    // Broad current affairs digest fallback: return top high-yield PYQ chapters by compendium volume
+    // Broad current affairs digest fallback: return top high-yield PYQ chapters by unified weight
     return [...PYQ_COMPENDIUM_CHAPTERS]
-        .sort((a, b) => b.questionCount - a.questionCount)
+        .sort((a, b) => getPyqChapterWeightEntry(b.id).weight - getPyqChapterWeightEntry(a.id).weight || b.questionCount - a.questionCount)
         .slice(0, cap)
         .map(chapter => ({
         chapter,
-        score: Number((Math.log1p(chapter.questionCount) * 0.25).toFixed(3)),
+        score: Number((0.6 + getPyqChapterWeightEntry(chapter.id).weight * 0.45).toFixed(3)),
         matchedTerms: [],
     }));
 }
@@ -489,7 +495,8 @@ export function buildPyqCurrentAffairsPlan(query = '', opts = {}) {
     if (intent.isDaily) {
         // Strip meta-words to build crisp authoritative queries for the top matched PYQ chapters
         const focusStrip = q
-            .replace(/\b(?:daily|today(?:'s)?|pyq(?:s)?|previous\s+year\s+questions?|compendium|based\s+on|using|retrieve|search|fetch|get|latest|comprehensive|current\s+affairs)\b/gi, ' ')
+            .replace(/\b(?:daily|today(?:'s)?|yesterday|weekly|monthly|pyq(?:s)?|previous\s+year\s+questions?|compendium|based\s+on|using|retrieve|search|fetch|get|latest|comprehensive|current\s+affairs|general\s+awareness|ga\s+(?:digest|updates?|news|briefing|notes)|aaj\s+(?:ka|ki|ke)|kal\s+(?:ka|ki|ke)|pichle\s+hafte\s+(?:ka|ki|ke)|is\s+hafte\s+(?:ka|ki|ke)|is\s+mahine\s+(?:ka|ki|ke)|taza\s+khabar|taaza\s+khabar|hal\s+hi\s+mein|haali\s+mein|samachar|samsamayiki|samanya\s+jagrukta)\b/gi, ' ')
+            .replace(/(?:समसामयिकी|करेंट\s*अफेयर्स|सामान्य\s*जागरूकता|आज\s+क[ाीे]|कल\s+क[ाीे]|दैनिक|ताज[ा़]\s*खबर|समाचार|खबर|हाल\s+ही\s+में|पिछले\s+हफ्ते|इस\s+हफ्ते|इस\s+महीने|नवीनतम)/g, ' ')
             .replace(/\s+/g, ' ')
             .trim();
         if (hasExplicitChapterMatch) {
@@ -1850,12 +1857,23 @@ export const PYQ_CHAPTER_SUB_WEIGHT_TEMPLATES = {
         ],
     },
 };
+const PYQ_ROUTINE_NOTICE_RE = /\b(?:underwriting\s+auction|(?:vrrr?|variable\s+rate\s+(?:reverse\s+)?repo)(?:\s*\(vrrr?\))?\s+auction|t[- ]?bills?\s+auction|treasury\s+bills?:\s*full\s+auction\s+result|scheduled\s+banks['’]?\s+statement\s+of\s+position|reserve\s+money\s+and\s+money\s+supply|weekly\s+statistical\s+supplement|rbi\s+bulletin\s*[–-]|money\s+market\s+operations\s+as\s+on|(?:completion|release)\s+order\s+for\s+recovery\s+certificate|notice\s+of\s+attachment\s+of\s+(?:demat|bank)\s+accounts|settlement\s+order\s+in\s+respect\s+of|employees['’]?\s+service\)\s*(?:\([^)]+\)\s*)?regulations?)\b/i;
 export function computePyqFactSubWeight(text = '', examFacts = {}, chapterId = '') {
     const hay = String(text || '');
     const signals = [];
     let delta = 0;
     const chKey = String(chapterId || '').toLowerCase();
     const template = chKey ? PYQ_CHAPTER_SUB_WEIGHT_TEMPLATES[chKey] : undefined;
+    const saturateSubWeight = (rawDelta, minMult, maxMult, textLen) => {
+        // BM25-style length norm (DL-MMR, arXiv:2503.09249) prevents padded snippets from inflating positive signal hits
+        const lenNorm = textLen > 420 ? 1 / (1 + 0.25 * (textLen / 420 - 1)) : 1;
+        const adj = rawDelta > 0 ? rawDelta * lenNorm : rawDelta;
+        if (adj === 0)
+            return 1;
+        return adj > 0
+            ? Number((1 + (maxMult - 1) * Math.tanh(adj / 0.52)).toFixed(2))
+            : Number((1 - (1 - minMult) * Math.tanh(-adj / 0.30)).toFixed(2));
+    };
     if (template) {
         for (const rule of template.rules) {
             if (rule.test(hay, examFacts)) {
@@ -1863,15 +1881,15 @@ export function computePyqFactSubWeight(text = '', examFacts = {}, chapterId = '
                 signals.push(rule.id);
             }
         }
-        if (/\b(?:underwriting\s+auction|reserve\s+money\s+and\s+money\s+supply|weekly\s+statistical\s+supplement|rbi\s+bulletin\s*[–-]|money\s+market\s+operations\s+as\s+on)\b/i.test(hay)) {
-            delta -= 0.25;
+        if (PYQ_ROUTINE_NOTICE_RE.test(hay)) {
+            delta = Math.min(delta, -0.35);
             signals.push('routine_bulletin_or_auction');
         }
         if (PYQ_OBITUARY_ONLY_RE.test(hay) && !PYQ_BOOK_AUTHOR_RE.test(hay)) {
             delta -= 0.35;
             signals.push('obituary_only');
         }
-        const multiplier = Math.max(template.minMultiplier, Math.min(template.maxMultiplier, Number((1 + delta).toFixed(2))));
+        const multiplier = saturateSubWeight(delta, template.minMultiplier, template.maxMultiplier, hay.length);
         const scoreDelta = Number(((multiplier - 1.0) * 1.5).toFixed(2));
         return { multiplier, scoreDelta, signals, templateId: template.templateId };
     }
@@ -1901,15 +1919,15 @@ export function computePyqFactSubWeight(text = '', examFacts = {}, chapterId = '
         delta += 0.15;
         signals.push('global_hq_or_body');
     }
-    if (/\b(?:underwriting\s+auction|reserve\s+money\s+and\s+money\s+supply|weekly\s+statistical\s+supplement|rbi\s+bulletin\s*[–-]|money\s+market\s+operations\s+as\s+on)\b/i.test(hay)) {
-        delta -= 0.25;
+    if (PYQ_ROUTINE_NOTICE_RE.test(hay)) {
+        delta = Math.min(delta, -0.35);
         signals.push('routine_bulletin_or_auction');
     }
     if (PYQ_OBITUARY_ONLY_RE.test(hay) && !PYQ_BOOK_AUTHOR_RE.test(hay)) {
         delta -= 0.35;
         signals.push('obituary_only');
     }
-    const multiplier = Math.max(0.55, Math.min(1.65, Number((1 + delta).toFixed(2))));
+    const multiplier = saturateSubWeight(delta, 0.55, 1.65, hay.length);
     const scoreDelta = Number(((multiplier - 1.0) * 1.5).toFixed(2));
     return { multiplier, scoreDelta, signals };
 }
@@ -1964,7 +1982,7 @@ export function classifyPyqDailyCaSourceKind(hit) {
     const url = String(hit?.url || '').toLowerCase();
     const title = String(hit?.title || '').toLowerCase();
     const provider = String(hit?.provider || '').toLowerCase();
-    if (/^(?:rbi_rss|sebi_rss|pib_rss|budget_releases)$/i.test(provider) ||
+    if (/^(?:rbi_rss|sebi_rss|pib_rss|un_news_rss|wto_news_rss|budget_releases)$/i.test(provider) ||
         (host && PYQ_OFFICIAL_HOST_RE.test(host) && !PYQ_WRAPPER_URL_RE.test(url))) {
         return 'official_primary';
     }
@@ -2175,14 +2193,12 @@ export function annotateHitsWithPyqBlueprint(hits = [], plan, prefetchedPassages
                 : pyqSourceKind === 'aggregator_wrapper'
                     ? -2.0
                     : 0;
+        // Unified single-pass priority: effectiveWeight combines chapter prior & concave sub-weight once (no double counting)
         const priorityScore = Number(((hitChapters.length > 0 ? hitChapters[0].score : 0.2) +
-            archetypes.length * 0.45 +
-            (onPreferredDomain ? 0.9 : 0) +
+            archetypes.length * 0.4 +
+            (onPreferredDomain ? 0.8 : 0) +
             sourceBonus +
-            (weightEntry.weight - 1.0) * 0.8 +
-            factSub.scoreDelta +
-            ((pyqExamFacts.numbers?.length || 0) > 0 ? 0.35 : 0) +
-            ((pyqExamFacts.staticAnchors?.length || 0) > 0 ? 0.4 : 0)).toFixed(2));
+            (effectiveWeight - 1.0) * 1.15).toFixed(2));
         const trapCues = Array.from(new Set(chosen.flatMap(c => c.chapter.examinerTraps))).slice(0, 2);
         const hasFacts = Boolean(pyqExamFacts.numbers?.length ||
             pyqExamFacts.staticAnchors?.length ||
@@ -2461,13 +2477,27 @@ function parsePublishedTimestampMs(raw = '') {
     const s = String(raw || '').trim();
     if (!s)
         return null;
-    if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
-        const isoMs = Date.parse(`${s.slice(0, 10)}T00:00:00Z`);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+        const isoMs = Date.parse(`${s}T00:00:00Z`);
         if (Number.isFinite(isoMs))
             return isoMs;
     }
     const parsed = Date.parse(s);
-    return Number.isFinite(parsed) ? parsed : null;
+    if (Number.isFinite(parsed))
+        return parsed;
+    const cleaned = s.replace(/,/g, '');
+    const dMonY = cleaned.match(/\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+(\d{4})\b/i);
+    if (dMonY) {
+        const shortMon = dMonY[2].slice(0, 3).toLowerCase();
+        const monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+        const mIdx = monthNames.indexOf(shortMon);
+        if (mIdx >= 0) {
+            const utcMs = Date.UTC(Number(dMonY[3]), mIdx, Number(dMonY[1]));
+            if (Number.isFinite(utcMs))
+                return utcMs;
+        }
+    }
+    return null;
 }
 export function scorePyqTargetDateFreshness(hit, targetIsoDate = '', targetHumanDate = '') {
     const targetIso = String(targetIsoDate || '').slice(0, 10);
@@ -2480,7 +2510,7 @@ export function scorePyqTargetDateFreshness(hit, targetIsoDate = '', targetHuman
     const monthName = (MONTH_NAME_LIST[monthIdx] || 'december').toLowerCase();
     const monthShort = monthName.slice(0, 3);
     const pubRaw = String(hit?.publishedAt || hit?.publishedDate || '').trim();
-    const text = `${hit?.title || ''} ${hit?.snippet || ''} ${hit?.url || ''} ${pubRaw}`.toLowerCase();
+    const contentText = `${hit?.title || ''} ${hit?.snippet || ''} ${hit?.url || ''}`.toLowerCase();
     let score = 0;
     const tgtMs = Date.parse(`${targetIso}T00:00:00Z`);
     const pubMs = parsePublishedTimestampMs(pubRaw);
@@ -2489,34 +2519,30 @@ export function scorePyqTargetDateFreshness(hit, targetIsoDate = '', targetHuman
     }
     else if (pubMs !== null && Number.isFinite(tgtMs)) {
         const pubIso = new Date(pubMs).toISOString().slice(0, 10);
-        const diffDays = Math.abs(tgtMs - pubMs) / 86_400_000;
-        if (pubIso === targetIso)
-            score += 3.5;
-        else if (diffDays <= 2)
-            score += 2.6;
-        else if (diffDays <= 3)
-            score += 1.8;
-        else if (diffDays <= 7)
-            score += 0.35;
-        else if (diffDays <= 21)
-            score -= 0.6;
-        else
-            score -= 2.2;
+        const diffDays = pubIso === targetIso ? 0 : Math.abs(tgtMs - pubMs) / 86_400_000;
+        // Single smooth continuous decay (Re3-style): +3.5 at 0d -> -2.2 floor, half-life 3.2d (no day-3 step cliff)
+        score += -2.2 + 5.7 * Math.pow(2, -diffDays / 3.2);
     }
-    const exactDateRe = new RegExp(`(?:\\b${targetDay}(?:st|nd|rd|th)?\\s+(?:${monthName}|${monthShort})\\b|\\b(?:${monthName}|${monthShort})\\s+${targetDay}(?:st|nd|rd|th)?\\b|${targetIso})`, 'i');
-    const hasExactDayMatch = exactDateRe.test(text) || Boolean(targetHumanDate && text.includes(targetHumanDate.toLowerCase()));
-    if (hasExactDayMatch) {
-        score += 2.8;
-    }
-    else if (text.includes(`${monthName} ${targetYear}`) || text.includes(`${monthShort} ${targetYear}`) || text.includes(targetYm)) {
-        const urlLow = String(hit?.url || '').toLowerCase();
-        const isMonthlyHubUrl = /\/month\/[a-z]+-\d{4}\/?$/i.test(urlLow) ||
-            new RegExp(`/${monthName}-${targetYear}/?$`, 'i').test(urlLow);
-        score += isMonthlyHubUrl ? 0.25 : 0.8;
+    // Only fall back to text-level date cues when structured publishedAt is absent/unparseable
+    // (prevents routine notices echoing "on December 31" in titles from double-counting +2.80 on top of +3.50)
+    if (pubMs === null) {
+        const textForDateCue = `${contentText} ${pubRaw}`.toLowerCase();
+        const exactDateRe = new RegExp(`(?:\\b${targetDay}(?:st|nd|rd|th)?\\s+(?:${monthName}|${monthShort})\\b|\\b(?:${monthName}|${monthShort})\\s+${targetDay}(?:st|nd|rd|th)?\\b|${targetIso})`, 'i');
+        const hasExactDayMatch = exactDateRe.test(textForDateCue) || Boolean(targetHumanDate && textForDateCue.includes(targetHumanDate.toLowerCase()));
+        if (hasExactDayMatch) {
+            score += 2.8;
+        }
+        else if (textForDateCue.includes(`${monthName} ${targetYear}`) || textForDateCue.includes(`${monthShort} ${targetYear}`) || textForDateCue.includes(targetYm)) {
+            const urlLow = String(hit?.url || '').toLowerCase();
+            const isMonthlyHubUrl = /\/month\/[a-z]+-\d{4}\/?$/i.test(urlLow) ||
+                new RegExp(`/${monthName}-${targetYear}/?$`, 'i').test(urlLow);
+            score += isMonthlyHubUrl ? 0.25 : 0.8;
+        }
     }
     // Penalize clearly stale years unless the target year is also present
-    const staleYearMatch = text.match(/\b(201\d|202[0-5])\b/);
-    if (staleYearMatch && !text.includes(targetYear)) {
+    const staleText = `${contentText} ${pubRaw}`.toLowerCase();
+    const staleYearMatch = staleText.match(/\b(201\d|202[0-5])\b/);
+    if (staleYearMatch && !staleText.includes(targetYear)) {
         score -= 2.5;
     }
     return score;
@@ -2538,6 +2564,24 @@ export function filterAndDiversifyPyqDailyCaHits(hits = [], plan, opts = {}) {
     const tgtMs = /^\d{4}-\d{2}-\d{2}$/.test(String(targetIso || '').slice(0, 10))
         ? Date.parse(`${String(targetIso).slice(0, 10)}T00:00:00Z`)
         : NaN;
+    // Calibrated query-wise z-score channel helper with weakest-link spread gating (arXiv:2508.01405)
+    const buildZChannel = (values) => {
+        const valid = values.filter((v) => v !== null && Number.isFinite(v));
+        if (valid.length < 2)
+            return values.map(() => 0);
+        const mean = valid.reduce((a, b) => a + b, 0) / valid.length;
+        const variance = valid.reduce((a, b) => a + (b - mean) * (b - mean), 0) / valid.length;
+        const std = Math.sqrt(variance);
+        if (std < 1e-6)
+            return values.map(() => 0);
+        const sorted = [...valid].sort((a, b) => b - a);
+        const median = sorted[Math.floor(sorted.length / 2)];
+        const marginGate = Math.min(1, (sorted[0] - median) / Math.max(std, 1e-6));
+        return values.map(v => (v !== null && Number.isFinite(v) ? ((v - mean) / std) * marginGate : 0));
+    };
+    const rrfZ = buildZChannel(pool.map(h => (Number.isFinite(Number(h?.rrfScore)) ? Number(h.rrfScore) : null)));
+    const scoreZ = buildZChannel(pool.map((h, idx) => (Number.isFinite(Number(h?.score)) ? Number(h.score) : Math.max(0, 0.75 - idx * 0.02))));
+    const divLambda = maxHits >= 12 ? 1.2 : 0.75;
     const enriched = pool.map((hit, origIdx) => {
         const hay = `${hit?.title || ''} ${hit?.snippet || ''} ${hit?.quoteSpan || ''}`.trim();
         const chMatch = matchPyqCompendiumChapters(hay, 1).filter(m => m.matchedTerms.length > 0);
@@ -2550,32 +2594,31 @@ export function filterAndDiversifyPyqDailyCaHits(hits = [], plan, opts = {}) {
         const onPreferred = Array.isArray(plan?.preferredDomains)
             ? plan.preferredDomains.some(d => host === d || host.endsWith(`.${d}`))
             : false;
-        const isLiveAuthorityFeed = /^(?:rbi_rss|sebi_rss|pib_rss|budget_releases)$/i.test(String(hit?.provider || ''));
+        const isLiveAuthorityFeed = /^(?:rbi_rss|sebi_rss|pib_rss|un_news_rss|wto_news_rss|budget_releases)$/i.test(String(hit?.provider || ''));
         const pubMs = parsePublishedTimestampMs(String(hit?.publishedAt || hit?.publishedDate || ''));
-        const isFreshDated = (pubMs !== null && Number.isFinite(tgtMs) && Math.abs(tgtMs - pubMs) / 86_400_000 <= 3.5) ||
-            freshnessScore >= 2.5;
-        const isFreshAuthorityHit = isLiveAuthorityFeed && isFreshDated;
-        const sourceQualityBonus = sourceKind === 'official_primary'
-            ? isFreshDated ? 2.0 : 0.4
+        // Single freshness channel (scorePyqTargetDateFreshness): keep sourceQualityWeight strictly about authority
+        // (dated official releases receive a flat authority bonus; undated docs receive 0 so they never beat fresh dated news)
+        const hasValidDate = pubMs !== null && Number.isFinite(tgtMs);
+        const sourceQualityWeight = sourceKind === 'official_primary'
+            ? hasValidDate
+                ? 0.5 + 1.2 + (isLiveAuthorityFeed ? 0.45 : 0)
+                : 0.5
             : sourceKind === 'reputed_press'
-                ? 1.3
+                ? 1.25
                 : sourceKind === 'aggregator_wrapper'
                     ? -3.5
                     : 0;
         const examFacts = extractPyqExamFacts(hay);
         const factSub = computePyqFactSubWeight(hay, examFacts, chapterId);
-        const richnessBonus = (examFacts.numbers?.length ? Math.min(0.8, examFacts.numbers.length * 0.25) : 0) +
-            (examFacts.staticAnchors?.length ? 0.5 : 0);
-        const weightBonus = (weightEntry.weight - 1.0) * 1.4;
-        const baseScore = (Number.isFinite(Number(hit?.rrfScore)) ? Number(hit.rrfScore) * 4 : 0) +
-            (Number.isFinite(Number(hit?.score)) ? Number(hit.score) * 2 : Math.max(0, 1.5 - origIdx * 0.04)) +
-            (chMatch[0] ? Math.min(3, chMatch[0].score * 0.4) : 0) +
-            (onPreferred ? 0.9 : 0) +
-            (isFreshAuthorityHit ? 1.5 : 0) +
-            sourceQualityBonus +
-            richnessBonus +
-            weightBonus +
-            factSub.scoreDelta +
+        const effChapterWeight = Math.max(0.25, weightEntry.weight * factSub.multiplier);
+        const relScore = 0.65 * rrfZ[origIdx] + 0.55 * scoreZ[origIdx];
+        const consensusBonus = Math.log1p(Math.max(0, Number(hit?.consensusProviders || 1) - 1)) * 0.85;
+        const baseScore = relScore +
+            consensusBonus +
+            (chMatch[0] ? Math.min(2.4, chMatch[0].score * 0.35) : 0) +
+            (onPreferred ? 0.8 : 0) +
+            sourceQualityWeight +
+            (effChapterWeight - 1.0) * 1.15 +
             freshnessScore;
         return {
             hit,
@@ -2583,6 +2626,7 @@ export function filterAndDiversifyPyqDailyCaHits(hits = [], plan, opts = {}) {
             chapterId,
             weightEntry,
             factSub,
+            effChapterWeight,
             host,
             clusterKey,
             baseScore,
@@ -2620,9 +2664,9 @@ export function filterAndDiversifyPyqDailyCaHits(hits = [], plan, opts = {}) {
                 : item.weightEntry.maxDailySlots + chapterCapRelax;
             if (chSeen >= tierSlotCap)
                 continue;
-            const wScale = Math.max(0.45, item.weightEntry.weight * item.factSub.multiplier);
-            const diversityBonus = (chSeen === 0 ? 1.25 : chSeen === 1 ? 0.35 : -0.5 * Math.min(4, chSeen - 1)) * wScale;
-            const effective = item.baseScore + diversityBonus;
+            // Monotone diminishing-returns diversity (Dartboard/DF-RAG, arXiv:2407.12101 & 2601.17212): never inverts tier1 below tier3
+            const diversityScore = item.effChapterWeight / (1 + divLambda * chSeen);
+            const effective = item.baseScore + diversityScore;
             if (effective > bestScore) {
                 bestScore = effective;
                 bestIdx = i;

@@ -29,6 +29,7 @@ import {
   buildBiTemporalSupersessionPlan,
   buildBiTemporalSupersessionShardItems,
   buildConsolidatedDeltaSlab,
+  computeContentFingerprint,
   detectHistoricalComparisonIntent,
   filterBiTemporalFactsForQuery,
   normalizeTemporalDateIso,
@@ -1243,41 +1244,173 @@ export async function promoteVerifiedServerWebPassagesAsync(rootDir = process.cw
   return finalizePromotionSummary(rootDir, state, payload, opts, plan, appliedEpoch, nowMs, nowIso, consolidationOutcome);
 }
 
+function toBankingDocId(url, title) {
+  const base = String(url || title || 'web-doc')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 72);
+  return `web:${base || 'doc'}`;
+}
+
 export function ingestServerBankingWebHits(rootDir = process.cwd(), hits = [], opts = {}) {
   const state = getRootState(rootDir);
-  const plan = planBankingIndexDelta(hits, { entriesByDocId: state.liveWebIndex.entriesByDocId }, opts);
+  const nowMs = Number(opts.updatedAtMs || opts.nowMs || Date.now()) || Date.now();
+  const nowIso = String(opts.nowIso || new Date(nowMs).toISOString().slice(0, 10));
+  const nextEntriesByDocId = { ...(state.liveWebIndex.entriesByDocId || {}) };
+  const existingUrls = Object.values(nextEntriesByDocId)
+    .map(entry => String(entry?.url || entry?.sourceUrl || '').trim())
+    .filter(Boolean);
+
+  const rawHits = Array.isArray(hits) ? hits : [];
+  const candidates = [];
+  const rejected = [];
+
+  for (const hit of rawHits) {
+    if (!hit || typeof hit !== 'object') {
+      rejected.push({ url: '', reason: 'invalid_hit' });
+      continue;
+    }
+    const url = String(hit.url || hit.sourceUrl || '').trim();
+    const title = String(hit.title || '').trim();
+    const summary = String(hit.summary || hit.snippet || hit.text || '').trim();
+    const authorityTier = String(hit.authorityTier || hit.authority_tier || 'standard').toLowerCase();
+    if (!url || !/^https?:\/\//i.test(url)) {
+      rejected.push({ url, reason: 'invalid_url' });
+      continue;
+    }
+    if (!title && !summary) {
+      rejected.push({ url, reason: 'empty_content' });
+      continue;
+    }
+    if (authorityTier === 'low_trust_seo') {
+      rejected.push({ url, reason: 'low_trust_seo_blocked' });
+      continue;
+    }
+    candidates.push(hit);
+  }
+
+  const deltaPlan = planBankingIndexDelta({ hits: candidates, existingUrls });
+  const upserts = [];
+  let skippedCount = Number(deltaPlan.skippedDuplicates || 0);
+
+  for (const hit of deltaPlan.addItems) {
+    const url = String(hit.url || hit.sourceUrl || '').trim();
+    const title = String(hit.title || '').trim();
+    const summary = String(hit.summary || hit.snippet || hit.text || '').trim();
+    const docId = toBankingDocId(url, title);
+    const fingerprint = String(
+      hit.fingerprint ||
+        hit.evidence_fingerprint ||
+        computeContentFingerprint(`${url}|${title}|${summary}`)
+    );
+    const prevEntry = nextEntriesByDocId[docId];
+    if (
+      prevEntry &&
+      String(prevEntry.evidence_fingerprint || prevEntry.fingerprint || '') === fingerprint
+    ) {
+      skippedCount += 1;
+      continue;
+    }
+
+    const meta =
+      (hit.syllabusMeta && typeof hit.syllabusMeta === 'object' ? hit.syllabusMeta : null) ||
+      (hit.syllabusTags && typeof hit.syllabusTags === 'object' ? hit.syllabusTags : null) ||
+      {};
+    const exam = String(meta.exam || hit.exam || 'sbi-po');
+    const stage = String(meta.stage || hit.stage || 'mains');
+    const subject = String(meta.subject || hit.subject || 'general-awareness');
+    const syllabusNodes = Array.isArray(meta.syllabusNodes)
+      ? meta.syllabusNodes.map(String)
+      : Array.isArray(meta.syllabus_nodes)
+        ? meta.syllabus_nodes.map(String)
+        : [];
+    const authorityTier = String(hit.authorityTier || hit.authority_tier || 'standard').toLowerCase();
+    const authorityScore = Number(hit.authorityScore ?? hit.authority_score ?? 0.65);
+    const keywords = Array.isArray(hit.keywords)
+      ? hit.keywords.map(String)
+      : `${title} ${summary}`
+          .toLowerCase()
+          .split(/[^a-z0-9%]+/)
+          .filter(w => w.length >= 2)
+          .slice(0, 18);
+
+    const item = {
+      doc_id: docId,
+      id: docId,
+      url,
+      title,
+      summary: summary || title,
+      snippet: summary || title,
+      exam,
+      stage,
+      stages: [stage],
+      subject,
+      ...(syllabusNodes.length ? { syllabus_nodes: syllabusNodes } : {}),
+      authority_tier: authorityTier,
+      authority_score: Number.isFinite(authorityScore) ? authorityScore : 0.65,
+      delta_layer: 'web_banking_delta',
+      is_current: true,
+      date: String(meta.effectiveDate || hit.publishedAt || hit.date || nowIso).slice(0, 10),
+      fingerprint,
+      evidence_fingerprint: fingerprint,
+      keywords,
+    };
+    upserts.push(item);
+    nextEntriesByDocId[docId] = {
+      doc_id: docId,
+      url,
+      title,
+      fingerprint,
+      evidence_fingerprint: fingerprint,
+      updated_at: nowIso,
+      authority_tier: authorityTier,
+    };
+  }
+
+  const totalIndexed = Object.keys(nextEntriesByDocId).length;
+  const nextShardDescriptor = {
+    ...(state.liveWebIndex.shardDescriptor || {}),
+    shard_id: LIVE_BANKING_WEB_SHARD_ID,
+    idx_path: LIVE_BANKING_WEB_SHARD_PATH,
+    doc_count: totalIndexed,
+    units_count: totalIndexed,
+  };
+
   let appliedEpoch = state.liveWebIndex.lastEpoch;
-  if (plan.upserts.length > 0) {
+  if (upserts.length > 0) {
     const res = applyServerKbShardDelta(rootDir, {
-      idxPath: plan.idxPath,
-      shardId: plan.shardId,
-      upserts: plan.upserts,
-      reason: plan.reason,
-      updatedAtMs: opts.updatedAtMs || Date.now(),
+      idxPath: LIVE_BANKING_WEB_SHARD_PATH,
+      shardId: LIVE_BANKING_WEB_SHARD_ID,
+      upserts,
+      reason: String(opts.reason || 'banking_web_ingest'),
+      updatedAtMs: nowMs,
       skipPersist: true,
     });
-    appliedEpoch = res.epoch;
-    state.liveWebIndex.entriesByDocId = plan.nextEntriesByDocId;
-    state.liveWebIndex.shardDescriptor = plan.shardDescriptor;
-    state.liveWebIndex.totalUpserts += plan.upserts.length;
-    state.liveWebIndex.lastIngestedAt = new Date(opts.updatedAtMs || Date.now()).toISOString();
+    appliedEpoch = Number(res?.epoch ?? appliedEpoch);
+    state.liveWebIndex.entriesByDocId = nextEntriesByDocId;
+    state.liveWebIndex.shardDescriptor = nextShardDescriptor;
+    state.liveWebIndex.totalUpserts += upserts.length;
+    state.liveWebIndex.lastIngestedAt = new Date(nowMs).toISOString();
   }
-  state.liveWebIndex.totalSkipped += plan.skipped.length;
-  state.liveWebIndex.totalRejected += plan.rejected.length;
-  if (opts.persist !== false && plan.upserts.length > 0) {
+  state.liveWebIndex.totalSkipped += skippedCount;
+  state.liveWebIndex.totalRejected += rejected.length;
+  if (opts.persist !== false && upserts.length > 0) {
     persistLiveWebIndexState(state);
   }
   return {
     ok: true,
-    idxPath: plan.idxPath,
-    shardId: plan.shardId,
+    idxPath: LIVE_BANKING_WEB_SHARD_PATH,
+    shardId: LIVE_BANKING_WEB_SHARD_ID,
     epoch: appliedEpoch,
-    upserts: plan.upserts.length,
-    skipped: plan.skipped.length,
-    rejected: plan.rejected.length,
+    upserts: upserts.length,
+    skipped: skippedCount,
+    rejected: rejected.length,
     totalIndexed: Object.keys(state.liveWebIndex.entriesByDocId).length,
     pendingDeltaCount: state.liveWebIndex.pendingDeltaCount,
-    shardDescriptor: state.liveWebIndex.shardDescriptor,
+    shardDescriptor: state.liveWebIndex.shardDescriptor || nextShardDescriptor,
   };
 }
 
