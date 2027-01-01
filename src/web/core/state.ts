@@ -43,7 +43,13 @@ export const ACTIVE_DOMAIN_PACK_STORAGE_KEY = "ai_kb_active_domain_pack_v1";
 
 export const PROMPT_LINE: string = AI_STUDIO_ANSWER_PROMPT;
 export const RESUME_LINE =
-  "Read every URL above via URL context. They contain my Mentor Profile, cognitive Topic Mastery state (L1), and final solved turns from my previous session. Skip CRUSHED basics, watch for my BOTTLENECK / SPEED_DRILL blind spots, and get ready for my next question + thought process.";
+  "Read every URL above via URL context (primacy first = Mentor Profile, middle = recent solved turns/related context, recency last = live L1 Topic Mastery). Skip CRUSHED basics, watch for my BOTTLENECK / SPEED_DRILL blind spots, and flag me to start a fresh chat around 60k-80k tokens or after any wrong derivation. Ready for Beat 1: treat my raw thought process as an anonymous draft (no official key yet, push back on any unproven assumption even if I sound confident, and stop at the exact first step where logic diverges or leaks time).";
+export const DELTA_PATCH_LINE =
+  "Do NOT rewrite or summarize this chat. Output ONLY delta patches to my existing Topic Playbook below (one atomic EDU line each, ~25 tokens max, no paragraphs; preserve exact numbers/conditions and any RULE: line in my own words):\n- ADD: [ID | Date | Topic | Trigger | My Wrong Move | Exact Fix (keep my RULE: verbatim) | Counterexample]\n- EDIT: [ID | Date | Topic | Trigger | My Wrong Move | Exact Fix (keep my RULE: verbatim) | Counterexample]\n- EVICT: [ID] <only if I solved it cold twice in this session>\n\nExisting Playbook:\n<paste current entries or 'none'>";
+export const CONTRAST_LINE =
+  "From the URL(s) above only (do NOT write a general summary), extract the 3 most confusable concept pairs/rules. Output a 3-row Minimal-Contrast Table (Looks similar | Deciding cue | Classic exam trap), then ask me 3 rapid either/or discrimination questions—one at a time, no hints.";
+export const REVERSE_TUTOR_LINE =
+  "Play a beginner SBI PO student reading the URL(s) above. Hold ONE realistic misconception about the core rule (don't reveal which one). Solve a tiny example using it and ask me to correct you. Only drop the misconception once I give the exact condition + counterexample.";
 export const SMART_BUNDLE_LINE =
   "Read every URL above via URL context (L1 Topic Mastery + L2 Session Digests + Top L3 Exact Raw Parts). Skip CRUSHED basics, prioritize BOTTLENECK/SPEED_DRILL shifts, and answer with exact FILE & Q-MAP citations for my question:";
 export const REF_BUNDLE_LINE =

@@ -4,7 +4,7 @@
  */
 export declare const SESSION_COOKIE_NAME = "ai_kb_session";
 export declare const DEFAULT_SESSION_TTL_MS: number;
-export declare const PBKDF2_ITERATIONS = 120000;
+export declare const PBKDF2_ITERATIONS = 100000;
 export declare function utf8ToBytes(str: any): Uint8Array;
 export declare function bytesToUtf8(bytes: ArrayLike<number> | ArrayBuffer | Uint8Array): string;
 export declare function bytesToBase64(bytes: ArrayLike<number> | ArrayBuffer | Uint8Array): string;

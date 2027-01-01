@@ -30,6 +30,13 @@ export declare function extractPackExcerpts(mdText: string, queryOrTokens?: stri
 export declare const AI_STUDIO_ANSWER_PROMPT = "Read every URL above via URL context and answer my question with exact FILE & Q# citations. Prioritize my Out:BOTTLENECK / Out:SPEED_DRILL traps and thought-process shifts, and skip basics I already crush unless asked.";
 export declare const AI_STUDIO_DRILL_PROMPT: string;
 export declare const AI_STUDIO_SIDX_PROMPT: string;
+/**
+ * Deterministic U-shaped URL ordering (arXiv:2307.03172, arXiv:2406.16008, arXiv:2603.10123):
+ * pins L1/anchor docs at primacy (head), top L3/trap parts at recency (tail),
+ * and supporting L2/secondary docs in the middle. Falls back to [rank1, ..., rank2]
+ * when URLs have no explicit tier markers.
+ */
+export declare function orderUrlsUShaped(urls?: string[]): string[];
 export declare function buildAiStudioPromptExport({ urls, mode, question, topicTitle, outcomesSummary, }?: Record<string, any>): string;
 export declare function extractUrlsFromRouterOutput(rawText?: string, knownUrls?: string[], maxUrls?: number): string[];
 export declare function buildStep1AiStudioRouterPrompt({ question, rootCatalogText, shardTexts, candidateFallback, maxUrls, }?: Record<string, any>): {
@@ -39,10 +46,14 @@ export declare function buildStep1AiStudioRouterPrompt({ question, rootCatalogTe
         properties: {
             branch: {
                 type: string;
+                enum: string[];
             };
-            urls: {
+            ids: {
                 type: string;
                 items: {
+                    type: string;
+                    enum: string[];
+                } | {
                     type: string;
                 };
             };
@@ -52,5 +63,35 @@ export declare function buildStep1AiStudioRouterPrompt({ question, rootCatalogTe
         };
         required: string[];
     };
+    idToUrl: Record<string, string>;
+    knownUrls: string[];
+};
+/**
+ * AdaGReS-inspired (arXiv:2512.25052) redundancy-aware greedy URL selection
+ * under a URL cap and optional estimated-token budget (in thousands of tokens).
+ */
+export declare function selectBudgetedUrls(candidates?: any[], maxUrls?: number, maxEstTokensK?: number): string[];
+export interface CragGateResult {
+    state: "correct" | "ambiguous" | "incorrect";
+    mode: "smart_bundle" | "sidx" | "none";
+    topScore: number;
+    margin: number;
+    tokenCoverage: number;
+    reason: string;
+}
+/**
+ * CRAG-inspired (arXiv:2401.15884) 3-state retrieval evaluator:
+ * routes confident single-topic hits to smart_bundle, weak/tied/multi-part hits
+ * to Mini Search Catalog (sidx), and empty/noise hits to explicit abstain.
+ */
+export declare function evaluateCragRouteGate(candidates?: unknown[], query?: string, queryTokens?: string[]): CragGateResult;
+/**
+ * Adaptive-RAG / Cascade Routing gate (arXiv:2403.14403, arXiv:2410.10347, arXiv:2602.00296):
+ * keeps simple high-confidence single-subject queries on the 0-token offline path and
+ * escalates to the Step-1 Flash-Lite router only when lexical risk signals justify it.
+ */
+export declare function shouldEscalateToStep1Router(gate: CragGateResult, query?: string, candidates?: unknown[], hasAiAccess?: boolean): {
+    escalate: boolean;
+    reason: string;
 };
 //# sourceMappingURL=cdu-grounding.d.ts.map

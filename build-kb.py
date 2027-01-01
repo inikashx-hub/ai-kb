@@ -3754,7 +3754,7 @@ def main() -> None:
                         sister_urls.append(u_nb)
                         break
 
-        resume_urls = list(dict.fromkeys(hot_core_urls + ([l1_url] if l1_url else l2_urls[:2]) + tail_urls + sister_urls))[:6]
+        resume_urls = pack_resume_urls(hot_core_urls, l1_url, l2_urls, tail_urls, sister_urls, max_urls=6)
         total_bytes = sum(x["bytes"] for x in raw_srcs)
         total_parts = sum(x["parts"] for x in raw_srcs)
 
@@ -3887,6 +3887,31 @@ def main() -> None:
         f"{len(semantic_clusters)} clusters, {len(audio_manifest.get('tracks', []))} audio tracks"
         + (f", {len(offload_paths)} B2-offloaded extras." if offload_paths else ".")
     )
+
+
+def pack_resume_urls(
+    hot_core_urls: list[str],
+    l1_url: str,
+    l2_urls: list[str],
+    tail_urls: list[str],
+    sister_urls: list[str],
+    max_urls: int = 6,
+) -> list[str]:
+    """U-shaped edge packing: Mentor Profile first, recent/related turns middle, live mastery last."""
+    if max_urls <= 0:
+        return []
+    core_head = list(dict.fromkeys(u for u in hot_core_urls if u))[:max_urls]
+    raw_mastery = [l1_url] if l1_url else l2_urls[:2]
+    mastery_edge = [
+        u for u in dict.fromkeys(raw_mastery)
+        if u and u not in core_head
+    ][:max(0, max_urls - len(core_head))]
+    middle_budget = max(0, max_urls - len(core_head) - len(mastery_edge))
+    middle_urls = [
+        u for u in dict.fromkeys(tail_urls + sister_urls)
+        if u and u not in core_head and u not in mastery_edge
+    ][:middle_budget]
+    return (core_head + middle_urls + mastery_edge)[:max_urls]
 
 
 def collect_b2_offload_paths() -> list[str]:

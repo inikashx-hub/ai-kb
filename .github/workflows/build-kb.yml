@@ -241,7 +241,10 @@ jobs:
           rm -rf _site
           mkdir -p _site/_ai_bundles _site/_ai_bundles/packs
           cp index.html .nojekyll llms.txt _site/
-          [ -d web ] && cp -r web _site/web || true
+          if [ -d web ]; then
+            mkdir -p _site/web
+            tar -C web --exclude='*.map' --exclude='*.d.ts' -cf - . | tar -C _site/web -xf -
+          fi
           for dir in core distilled; do
             if [ -d "$dir" ]; then
               find "$dir" -type f -size -500k -print0 | tar --null -T - -cf - | tar -C _site -xf -

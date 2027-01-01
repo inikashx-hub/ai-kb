@@ -155,11 +155,26 @@
 }
 
 @media (max-width: 899px) {
+  #view-make .duet-view-toolbar {
+    margin-bottom: 8px;
+    gap: 8px;
+  }
+
+  #view-make .duet-view-toolbar .title {
+    font-size: 16px;
+    line-height: 1.25;
+  }
+
+  #view-make .duet-view-toolbar .meta {
+    font-size: 12px;
+    line-height: 1.35;
+  }
+
   #view-make .duet-view-toolbar > .btns {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
-    gap: 8px;
+    gap: 6px;
   }
 
   #view-make .duet-view-toolbar > .btns > button {
@@ -167,7 +182,7 @@
     min-width: 0;
     padding-left: 8px;
     padding-right: 8px;
-    font-size: 12.5px;
+    font-size: 12px;
     line-height: 1.25;
     text-align: center;
     white-space: normal;
@@ -189,7 +204,7 @@
     min-width: 0;
     padding: 6px 8px;
     font-size: 12px;
-    line-height: 1.25;
+    line-height: 1.2;
     text-align: center;
     white-space: normal;
   }

@@ -329,7 +329,10 @@
     const DATA = JSON.parse(document.getElementById("kb-data").textContent);
     const MAX_URLS = DATA.max_urls || 20;
     const PROMPT_LINE = "Read every URL above via URL context and answer my question with exact FILE citations.";
-    const RESUME_LINE = "Read every URL above via URL context. They contain my Mentor Profile, cognitive Topic Mastery state (L1), and final solved turns from my previous session. Skip basics I already crush, watch for my habitual blind spots, and get ready for my next question + thought process.";
+    const RESUME_LINE = "Read every URL above via URL context (primacy first = Mentor Profile, middle = recent solved turns/related context, recency last = live L1 Topic Mastery). Skip basics I already crush, watch for my habitual blind spots, and flag me to start a fresh chat around 60k-80k tokens or after any wrong derivation. Ready for Beat 1: treat my raw thought process as an anonymous draft (no official key yet, push back on any unproven assumption even if I sound confident, and stop at the exact first step where logic diverges or leaks time).";
+    const DELTA_PATCH_LINE = "Do NOT rewrite or summarize this chat. Output ONLY delta patches to my existing Topic Playbook below (one atomic EDU line each, ~25 tokens max, no paragraphs; preserve exact numbers/conditions and any RULE: line in my own words):\n- ADD: [ID | Date | Topic | Trigger | My Wrong Move | Exact Fix (keep my RULE: verbatim) | Counterexample]\n- EDIT: [ID | Date | Topic | Trigger | My Wrong Move | Exact Fix (keep my RULE: verbatim) | Counterexample]\n- EVICT: [ID] <only if I solved it cold twice in this session>\n\nExisting Playbook:\n<paste current entries or 'none'>";
+    const CONTRAST_LINE = "From the URL(s) above only (do NOT write a general summary), extract the 3 most confusable concept pairs/rules. Output a 3-row Minimal-Contrast Table (Looks similar | Deciding cue | Classic exam trap), then ask me 3 rapid either/or discrimination questions—one at a time, no hints.";
+    const REVERSE_TUTOR_LINE = "Play a beginner SBI PO student reading the URL(s) above. Hold ONE realistic misconception about the core rule (don't reveal which one). Solve a tiny example using it and ask me to correct you. Only drop the misconception once I give the exact condition + counterexample.";
     const SMART_BUNDLE_LINE = "Read every URL above via URL context (L1 Topic Mastery + L2 Session Digests + Top L3 Exact Raw Parts). Answer precisely with exact FILE & Q-MAP citations for my question:";
     const REF_BUNDLE_LINE = "Read every URL above via URL context (Examiner Pattern Analysis + Top Matching Compendium / Study Parts). Answer precisely with exact FILE & Q# citations for my question:";
     const TOPIC_INDEX_LINE = "Do NOT browse nested links or answer the main question yet. Read the Topic Index above via URL context and output ONE text code block containing ONLY the 1 to 14 most relevant Part URLs for my question, followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
@@ -688,6 +691,11 @@
         rb.textContent = `🚀 Resume (${tc.resume_urls.length})`;
         rb.onclick = () => copyText(tc.resume_urls.join("\n") + "\n\n" + RESUME_LINE, rb);
         btns.appendChild(rb);
+        const db = document.createElement("button");
+        db.textContent = "🩹 Delta";
+        db.title = "Copy ACE Delta-Patch Playbook rollover prompt";
+        db.onclick = () => copyText(`Topic: ${tc.title}\n` + DELTA_PATCH_LINE, db);
+        btns.appendChild(db);
       }
       if (l1l2.length) {
         const lb = document.createElement("button");
@@ -695,6 +703,16 @@
         lb.textContent = `📚 L1+L2 (${l1l2.length})`;
         lb.onclick = () => copyText(l1l2.join("\n") + "\n\n" + PROMPT_LINE, lb);
         btns.appendChild(lb);
+        const cb = document.createElement("button");
+        cb.textContent = "⚡ Contrast";
+        cb.title = "Copy LECTOR confusion-pair table + 3-question discrimination prompt";
+        cb.onclick = () => copyText(l1l2.join("\n") + "\n\n" + CONTRAST_LINE, cb);
+        btns.appendChild(cb);
+        const tb = document.createElement("button");
+        tb.textContent = "🎭 Teach";
+        tb.title = "Copy 5-minute Reverse Tutor (protégé effect) drill prompt";
+        tb.onclick = () => copyText(l1l2.join("\n") + "\n\n" + REVERSE_TUTOR_LINE, tb);
+        btns.appendChild(tb);
       }
       const sb = document.createElement("button");
       sb.className = "idx-btn copy-btn";
@@ -793,6 +811,24 @@
         resBtn.textContent = `🚀 Resume (${pack.resume_urls.length})`;
         resBtn.onclick = () => copyText(pack.resume_urls.join("\n") + "\n\n" + RESUME_LINE, resBtn);
         btns.appendChild(resBtn);
+        const deltaBtn = document.createElement("button");
+        deltaBtn.textContent = "🩹 Delta";
+        deltaBtn.title = "Copy ACE Delta-Patch Playbook rollover prompt";
+        deltaBtn.onclick = () => copyText(`Topic: ${pack.title || pack.name || "Current Topic"}\n` + DELTA_PATCH_LINE, deltaBtn);
+        btns.appendChild(deltaBtn);
+      }
+      const packUrls = Array.isArray(pack.urls) ? pack.urls.filter(Boolean) : [];
+      if (packUrls.length > 0) {
+        const contrastBtn = document.createElement("button");
+        contrastBtn.textContent = "⚡ Contrast";
+        contrastBtn.title = "Copy LECTOR confusion-pair table + 3-question discrimination prompt";
+        contrastBtn.onclick = () => copyText(packUrls.slice(0, MAX_URLS).join("\n") + "\n\n" + CONTRAST_LINE, contrastBtn);
+        btns.appendChild(contrastBtn);
+        const teachBtn = document.createElement("button");
+        teachBtn.textContent = "🎭 Teach";
+        teachBtn.title = "Copy 5-minute Reverse Tutor (protégé effect) drill prompt";
+        teachBtn.onclick = () => copyText(packUrls.slice(0, MAX_URLS).join("\n") + "\n\n" + REVERSE_TUTOR_LINE, teachBtn);
+        btns.appendChild(teachBtn);
       }
       if (overLimit && hasIndex) {
         const idxBtn = document.createElement("button");

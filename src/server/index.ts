@@ -8,6 +8,7 @@ import { attachWebSocketGateway } from '../../server-ws.mjs';
 import { disposeAllWarmBrowsers } from '../../server-browser.mjs';
 import { extractTransientWorkspaceTokens } from '../../web/lib/workspace-core.mjs';
 import { ROOT_REAL, SERVER_ENV_CONFIG, SERVER_HOST, SERVER_PORT } from './config/env.js';
+import { isAllowedPublicStaticPath } from './config/static-allowlist.js';
 import { createWorkspaceRuntime } from './services/workspace-runtime.js';
 import { createToolApprovalService } from './services/tool-approval.js';
 import { createChatLoopService } from './services/chat-loop.js';
@@ -259,8 +260,16 @@ export function startServer() {
   registerShareRoutes(app, ctx);
   registerPlaygroundRoutes(app, ctx);
 
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (!isAllowedPublicStaticPath(req.path)) {
+      return res.status(404).type('text/plain').send('Not Found');
+    }
+    return next();
+  });
+
   app.use(
     express.static(ROOT_REAL, {
+      dotfiles: 'ignore',
       setHeaders: (res, filePath) => {
         if (filePath.endsWith('.md') || filePath.endsWith('.txt')) {
           res.setHeader('Content-Type', 'text/plain; charset=utf-8');

@@ -378,6 +378,28 @@
 }
 
 @media (max-width: 899px) {
+  #view-tasks .duet-view-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  #view-tasks #tasksFilterTabs {
+    width: 100%;
+  }
+
+  #view-tasks .duet-view-toolbar > .btns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+  }
+
+  #view-tasks .duet-view-toolbar > .btns > button {
+    width: 100%;
+  }
+
   .checkbox-label,
   .make-bg-toggle,
   .ingest-checkbox-row {

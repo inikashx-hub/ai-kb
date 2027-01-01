@@ -39,6 +39,8 @@
 /.dockerignore
 /.assetsignore
 /metadata.json
+/firebase-applet-config.json
+/mentor-profile.md
 /package.json
 /package-lock.json
 /bun.lock

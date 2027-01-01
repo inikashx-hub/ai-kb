@@ -4,7 +4,7 @@
  */
 export const SESSION_COOKIE_NAME = 'ai_kb_session';
 export const DEFAULT_SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
-export const PBKDF2_ITERATIONS = 120_000;
+export const PBKDF2_ITERATIONS = 100_000;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 export function utf8ToBytes(str) {
@@ -285,8 +285,21 @@ export async function hashPasscode(passcode, iterations = PBKDF2_ITERATIONS) {
     const salt = new Uint8Array(16);
     globalThis.crypto.getRandomValues(salt);
     const keyMaterial = await globalThis.crypto.subtle.importKey('raw', utf8ToBytes(clean), 'PBKDF2', false, ['deriveBits']);
-    const bits = await globalThis.crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: salt, iterations }, keyMaterial, 256);
-    return `pbkdf2_sha256$${iterations}$${bytesToBase64Url(salt)}$${bytesToBase64Url(new Uint8Array(bits))}`;
+    let actualIterations = iterations;
+    let bits;
+    try {
+        bits = await globalThis.crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: salt, iterations: actualIterations }, keyMaterial, 256);
+    }
+    catch (err) {
+        if (actualIterations > 100_000) {
+            actualIterations = 100_000;
+            bits = await globalThis.crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: salt, iterations: actualIterations }, keyMaterial, 256);
+        }
+        else {
+            throw err;
+        }
+    }
+    return `pbkdf2_sha256$${actualIterations}$${bytesToBase64Url(salt)}$${bytesToBase64Url(new Uint8Array(bits))}`;
 }
 export async function verifyPasscodeHash(passcode, storedHash) {
     const parts = String(storedHash || '').split('$');

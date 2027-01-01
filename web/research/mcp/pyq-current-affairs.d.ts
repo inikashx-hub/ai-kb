@@ -8,7 +8,7 @@ export interface PyqCompendiumChapter {
     archetypes: string[];
     examinerTraps: string[];
     preferredDomains: string[];
-    recommendedFeeds: Array<'rbi_rss' | 'sebi_rss' | 'pib_rss' | 'budget_releases' | 'sbi_careers' | 'ibps_notices'>;
+    recommendedFeeds: Array<'rbi_rss' | 'sebi_rss' | 'pib_rss' | 'un_news_rss' | 'wto_news_rss' | 'budget_releases' | 'sbi_careers' | 'ibps_notices'>;
 }
 export declare const PYQ_COMPENDIUM_CHAPTERS: ReadonlyArray<PyqCompendiumChapter>;
 export declare const PYQ_DAILY_CA_EXCLUDED_DOMAINS: ReadonlyArray<string>;

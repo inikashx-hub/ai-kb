@@ -2026,6 +2026,67 @@ class TestMisEduDualHypergraph(unittest.TestCase):
             self.assertIn("VRRR Reverse Repo", summary)
 
 
+class TestResumeUrlPackingAndPrompts(unittest.TestCase):
+    def test_pack_resume_urls_preserves_u_shaped_edges(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("build_kb_mod", Path("build-kb.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        packed = mod.pack_resume_urls(
+            ["https://example.com/hot.md"],
+            "https://example.com/l1.md",
+            ["https://example.com/l2a.md", "https://example.com/l2b.md"],
+            ["https://example.com/t1.md", "https://example.com/t2.md", "https://example.com/t3.md"],
+            ["https://example.com/s1.md", "https://example.com/s2.md", "https://example.com/s3.md"],
+            max_urls=6,
+        )
+        self.assertEqual(len(packed), 6)
+        self.assertEqual(packed[0], "https://example.com/hot.md")
+        self.assertEqual(packed[-1], "https://example.com/l1.md")
+
+        # Fallback to up to 2 L2 URLs at recency edge when L1 is missing
+        packed_l2 = mod.pack_resume_urls(
+            ["https://example.com/hot.md"],
+            "",
+            ["https://example.com/l2a.md", "https://example.com/l2b.md"],
+            ["https://example.com/t1.md", "https://example.com/t2.md", "https://example.com/t3.md", "https://example.com/t4.md"],
+            ["https://example.com/s1.md"],
+            max_urls=6,
+        )
+        self.assertEqual(len(packed_l2), 6)
+        self.assertEqual(packed_l2[0], "https://example.com/hot.md")
+        self.assertEqual(packed_l2[-2:], ["https://example.com/l2a.md", "https://example.com/l2b.md"])
+
+        # Deduplicates overlapping URLs without losing edges
+        packed_dup = mod.pack_resume_urls(
+            ["https://example.com/hot.md", "https://example.com/hot.md"],
+            "https://example.com/hot.md",
+            [],
+            ["https://example.com/t1.md"],
+            ["https://example.com/t1.md"],
+            max_urls=6,
+        )
+        self.assertEqual(packed_dup, ["https://example.com/hot.md", "https://example.com/t1.md"])
+
+    def test_kb_template_prompt_constants_match_state_ts(self):
+        import re
+        html_src = Path("web/kb-template.html").read_text(encoding="utf-8")
+        ts_src = Path("src/web/core/state.ts").read_text(encoding="utf-8")
+        for name in ("DELTA_PATCH_LINE", "CONTRAST_LINE", "REVERSE_TUTOR_LINE"):
+            m_html = re.search(rf'const {name} = "(.*?)";', html_src)
+            m_ts = re.search(rf'export const {name} =\s*"(.*?)";', ts_src)
+            self.assertIsNotNone(m_html, f"Missing {name} in web/kb-template.html")
+            self.assertIsNotNone(m_ts, f"Missing {name} in src/web/core/state.ts")
+            self.assertEqual(m_html.group(1), m_ts.group(1), f"{name} drifted between kb-template.html and state.ts")
+
+    def test_mentor_profile_rules_9_to_16_present(self):
+        mp = Path("mentor-profile.md").read_text(encoding="utf-8")
+        for idx in range(9, 17):
+            self.assertIn(f"\n{idx}. **", mp, f"Missing mentor-profile rule {idx}")
+        self.assertNotIn("What 5-second trigger catches this next time?", mp)
+
+
 if __name__ == "__main__":
     unittest.main()
 

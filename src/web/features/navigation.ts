@@ -80,6 +80,7 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
   const prevMode = appState.activeMode || "home";
   const prevFocus = hooks.getClientFocusState({ activeMode: prevMode });
   let m = String(mode || "home").toLowerCase();
+  if (m === "search") m = "packs";
   const activeScope = getPackFunctionScope(getActiveDomainPack());
   if ((m === "studio" && !activeScope.showStudio) || (m === "audio" && !activeScope.showAudioCoach)) {
     m = "home";
@@ -104,7 +105,7 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
     const dataMode = b.dataset.mode;
     b.classList.toggle("active", dataMode === m);
   }
-  const moreMenuModes = new Set(["search", "semantic", "journey", "audio", "keys", "packs"]);
+  const moreMenuModes = new Set(["semantic", "journey", "audio", "keys"]);
   domEl("navMoreBtn")?.classList.toggle("active", moreMenuModes.has(m));
   domEl("mobileNavMoreBtn")?.classList.toggle("active", moreMenuModes.has(m));
 
@@ -116,7 +117,6 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
     tasks: "view-tasks",
     mcp: "view-mcp",
     playground: "view-playground",
-    search: "view-search",
     semantic: "view-semantic",
     journey: "view-journey",
     audio: "view-audio",
@@ -148,7 +148,7 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
     hooks.renderTutorAll();
   } else if (m === "packs") {
     hooks.initPacksUI();
-    hooks.renderPacksList();
+    hooks.renderDocSearch();
   } else if (m === "studio") {
     hooks.renderStudioStats();
     if (sub === "quiz" || sub === "calc" || sub === "flashcards") {
@@ -168,8 +168,6 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
     hooks.enterMcpTab(typeof sub === "string" ? sub : "");
   } else if (m === "playground") {
     hooks.renderPlaygroundView();
-  } else if (m === "search") {
-    hooks.renderDocSearch();
   } else if (m === "semantic") {
     hooks.renderSemantic();
   } else if (m === "journey") {
@@ -182,7 +180,7 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
 
   hooks.renderBoundaryProactiveNudge();
   hooks.scheduleBoundaryProactiveCheck({
-    kind: m === "home" && ["studio", "audio", "search"].includes(prevMode) ? "mode_return_home" : "",
+    kind: m === "home" && ["studio", "audio", "packs"].includes(prevMode) ? "mode_return_home" : "",
     prevFocusState: prevFocus,
   });
 

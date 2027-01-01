@@ -105,26 +105,40 @@ export async function callBrowserGeminiGenerate(opts: {
   contents: any[];
   systemInstruction?: string;
   primaryModel?: string;
+  responseSchema?: Record<string, any>;
+  timeoutMs?: number;
 }): Promise<{ text: string; model: string; thinkingLevel: string }> {
   const keys = Array.isArray(opts.keys) && opts.keys.length ? opts.keys : loadBrowserKeyPool();
   const entries = getOrderedBrowserKeyEntries(keys);
   const model = opts.primaryModel || "gemini-3.5-flash-lite";
   const level = opts.requestedLevel || "HIGH";
+  const timeoutMs = Number.isFinite(Number(opts.timeoutMs)) && Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 20000;
   if (!entries.length) {
     throw new Error("No browser Gemini API keys configured.");
   }
   let lastErr: any = null;
   for (const entry of entries) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(new Error(`Gemini timeout after ${timeoutMs}ms`)), timeoutMs);
     try {
       const resp = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(entry.apiKey)}`,
         {
           method: "POST",
+          signal: ac.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contents: opts.contents,
             ...(opts.systemInstruction
               ? { systemInstruction: { parts: [{ text: opts.systemInstruction }] } }
+              : {}),
+            ...(opts.responseSchema
+              ? {
+                  generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: opts.responseSchema,
+                  },
+                }
               : {}),
           }),
         }
@@ -138,6 +152,8 @@ export async function callBrowserGeminiGenerate(opts: {
       return { text, model, thinkingLevel: level };
     } catch (err) {
       lastErr = err;
+    } finally {
+      clearTimeout(timer);
     }
   }
   throw lastErr || new Error("Browser Gemini request failed");
