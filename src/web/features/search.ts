@@ -19,7 +19,6 @@ import {
   resolveSiteUrl,
 } from "../core/helpers.js";
 import {
-  buildAiStudioPromptExport,
   buildStep1AiStudioRouterPrompt,
   evaluateCragRouteGate,
   extractUrlsFromRouterOutput,
@@ -35,6 +34,14 @@ import { getTutorThreadsState, renderTutorConversation, renderTutorSidebar } fro
 import { getFeatureHooks } from "../core/feature-hooks.js";
 import { loadProjectThreads, saveProjectThreads } from "./tutor-storage.js";
 import { updateMixBar } from "./packs.js";
+import {
+  buildAiStudioContinuityPreview,
+  formatShortBundleLabel,
+  resolveSidxShard,
+  type AiStudioContinuityPreview,
+  type QuickBundlesLike,
+  type SidxShardLike,
+} from "./ai-studio-continuity.js";
 import {
   filterLocalSearchCatalog,
   groupCatalogCandidatesBySubject,
@@ -412,6 +419,141 @@ export async function openProjectTutorWithSeed(seed: any, _opts: any = {}): Prom
   }
 }
 
+async function loadLocalSidxRootText(): Promise<string> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 2500);
+  try {
+    const resp = await fetch(resolveSiteUrl("_ai_bundles/sidx/root.md"), { signal: ac.signal });
+    if (!resp.ok) return "";
+    return (await resp.text()).slice(0, 14000);
+  } catch (err) {
+    console.warn("[ai-studio-route] local sidx/root.md fetch skipped:", err instanceof Error ? err.message : String(err));
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function renderAiStudioRouteBanner(preview: AiStudioContinuityPreview): void {
+  const banner = domEl("smartBundleBanner");
+  if (!banner) return;
+
+  const card = document.createElement("div");
+  card.className = "card";
+  card.style.marginBottom = "12px";
+
+  const headRow = document.createElement("div");
+  headRow.className = "row";
+  headRow.style.display = "flex";
+  headRow.style.justifyContent = "space-between";
+  headRow.style.alignItems = "flex-start";
+  headRow.style.flexWrap = "wrap";
+  headRow.style.gap = "8px";
+
+  const titleWrap = document.createElement("div");
+  const titleEl = document.createElement("div");
+  titleEl.className = "title";
+  titleEl.textContent = preview.title;
+
+  const metaEl = document.createElement("div");
+  metaEl.className = "meta tabular";
+  const shardTag = preview.matchedShardLabel ? ` · Shard: ${preview.matchedShardLabel}` : "";
+  const kbEst = (preview.approxBytes / 1024).toFixed(1);
+  metaEl.textContent = `${preview.urls.length} / ${preview.maxUrls} URLs · ~${kbEst} KB prompt${shardTag}`;
+  titleWrap.append(titleEl, metaEl);
+
+  const btns = document.createElement("div");
+  btns.className = "btns";
+
+  const copyNewBtn = document.createElement("button");
+  copyNewBtn.type = "button";
+  copyNewBtn.className = "good-btn";
+  copyNewBtn.id = "aiStudioCopyNewChatBtn";
+  copyNewBtn.textContent = "Copy New Chat Prompt";
+  copyNewBtn.addEventListener("click", () => void copyText(preview.promptText, copyNewBtn));
+
+  const copySystemBtn = document.createElement("button");
+  copySystemBtn.type = "button";
+  copySystemBtn.className = "batch-btn";
+  copySystemBtn.id = "aiStudioCopySystemBtn";
+  copySystemBtn.textContent = "Copy System Template";
+  copySystemBtn.title = "Paste once into Google AI Studio -> Playground -> System Instructions -> Save as Study Master Template";
+  copySystemBtn.addEventListener("click", () => void copyText(preview.systemTemplateText, copySystemBtn));
+
+  const copyHeaderBtn = document.createElement("button");
+  copyHeaderBtn.type = "button";
+  copyHeaderBtn.className = "batch-btn";
+  copyHeaderBtn.id = "aiStudioCopyHeaderBtn";
+  copyHeaderBtn.textContent = "Copy Attempt Header";
+  copyHeaderBtn.title = "Copy MODE: ATTEMPT | BET: SOLVE header above your mock question + thought process";
+  copyHeaderBtn.addEventListener("click", () => void copyText(preview.attemptHeaderText, copyHeaderBtn));
+
+  const copyCloseoutBtn = document.createElement("button");
+  copyCloseoutBtn.type = "button";
+  copyCloseoutBtn.className = "batch-btn";
+  copyCloseoutBtn.id = "aiStudioCopyCloseoutBtn";
+  copyCloseoutBtn.textContent = "Copy Sleep-Time Rollover";
+  copyCloseoutBtn.title = "Paste into your ending Playground chat to emit delta patches, calibration, and Session N+1 kickoff";
+  copyCloseoutBtn.addEventListener("click", () => void copyText(preview.closeoutText, copyCloseoutBtn));
+
+  const dismissBtn = document.createElement("button");
+  dismissBtn.type = "button";
+  dismissBtn.className = "batch-btn";
+  dismissBtn.setAttribute("aria-label", "Dismiss AI Studio route summary");
+  dismissBtn.textContent = "Dismiss";
+  dismissBtn.addEventListener("click", () => {
+    banner.classList.add("hidden");
+    banner.replaceChildren();
+  });
+
+  btns.append(copyNewBtn, copySystemBtn, copyHeaderBtn, copyCloseoutBtn, dismissBtn);
+  headRow.append(titleWrap, btns);
+
+  const warningEl = document.createElement("div");
+  warningEl.className = "meta";
+  warningEl.style.marginTop = "6px";
+  warningEl.textContent = preview.rolloverWarning;
+
+  const urlList = document.createElement("ol");
+  urlList.className = "meta";
+  urlList.style.margin = "8px 0 0 18px";
+  urlList.style.padding = "0";
+  urlList.style.lineHeight = "1.55";
+  preview.urls.forEach((url, idx) => {
+    const li = document.createElement("li");
+    const roleLabel =
+      /hot[-_]?core(?:-p\d+)?\.md/i.test(url)
+        ? "Primacy · "
+        : idx === preview.urls.length - 1 && /sidx\/root\.md/i.test(url)
+          ? "Recency · "
+          : "";
+    li.textContent = `${roleLabel}${formatShortBundleLabel(url)}`;
+    li.title = url;
+    urlList.appendChild(li);
+  });
+
+  const checklistWrap = document.createElement("details");
+  checklistWrap.className = "meta";
+  checklistWrap.style.marginTop = "8px";
+  const checklistSummary = document.createElement("summary");
+  checklistSummary.textContent = "Official AI Studio Setup Checklist (URL context · Code exec · Branch/Delete · Compare mode)";
+  checklistSummary.style.cursor = "pointer";
+  const checklistUl = document.createElement("ul");
+  checklistUl.style.margin = "6px 0 0 18px";
+  checklistUl.style.padding = "0";
+  checklistUl.style.lineHeight = "1.5";
+  preview.setupChecklist.forEach(item => {
+    const li = document.createElement("li");
+    li.textContent = item;
+    checklistUl.appendChild(li);
+  });
+  checklistWrap.append(checklistSummary, checklistUl);
+
+  card.append(headRow, warningEl, urlList, checklistWrap);
+  banner.replaceChildren(card);
+  banner.classList.remove("hidden");
+}
+
 export function initSearchUI(): void {
   const box = domEl("docSearchBox") as HTMLInputElement | null;
   if (box && !box.dataset.bound) {
@@ -438,43 +580,77 @@ export function initSearchUI(): void {
     grepBtn.dataset.bound = "1";
     grepBtn.addEventListener("click", () => void runServerSearchOrGrep("grep"));
   }
+
   const routeBtn = domEl("aiStudioRouteBtn");
   if (routeBtn && !routeBtn.dataset.bound) {
     routeBtn.dataset.bound = "1";
-    routeBtn.addEventListener("click", async (e: any) => {
+    routeBtn.addEventListener("click", async (e: Event) => {
       if (appState.aiStudioRouteInFlight) return;
       const btnEl = e.currentTarget as HTMLElement | null;
       const q = String((domEl("docSearchBox") as HTMLInputElement | null)?.value || appState.activeDocQuery || "").trim();
+      const subj = appState.activeSearchSubj || "all-study";
+      const quickData = ((DATA as { quick?: QuickBundlesLike })?.quick || null) as QuickBundlesLike | null;
+      const shards = Array.isArray((DATA as { sidx_shards?: SidxShardLike[] })?.sidx_shards)
+        ? ((DATA as { sidx_shards?: SidxShardLike[] }).sidx_shards as SidxShardLike[])
+        : [];
+      const status = domEl("searchStatusLine");
+
+      // Empty query = instant 0-token New-Chat Continuity Rollover Pack
+      if (!q) {
+        const preview = buildAiStudioContinuityPreview({
+          mode: "continuity",
+          quick: quickData,
+          shards,
+          subject: subj,
+          maxUrls: 12,
+        });
+        renderAiStudioRouteBanner(preview);
+        if (status) {
+          status.textContent = `Continuity Rollover ready (${preview.urls.length} URLs, 0 router tokens) — copied for a fresh AI Studio Playground chat.`;
+        }
+        void copyText(preview.promptText, btnEl);
+        return;
+      }
+
       const candidates = appState.lastSearchCandidates || [];
       const gate = evaluateCragRouteGate(candidates, q, tokenizeQuery(q)?.allTokens || []);
-      const status = domEl("searchStatusLine");
       if (gate.mode === "none") {
         if (status) status.textContent = `CRAG [INCORRECT]: ${gate.reason}`;
         return;
       }
 
-      const sidxRoot = String((DATA as any)?.quick?.sidx_root || "").trim();
-      const subj = appState.activeSearchSubj || "all-study";
-      const shardUrls = Array.isArray((DATA as any)?.sidx_shards)
-        ? (DATA as any).sidx_shards
-            .filter((sh: any) => subj !== "all-study" && sh?.subject === subj && sh?.url)
-            .map((sh: any) => String(sh.url))
-            .slice(0, 1)
-        : [];
-      const sidxUrls = [sidxRoot, ...shardUrls].filter(Boolean);
-
+      const matchedShard = resolveSidxShard(shards, subj);
       const copyOffline = (prefix: string) => {
-        if (gate.mode === "sidx" && sidxUrls.length) {
-          const out = buildAiStudioPromptExport({ urls: sidxUrls, mode: "sidx", question: q });
-          if (status) status.textContent = `${prefix} ${gate.reason}`;
-          void copyText(out, btnEl);
+        if (gate.mode === "sidx" && quickData?.sidx_root) {
+          const preview = buildAiStudioContinuityPreview({
+            mode: "sidx",
+            quick: quickData,
+            shards,
+            subject: subj,
+            question: q,
+            maxUrls: 12,
+          });
+          renderAiStudioRouteBanner(preview);
+          if (status) {
+            status.textContent = `${prefix} ${gate.reason}${matchedShard ? ` (+ ${matchedShard.label} shard)` : ""}`;
+          }
+          void copyText(preview.promptText, btnEl);
           return;
         }
         const urls = selectBudgetedUrls(candidates, 10);
-        const out = buildAiStudioPromptExport({ urls, mode: "smart_bundle", question: q || "Summarize key exam traps" });
-        const note = gate.mode === "sidx" ? "sidx catalog unavailable — copied budgeted bundle instead." : gate.reason;
+        const preview = buildAiStudioContinuityPreview({
+          mode: "targeted",
+          quick: quickData,
+          shards,
+          subject: subj,
+          topicUrls: urls,
+          question: q,
+          maxUrls: 14,
+        });
+        renderAiStudioRouteBanner(preview);
+        const note = gate.mode === "sidx" ? "sidx catalog unavailable — copied budgeted continuity bundle instead." : gate.reason;
         if (status) status.textContent = `${prefix} ${note}`;
-        void copyText(out, btnEl);
+        void copyText(preview.promptText, btnEl);
       };
 
       const browserKeys = loadBrowserKeyPool();
@@ -487,16 +663,17 @@ export function initSearchUI(): void {
       appState.aiStudioRouteInFlight = true;
       if (status) status.textContent = `Cascade [Flash-Lite]: ${cascade.reason}...`;
       try {
+        const rootCatalogText = await loadLocalSidxRootText();
         const routerPayload = buildStep1AiStudioRouterPrompt({
-          question: q || "Summarize key exam traps",
-          rootCatalogText: "",
+          question: q,
+          rootCatalogText,
           candidateFallback: candidates.slice(0, 12),
           maxUrls: 10,
         });
         const res = await callBrowserGeminiGenerate({
           keys: browserKeys,
           primaryModel: "gemini-3.5-flash-lite",
-          requestedLevel: "HIGH",
+          requestedLevel: "MINIMAL",
           contents: [{ role: "user", parts: [{ text: routerPayload.prompt }] }],
           responseSchema: routerPayload.responseSchema,
           timeoutMs: 20000,
@@ -508,14 +685,19 @@ export function initSearchUI(): void {
           throw new Error("Router returned zero valid candidate IDs");
         }
         const branch = parsed?.branch === "B" ? "B" : "A";
-        const out = buildAiStudioPromptExport({
-          urls: pickedUrls,
-          mode: branch === "B" ? "sidx" : "smart_bundle",
-          question: q || "Summarize key exam traps",
+        const preview = buildAiStudioContinuityPreview({
+          mode: branch === "B" ? "sidx" : "targeted",
+          quick: quickData,
+          shards,
+          subject: subj,
+          topicUrls: pickedUrls,
+          question: q,
+          maxUrls: 14,
         });
-        if (status) status.textContent = `Router [Flash-Lite Branch ${branch}]: selected ${pickedUrls.length} verified URL(s).`;
-        void copyText(out, btnEl);
-      } catch (err: any) {
+        renderAiStudioRouteBanner(preview);
+        if (status) status.textContent = `Router [Flash-Lite Branch ${branch}]: selected ${preview.urls.length} verified URL(s) with continuity.`;
+        void copyText(preview.promptText, btnEl);
+      } catch (err) {
         const msg = err instanceof Error ? err.message : String(err || "unknown error");
         copyOffline(`Router fallback (${msg}) —`);
       } finally {

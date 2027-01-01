@@ -4720,6 +4720,50 @@ test('Phase 8 TRL-3 remediations: boolean APC slots, jailbreak injection pattern
   assert.ok(JSON.stringify(sel6k.contents).includes('NEEDLE_BAS3_LEV'));
 });
 
+test('non-text models and flash-lite counts do not inflate quota pressure or pin cascade to lite', () => {
+  const quotaToday = {
+    key_count: 6,
+    counts: {
+      'gemini-4-hydrogen': 3,
+      'gemini-3.6-flash': 2,
+      'gemini-embedding-2': 415,
+      'gemini-3.8-flash-tts': 2,
+      'gemini-decision-2': 80,
+      'gemini-2.5-flash-image-preview': 40,
+      'gemini-3.5-flash-lite': 300,
+    },
+    exhausted: {
+      'gemini-embedding-2': true,
+      'gemini-pro-tts': true,
+    },
+    rpm_429s: {},
+  };
+
+  const snap = computeQuotaPressureSnapshot({ quotaToday });
+  assert.equal(snap.tier, 'nominal');
+  assert.equal(snap.isTight, false);
+  assert.equal(snap.isCritical, false);
+  assert.ok(snap.todayPressure < 0.1, `expected low todayPressure, got ${snap.todayPressure}`);
+  assert.ok(snap.exhaustedModels.includes('gemini-embedding-2'));
+  assert.ok(snap.exhaustedModels.includes('gemini-pro-tts'));
+
+  for (const primaryModel of ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash']) {
+    for (const isFinalSynthesis of [false, true]) {
+      const plan = planProactiveModelCascade({
+        keys: ['k1', 'k2', 'k3'],
+        primaryModel,
+        fallbackModels: ['gemini-3.5-flash-lite'],
+        round: isFinalSynthesis ? 2 : 0,
+        isFinalSynthesis,
+        quotaToday,
+      });
+      assert.equal(plan.selectedModel, primaryModel);
+      assert.notEqual(plan.routingDecision?.decisionReason, 'deterministic_quota_conserve');
+    }
+  }
+});
+
+
 
 
 

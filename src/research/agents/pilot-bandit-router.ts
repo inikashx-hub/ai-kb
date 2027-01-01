@@ -3,6 +3,7 @@
  */
 
 import { predictQbatBudget } from '../data/qbat.js';
+import { isFlashLiteModel, isNonTextGenerationModel } from './quota-pressure.js';
 
 export const PILOT_ROUTER_VERSION = 1;
 export const PILOT_CONTEXT_DIM = 8;
@@ -353,6 +354,7 @@ export function computeQuotaPressureSnapshot({
     let frontierCalls = 0;
     let totalCalls = 0;
     for (const [m, rawCnt] of Object.entries(counts)) {
+      if (isNonTextGenerationModel(m) || isFlashLiteModel(m)) continue;
       const cnt = Math.max(0, Number(rawCnt) || 0);
       totalCalls += cnt;
       if (/helium|hydrogen|pro|ultra|frontier/i.test(m)) {

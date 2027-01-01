@@ -1030,7 +1030,14 @@ export function buildStep1AiStudioRouterPrompt({
   const candLines = cappedCandidates.map((c: any, idx: number) => {
     const it = c.it || c;
     const id = `U${idx + 1}`;
-    const rawUrl = String(it.url || "").trim();
+    const candidateUrlList = [
+      it.url,
+      it.l1_url,
+      Array.isArray(it.urls) ? it.urls[0] : "",
+      Array.isArray(it.resumeUrls) ? it.resumeUrls[0] : "",
+      Array.isArray(it.resume_urls) ? it.resume_urls[0] : "",
+    ];
+    const rawUrl = String(candidateUrlList.find(v => typeof v === "string" && v.trim()) || "").trim();
     const validHttp = /^https?:\/\//i.test(rawUrl) && !/[\s\u0000-\u001f\u007f]/.test(rawUrl);
     knownUrls.push(validHttp ? rawUrl : "");
     if (validHttp) idToUrl[id] = rawUrl;
@@ -1283,9 +1290,22 @@ export function evaluateCragRouteGate(
     return Number.isFinite(val) ? val : 0;
   };
 
-  const scores = candidates.slice(0, 5).map(readScore).sort((a, b) => b - a);
-  const topScore = scores[0] ?? 0;
-  const secondScore = scores[1] ?? 0;
+  const topSlice = candidates.slice(0, 5);
+  const scoredEntries = topSlice
+    .map(c => {
+      const it = readItem(c);
+      return {
+        score: readScore(c),
+        topicKey: String(it.topic_key || it.topicKey || "").trim().toLowerCase(),
+      };
+    })
+    .sort((a, b) => b.score - a.score);
+  const topScore = scoredEntries[0]?.score ?? 0;
+  const topTopicKey = scoredEntries[0]?.topicKey || "";
+  const rivalEntry = topTopicKey
+    ? scoredEntries.slice(1).find(e => !e.topicKey || e.topicKey !== topTopicKey)
+    : scoredEntries[1];
+  const secondScore = rivalEntry?.score ?? 0;
   const margin = topScore > 0 ? Math.max(0, (topScore - secondScore) / topScore) : 0;
 
   const normTokens = Array.from(

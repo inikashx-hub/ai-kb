@@ -1,111 +1,201 @@
-# Subject Pack: distilled-all (Part 3/15 · Oldest-First)
+# Subject Pack: distilled-all (Part 3/13 · Oldest-First)
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-ch02-banking-financial-awareness-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share | Q1: Regulatory Norms, Thresholds, Limits & Capital… | Q2: Digital Payments, FinTech, UPI & Cyber Security… | Q3: Banking Structure, Mergers, HQs, Ownership &… | Q4: Capital Markets, SEBI, Mutual Funds, Bonds &… | Q5: Financial Acronyms, Terminology, Legal Acts &… | Q6: Insurance, Pension, Small Savings & Social Security… | Q7: Meta-References & Quiz Placeholders (~6% | ~40 Qs) | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: Negative / Exclusion Framing ("NOT / Cannot / Not… | Q2: Middle-Letter Acronym Traps: | Q3: Regulator & Institution Misattribution (RBI vs. SEBI… | Q4: Threshold & Entity-Type Cross-Contamination: | Q5: High-Yield Revision Checklist -->
+## FILE: `distilled/kb/document-bf3fcd-ch12-books-authors-obituaries-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Recent Book Authorship — Non-Award… | Q2: Obituaries & Personality Milestones (21 Qs | 28.4%) | Q3: Static GK & Evergreen Classic Books (13 Qs | 17.6%) | Q4: Autobiographies & Memoirs (9 Qs | 12.2%) | Q5: Literary Awards — Booker & International Booker… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Repeat Author, Different Book" Trap: | Q2: Booker vs. International Booker & Shortlist Trap: | Q3: Obituary "Exact Attribute" Trap: | Q4: Subject / Launcher vs. Author Trap: | Q5: The "Verbatim Static Repeat" Pattern: | Q5: High-Yield Revision Checklist -->
 
-# Pattern Analysis: 2. Banking & Financial Awareness (document)
+# Pattern Analysis: 12. Books, Authors & Obituaries (document)
 
 ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
-Chapter 2 contains **642 entries** spanning **2019 to 2026** (including ~40 exam-overview/quiz-reference placeholders such as Q56, Q125, Q144, Q289, Q312–313, Q316–318, Q322–329, Q384, Q426–435, Q487, Q506, Q534, Q544–545, Q581, Q583, Q612, leaving ~600 substantive questions).
+This chapter comprises **74 questions** across eight exam cycles (2019–2026), making it a consistent, medium-yield General Awareness staple. However, its volume and internal composition have shifted noticeably over time:
 
-| Year | Qs Count (Q# Range) | Dominant Thematic Focus & Shift |
-| :--- | :--- | :--- |
-| **2019** | **158 Qs** (Q485–Q642) | **PSB Mergers & Insurance Boom:** Heavy testing of PSB amalgamations (Q491, Q496, Q503, Q507, Q525, Q594, Q605), insurance concepts/acronyms from LIC ADO/AAO/NIACL AO (Q501–524, Q585–586, Q595), NPA resolution/Project Sashakt (Q541–542), and early SFB/Payments Bank norms (Q493, Q526, Q530–531). |
-| **2020** | **65 Qs** (Q420–Q484) | **Digital Transition & Bank Consolidation:** Digital banking launches (Q423, Q451, Q453, Q457, Q459, Q472 Positive Pay), SBI/OBC/Allahabad mergers (Q464, Q473, Q475), and static ownership/HQs (Q455–456, Q469, Q474). |
-| **2021** | **108 Qs** (Q312–Q419) | **COVID-19 Relief & Fintech Apps:** Pandemic loan/moratorium rules (Q354, Q381, Q390), NARCL/Bad Bank inception (Q341, Q364), bank app launches (Q346–350, Q379, Q388, Q400 e-RUPI, Q415 UPI AutoPay), and NUE/SFB/PB capital caps (Q353, Q359, Q361, Q366). |
-| **2022** | **67 Qs** (Q245–Q311) | **Cross-Border Rupee Trade & SEBI Reforms:** Special Vostro Accounts (Q277), cross-border UPI (Q287), Social Stock Exchange & REIT/InvIT/IPO rules (Q275–276, Q279, Q281), NARCL (Q248, Q296), and e-BG/Green/Wildlife bonds (Q264, Q271, Q301). |
-| **2023** | **95 Qs** (Q150–Q244) | **NBFC Scale-Based Regulation & Legal Acts:** NBFC layers & NOF norms (Q199, Q214, Q216), Digital Lending/Tokenisation/DPI (Q169–170, Q193–194, Q209), FinInfluencers/SSE (Q196, Q226), and statutory Acts (Q234–238, Q242 PMLA). |
-| **2024** | **73 Qs** (Q77–Q149) | **Global UPI, HFCs & D-SIIs:** Project Nexus & Peru UPI (Q98, Q117), HFC liquidity/deposit ceilings (Q82, Q96), D-SIIs (Q78, Q137), UPI123Pay/UPI Lite/TReDS/DRT limits (Q86, Q108, Q122, Q147), and Slice–NESFB merger/SFB-to-Universal Bank (Q87, Q119). |
-| **2025** | **54 Qs** (Q23–Q76) | **AI Fraud Tools, UPI Globalisation & Social Security:** MuleHunter.AI (Q71), UPI in Namibia/Singapore PayNow (Q42–43, Q61, Q66), NPS Vatsalya & EPFO Rs 5L limit (Q25, Q45), ATM fee Rs 23 (Q68), TReDS 5 platforms (Q47), and SEBI *Dharohar* (Q64). |
-| **2026** | **22 Qs** (Q1–Q22) | **AI Banking, Cyber Scams & Core Static Revival:** Digital Arrest Scam (Q3), Slice SFB AI phygital branch (Q17), Pension Sahayak (Q18), BHIM 20 languages & 11 UPI countries (Q12, Q20), alongside classic static banking (Q1 CBI–RRB, Q6 CKYCR, Q11 RTGS UTR, Q13 Basel III LCR, Q15–16, Q21–22). |
+| Year | Total Qs | Share (%) | Books (Current + Static + Autobio + Awards) | Obituaries & Milestones | Key Trend |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **2019** | 29 | 39.2% | 18 | 11 | Peak volume driven by insurance/regulatory exams (RBI Grade B, LIC, NIACL, ESIC, FCI, EPFO) and heavy obituary coverage. |
+| **2020** | 6 | 8.1% | 3 | 3 | Balanced 50:50 split between recent books and obituaries. |
+| **2021** | 11 | 14.9% | 10 | 1 | Sharp pivot toward Static GK bestsellers, autobiographies, and Indian authors; obituaries dropped to a single question (Q33). |
+| **2022** | 12 | 16.2% | 11 | 1 | High concentration of RBI/economic literature, autobiographies, and Booker Prize tracking; only one obituary (Q19). |
+| **2023** | 6 | 8.1% | 3 | 3 | Rebound in obituaries/personalities (Q11, Q14, Q16) alongside Indian classics (Q13, Q15). |
+| **2024** | 3 | 4.1% | 1 | 2 | Compact presence: one major non-fiction launch (Q9), one corporate founder obituary (Q10), and one sports retirement (Q8). |
+| **2025** | 5 | 6.8% | 5 | 0 | Zero obituaries; **60% of 2025 questions** focused on Booker/International Booker Prizes (Q3, Q5, Q7). |
+| **2026** | 2 | 2.7% | 2 | 0 | Early-cycle sample: 1 International Booker Static GK (Q1) and 1 global self-help Static GK (Q2). |
+| **Total** | **74** | **100%** | **53 (71.6%)** | **21 (28.4%)** | **Clear structural shift from broad obituaries (2019) to Booker Prizes & high-profile books (2021–2026).** |
 
-**Key Macro Shift:** Between 2019 and 2026, examiner focus shifted from **PSB mergers and basic banking/insurance definitions** (2019–2020) toward **RBI/SEBI regulatory micro-thresholds, NBFC/HFC tiers, cross-border UPI, and AI-driven banking/fraud prevention** (2023–2026), while retaining a steady ~30–35% core of static banking structure and statutory limits.
+**Strategic Takeaway:** Between 2019 and 2020, Obituaries accounted for ~37–50% of the chapter. From 2021 onward, Obituaries fell sharply, while **Booker/International Booker Prizes**, **RBI/economic non-fiction**, and **evergreen Static GK books** took center stage.
 
 ---
 
-## 2. Question-Setting Archetypes & Exact Share
+## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
 
-1. **Regulatory Norms, Thresholds, Limits & Capital Ratios (~26% | ~165 Qs)**
-   - Tests exact numerical caps, minimum net-owned funds (NOF), CAR/LCR, age/tenure rules, and fee/penalty revisions.
-   - *Cited Examples:* Q10 (12-digit UAN), Q11 (22-char RTGS UTR), Q25 (EPFO Rs 5L), Q45 (NPS Vatsalya no max limit), Q46 (MSE guarantee Rs 10cr), Q68 (ATM fee Rs 23), Q76 (LAB Rs 5cr), Q80 (MSME Rs 1cr/5cr), Q86 (UPI123Pay Rs 10k / UPI Lite Rs 5k), Q91 & Q216 (NBFC NOF Rs 10cr), Q93 (UCB CAR 9%), Q108 & Q147 (DRT Rs 20L), Q118 & Q130 (inoperative account 24 months/2 yrs), Q193–194 (NFC Rs 5,000 / UPI ATM Rs 10,000), Q242 (PMLA 10%), Q359 (SFB CAR 15%), Q366 & Q530 (Payments Bank Rs 1L), Q493 & Q526 (SFB capital Rs 200cr / Rs 100cr).
+Every question in the 74-question bank maps cleanly into five distinct examiner archetypes:
 
-2. **Digital Payments, FinTech, UPI & Cyber Security (~16% | ~103 Qs)**
-   - Covers NPCI rails, international UPI tie-ups, digital banking apps, tokenisation, AI tools, and cyber-fraud terms.
-   - *Cited Examples:* Q3 (Digital Arrest Scam), Q12 (BHIM 20 languages), Q17 (Slice SFB AI branch), Q18 (Pension Sahayak), Q20, Q42, Q61, Q66, Q98 & Q117 (UPI global expansion: 11 countries, PayNow, Namibia, Project Nexus, Peru), Q35 (AePS/NPCI), Q43 & Q231 (PhonePe/GPay share), Q71 (MuleHunter.AI), Q102 & Q169 (Tokenisation), Q142 (Hello UPI), Q178 (NPCI products), Q201 (Vishing), Q271 (e-BG), Q400 (e-RUPI), Q415 (UPI AutoPay), Q472 (Positive Pay).
+### 1. Recent Book Authorship — Non-Award, Non-Autobiography (25 Qs | 33.8%)
+Tests newly launched or contemporary non-fiction, banking/economic commentary, celebrity books, and current affairs titles.
+* **Banking, Economics & Governance:** Q12 (Meghnad Desai), Q22 (C. Rangarajan), Q34 (Urjit Patel), Q41 (Tamal Bandyopadhyay), Q43 (Ruchir Sharma), Q48 (Subramanian Swamy), Q50 (Narendra Jadhav), Q51 (book on M. Venkaiah Naidu), Q65 (M. Venkaiah Naidu), Q66 (Raghuram Rajan).
+* **Global & Public Figures:** Q18 & Q70 (Bill Gates), Q24 (Dalai Lama & Desmond Tutu), Q56 (Dalai Lama).
+* **Indian Literary, Historical & Celebrity Releases:** Q4 (Anupam Kher), Q9 (William Dalrymple), Q25 (Jhumpa Lahiri), Q30 (Shobhaa De), Q35 & Q36 (Ruskin Bond), Q45 (Karan Johar), Q58 (Arupjyoti Saikia), Q59 (Jayant Kaikini), Q71 (Sudha Murty), Q73 (Devika Sethi).
 
-3. **Banking Structure, Mergers, HQs, Ownership & Shareholding (~15% | ~96 Qs)**
-   - Tests institutional counts, RRB sponsorship, domestic/international HQs, D-SIIs, and stakeholdings.
-   - *Cited Examples:* Q1, Q48, Q213 & Q560 (RRB sponsorship & 50:15:35 split), Q7, Q21–22, Q40, Q455, Q474 & Q587–588 (HQs), Q49 (SIDBI 20.85% GoI), Q78 & Q137 (D-SIIs), Q87 (Slice–NESFB merger), Q126 (43 RRBs, 12 PSBs, 2 LABs, 12 SFBs), Q221 & Q249 (SBI stake in Yes Bank), Q309, Q464, Q491, Q503, Q507, Q594 & Q605 (PSB mergers), Q310 & Q469 (Jio Payments Bank 30% SBI / 70% RIL).
+### 2. Obituaries & Personality Milestones (21 Qs | 28.4%)
+Tests the profession, brand, country, or historic achievement of recently deceased personalities (19 Qs) and major career/record milestones (2 Qs).
+* **Arts, Cinema & Literature Obituaries (7 Qs):** Q33 (Soumitra Chatterjee – Actor), Q40 (Vidya Sinha – Actress), Q42 (T. N. Krishnan – Violinist), Q47 (Veeru Devgan – Stuntman), Q49 (Shyam Ramsay – Filmmaker), Q55 (Girish Karnad – Actor/Filmmaker/Playwright), Q57 (Stan Lee – Marvel Comics), Q61 (Dinyar Contractor – Comedian/Actor). *(Note: Q57 brings total Arts/Entertainment/Comics to 8 Qs: Q33, Q40, Q42, Q47, Q49, Q55, Q57, Q61).*
+* **Politics, Judiciary & Public Life Obituaries (5 Qs):** Q14 (Mikhail Gorbachev – Russian Leader), Q19 (Ramesh Chandra Lahoti – 35th CJI), Q44 (H. R. Bhardwaj – Law Minister), Q54 (Mohan Ranade – Goa freedom fighter), Q63 (Robert Mugabe – Former President of Zimbabwe).
+* **Business, Economics, Law & Science Obituaries (6 Qs):** Q10 (Subhash Dandekar – Camlin founder), Q16 (Yoginder Kumar Alagh – Economist), Q68 (H. L. Trivedi – Nephrologist), Q69 (Alexei Leonov – Russia/Spacewalk), Q72 (N. R. Madhava Menon – Modern legal education), Q74 (Basant Kumar Birla – Businessman).
+* **Retirements & Historic Personality Milestones (2 Qs):** Q8 (Shikhar Dhawan – Fastest Test century on debut, retirement), Q11 (Valeri Polyakov – 437-day spaceflight record).
 
-4. **Capital Markets, SEBI, Mutual Funds, Bonds & Bad-Loan Resolution (~14% | ~90 Qs)**
-   - Covers stock exchanges, SGBs, ETFs, Masala/Green/Electoral bonds, IPO/QIP norms, and ARCs/NARCL.
-   - *Cited Examples:* Q26 (ICEX exit), Q30 (UTI 1963), Q33, Q305, Q358, Q448 & Q637 (SGB), Q58 (CDSL/BSE), Q60 (ELSS 3 yrs), Q131, Q135 & Q219 (Green/AT1/Infra bonds), Q151 & Q320 (Electoral bonds), Q196, Q275 & Q590 (Social Stock Exchange), Q203, Q217, Q248, Q296 & Q364 (NARCL/Bad Bank), Q223 (First ETF 2002), Q279 & Q281 (SEBI NSE Prime/IPO), Q553 (Convertible debentures), Q613 & Q639 (Kerala Masala Bond), Q621 (Perpetual bond).
+### 3. Static GK & Evergreen Classic Books (13 Qs | 17.6%)
+Tests famous older books, Indian classics, and global self-help/fiction bestsellers without requiring recent release dates.
+* **Indian Literature & Classics:** Q13 (*A Suitable Boy* – Vikram Seth), Q15 (*The Ministry of Utmost Happiness* – Arundhati Roy), Q38 & Q62 (*The Argumentative Indian* – Amartya Sen), Q46 (*Amar Sonar Bangla* – Rabindranath Tagore), Q53 (*India 2020* – A.P.J. Abdul Kalam), Q60 (*Planned Economy of India* – M. Visvesvaraya).
+* **Global Fiction, Non-Fiction & Self-Help:** Q2 (*The Secret Gratitude Book* – Rhonda Byrne), Q20 (*Business Sutra* – Devdutt Pattanaik), Q21 (*The Emperor of All Maladies* – Siddhartha Mukherjee), Q23 (*The Da Vinci Code* – Dan Brown), Q32 (*The Alchemist* – Paulo Coelho), Q37 (*Who Will Cry When You Die* – Robin Sharma).
 
-5. **Financial Acronyms, Terminology, Legal Acts & Committees (~13% | ~84 Qs)**
-   - Focuses on single-letter expansions, risk/market terms, statutory Acts, and RBI expert panels.
-   - *Cited Examples:* Q9 (DRDA), Q14, Q179 & Q264 (ESG), Q28 (NHIS), Q74 (IDPMS), Q77 (NBSL), Q124 (CVV), Q177 (PACS), Q211 (ETF), Q234–238 (BR/Contract/NI/Housing Acts), Q253 & Q477 (FEMA 1999), Q284 (PJ Nayak Committee), Q288 (CCPS), Q295 (ICCW), Q306 (PRAN), Q383 (Janakiraman Committee), Q411–413 (NOHFC, QIP, GRIHA), Q445 (DLT), Q476 (CERSAI/SARFAESI), Q488, Q494 & Q627 (SFIO), Q555 & Q578 (Material alteration), Q616, Q624 & Q630 (Operational/Systematic/Interest rate risk).
+### 4. Autobiographies & Memoirs (9 Qs | 12.2%)
+A dedicated sub-niche spanning both current releases and iconic static memoirs.
+* **Political & Historical:** Q6 (*A Nation in Making* – Surendranath Banerjee), Q26 (*By Many a Happy Accident* – Mohammad Hamid Ansari), Q29 (*The Struggle Is My Life* – Nelson Mandela), Q39 & Q52 (*Dreams from My Father* – Barack Obama).
+* **Sports & Cinema:** Q17 (*Wrist Assured* – G.R. Vishwanath & R. Kaushik), Q28 (*All In* – Billie Jean King), Q64 & Q67 (*Lessons Life Taught Me Unknowingly* – Anupam Kher).
 
-6. **Insurance, Pension, Small Savings & Social Security (~10% | ~64 Qs)**
-   - Covers IRDAI norms, life/health insurance products, EPFO, NPS, PPF, SCSS, and government schemes.
-   - *Cited Examples:* Q18 (Pension Sahayak), Q23 & Q72 (GMS), Q27 (NPS 2009), Q45 (NPS Vatsalya), Q50 & Q57 (Small Savings/SCSS 3 yrs), Q51 (LIC Saral Jeevan Bima Rs 5L), Q111 & Q254 (Health insurance max age 65), Q113, Q302 & Q368 (PPF rules), Q158 (Insurance for Everyone 2047), Q180 (RPLI), Q363 (PMJJBY), Q461 (APY/PFRDA), Q501–524 (LIC ADO insurance principles/products).
-
-7. **Meta-References & Quiz Placeholders (~6% | ~40 Qs)**
-   - Compilation markers and course/quiz pointers (e.g., Q56, Q125, Q144, Q289, Q312–344 placeholders, Q384, Q426–435, Q487, Q506, Q534, Q544–545, Q581, Q583, Q612).
+### 5. Literary Awards — Booker & International Booker Focus (6 Qs | 8.1%)
+Small in total share, but **disproportionately dominant in 2025–2026** (4 of the 7 latest questions).
+* **International Booker Prize:** Q1 (First Indian winner), Q3 (2025 winner – *Heart Lamp*), Q7 (2025 shortlist – *... Perfection*).
+* **Booker Prize:** Q5 (2024 winner – *The Safekeep* by Yael van der Wouden), Q27 (2021 winner – *The Promise* by Damon Galgut).
+* **Other Major Literary Award:** Q31 (*Trust Exercise* – Susan Choi).
 
 ---
 
 ## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-| Dimension | PO Mains (SBI PO / IBPS PO) | Clerk Mains (SBI Clerk / IBPS Clerk) | RRB (PO / Scale 1 / Clerk Mains) |
-| :--- | :--- | :--- | :--- |
-| **Core Testing Style** | Policy mechanics, regulatory ratios, multi-statement/exclusion traps, and statutory Acts. | High-volume factual recall, exact numerical limits, recent product launches, and acronyms. | Rural/agri-banking, SHGs, NABARD, basic static definitions, and straightforward abbreviations. |
-| **Representative Questions** | **IBPS PO Mains 2026:** Q1 (CBI no RRB), Q2 (TDS), Q6 (CKYCR/CERSAI).<br>**SBI PO Mains 2026:** Q11 (RTGS UTR), Q13 (Basel III LCR), Q15 (Mitsui), Q21–22 (IIB/BNP Paribas HQs).<br>**IBPS PO Mains 2024:** Q91–96 (NBFC NOF, F&O limit, UCB CAR, DRI Rs 15k, HFC 1.5x NOF), Q98 (Project Nexus), Q108 (DRT Rs 20L).<br>**SBI PO Mains 2023:** Q234–238 (Legal Acts), Q240 (FRB capital), Q242 (PMLA 10%), Q244 (DICGC 46.3%). | **SBI Clerk Mains 2025:** Q43 (PhonePe), Q45 (NPS Vatsalya), Q47 (TReDS 5 platforms), Q49 (SIDBI 20.85%), Q51 (Saral Jeevan Bima Rs 5L), Q57 (SCSS 3 yrs), Q60 (ELSS 3 yrs), Q66 (Namibia UPI).<br>**IBPS Clerk Mains 2025:** Q23 (GMS 1–3 yrs), Q25 (EPFO Rs 5L), Q30 (UTI 1963), Q32 (SCORES/SEBI).<br>**SBI Clerk Mains 2024:** Q126 (Banking counts), Q129 (E-way bill Rs 50k), Q134 (Greenwashing), Q148 (Fino PB). | **RRB Clerk Mains 2026:** Q7 (Indian Bank HQ), Q8 (SHG min members), Q9 (DRDA 'A'), Q10 (12-digit UAN).<br>**RRB Clerk Mains 2024:** Q112 (SHG fund sources), Q113 (PPF), Q114 (NABARD e-KCC), Q115 (DEA Fund no time limit).<br>**RRB Scale 1 Mains 2024:** Q117 (Peru UPI), Q118 (Inoperative 24 months), Q119 (SFB to Universal Bank), Q122 (TReDS–GST), Q124 (CVV).<br>**RRB Scale 1 2023:** Q177 (PACS), Q178 (NPCI), Q180 (RPLI). |
-| **Difficulty Differentiator** | Combines **current circulars with static law** (e.g., Q234 property doc release under BR Act; Q275–281 SEBI SSE/REIT/IPO rules). | Tests **granular numbers & recent news** (e.g., Q44 IFCI Rs 500cr; Q68 ATM fee Rs 23; Q81 SEBI 15% interest). | Tests **applied rural/retail basics** with fewer multi-layered traps (e.g., Q362–374 KCC, PPF, cross cheque, demat). |
+The examiner calibrates book difficulty, economic relevance, and question depth sharply by exam tier:
+
+| Exam Tier | Question Pool (Cited Q#s) | Distinctive Examiner Pattern |
+| :--- | :--- | :--- |
+| **PO Mains & Officer Grade** *(SBI PO, IBPS PO, RBI Grade B, LIC AAO, NIACL AO, IDBI AM)* | Q2, Q4, Q7, Q9, Q11, Q12, Q16, Q22, Q23, Q27, Q28, Q30, Q31, Q58, Q59, Q60, Q61, Q65, Q66–Q71 | **Depth & Economic Tilt:** Tests **Booker shortlists** (Q7), **RBI/economic works** (Q12, Q22, Q60, Q66), **economist obituaries** (Q16), and **international/niche literature** (Q9, Q28, Q31, Q58). Includes subtle Static-Current hybrids like Valeri Polyakov (Q11). |
+| **Clerk Mains & Assistant** *(SBI Clerk, IBPS Clerk, RBI Assistant, ESIC UDC)* | Q3, Q5, Q6, Q8, Q14, Q15, Q17–Q21, Q24–Q26, Q29, Q38, Q40–Q45, Q51–Q53, Q57, Q72–Q74 | **High-Visibility Winners & Classics:** Tests **direct Booker/International Booker winners** (Q3, Q5), **famous Indian/global classics** (Q6, Q15, Q20, Q21, Q29, Q38, Q53), and **high-profile obituaries/retirements** (Q8, Q14, Q40, Q44, Q57, Q74). |
+| **RRB** *(RRB Clerk Mains & RRB PO Mains)* | Q1, Q4, Q10, Q32, Q33, Q34, Q35, Q36, Q37 | **India-Centric & Bestseller Focus:** Strongly favors **Indian authors** (Q4 Anupam Kher; Q34 Urjit Patel; Q35 & Q36 Ruskin Bond), **Indian firsts/brands** (Q1 first Indian International Booker winner; Q10 Camlin founder; Q33 Soumitra Chatterjee), and **blockbuster self-help/fiction** (Q32 *The Alchemist*; Q37 Robin Sharma). |
 
 ---
 
 ## 4. Recurring Examiner Traps & Elimination Rules
 
-1. **Negative / Exclusion Framing ("NOT / Cannot / Not Applicable"):**
-   - Examiners frequently invert factual lists into exclusion MCQs.
-   - *Cited Cases:* Q1 (PSB *not* sponsoring RRB: CBI), Q29 (*not* in Financial Inclusion: Make in India), Q34 (*not* eligible for KCC: Payment Bank), Q70 (*not* PSL), Q98 (*not* a founding member of Project Nexus: UAE), Q122 (TReDS *not* applicable to: GST), Q139 (*not* regulated by SEBI: CCIL), Q143 (Mudra loan *cannot* be extended by), Q170 (*not* in DPI ecosystem: e-Kuber), Q195 (*not* an AIFI: ECGC), Q222 (*doesn't* have share in UTI AMC: Canara Bank), Q274 (*can't* open Savings Account), Q396 (*not* GoI-owned), Q401 (*not* a PSB: IndusInd), Q443 (*not* a Foreign Bank: IDFC First).
-   - *Elimination Rule:* When 3 options belong to the standard statutory/RBI list (e.g., AIFIs = NABARD, SIDBI, NHB, EXIM, NaBFID), eliminate them immediately to isolate the outlier (ECGC).
-
-2. **Middle-Letter Acronym Traps:**
-   - Instead of asking the full expansion, questions isolate a single ambiguous letter.
-   - *Cited Cases:* Q9 (`A` in DRDA = Agency), Q14 & Q264 (`G`/`S` in ESG), Q28 (`H` in NHIS), Q74 (`P` in IDPMS = Processing), Q77 (`B` in NBSL = BHIM), Q211 (`E` in ETF = Exchange), Q247 (`A` in NIRYAT = Analysis), Q259 (`U` in USSD), Q411 (`O` in NOHFC = Operative), Q413 (`H` in GRIHA = Habitat), Q423 (`M` in MANI = Mobile), Q424 (`M` in MDR = Merchant), Q478 (`C` in CFT = Combating), Q494 & Q627 (`S`/`F` in SFIO), Q502 (`L` in ULIP = Linked), Q546 (`I` in CIC = Investment), Q552 (`A` in TPA = Administrator).
-   - *Elimination Rule:* Verify the **domain** first (trade, payment, housing, fraud) before locking the word—e.g., *IDPMS* is trade-data *Processing*, not *Payment*.
-
-3. **Regulator & Institution Misattribution (RBI vs. SEBI vs. NPCI vs. PFRDA):**
-   - Options deliberately swap RBI and NPCI, or RBI and SEBI.
-   - *Cited Cases:* Q400 traps candidates by stating e-RUPI was developed by **RBI** (wrong—it was **NPCI**); Q139 tests **CCIL** (regulated by RBI, not SEBI); Q35/Q497/Q562 anchor AePS, BHIM, and UPI to **NPCI**; Q32/Q64 anchor SCORES and *Dharohar* to **SEBI**; Q461 anchors APY to **PFRDA**.
-   - *Elimination Rule:* Separate **market/investor platforms** (SEBI) and **retail payment rails** (NPCI) from **monetary/clearing oversight** (RBI).
-
-4. **Threshold & Entity-Type Cross-Contamination:**
-   - Examiners mix up capital/deposit/tenure limits across similar entities:
-     - **SFB vs. LAB vs. PB:** LAB paid-up capital = Rs 5cr (Q76); SFB = Rs 100cr / Rs 200cr on-tap (Q493, Q526); PB deposit cap = Rs 1L (Q366, Q530).
-     - **DRT vs. Ombudsman:** Both share **Rs 20 lakh** (DRT minimum filing Q108/Q147; Insurance Ombudsman relief cap Q516).
-     - **Account & Scheme Tenures:** Inoperative account = **24 months / 2 years** (Q118, Q130); SCSS extension = **3 years** (Q57); ELSS lock-in = **3 years** (Q60); PPF partial withdrawal = **6 years** (Q302).
+1. **The "Repeat Author, Different Book" Trap:**
+   * Examiners repeatedly target prolific authors across different cycles—and even within the **same exam**. Ruskin Bond was asked twice in IBPS RRB PO Mains 2021 (Q35 *A Song of India*, Q36 *How to Be a Writer*). Anupam Kher appears three times (Q64, Q67 in 2019; Q4 in 2025). Bill Gates (Q70, Q18) and Dalai Lama (Q56, Q24) also appear twice for different books.
+   * **Elimination Rule:** Never stop revising an author after learning one recent title; map *all* recent releases by frequent flyers (Ruskin Bond, Anupam Kher, Bill Gates, Dalai Lama).
+2. **Booker vs. International Booker & Shortlist Trap:**
+   * Examiners test both the **Booker Prize** (Q5, Q27) and the **International Booker Prize** (Q1, Q3, Q7)—and in SBI PO Mains (Q7), they dipped into the **6-book shortlist** (*Perfection*) rather than the winner.
+   * **Elimination Rule:** Distinguish clearly between original-English Booker winners and translated International Booker winners, and memorize the full International Booker/Booker shortlist for PO Mains.
+3. **Obituary "Exact Attribute" Trap:**
+   * Obituary questions rarely stop at name recognition. They test **specific profession** (Q16 Economist, Q42 Violinist, Q47 Stuntman, Q68 Nephrologist), **brand association** (Q10 Camlin, Q57 Marvel Comics), **office/rank** (Q19 35th CJI, Q44 Law Minister), or **country/pioneering tag** (Q63 Zimbabwe, Q69 Russia/spacewalk, Q72 Father of modern legal education).
+   * **Elimination Rule:** When logging an obituary, record a 3-part tag: `Name + Specific Field/Office + Unique Claim to Fame/Brand`.
+4. **Subject / Launcher vs. Author Trap:**
+   * In Q51 (*Listening, Learning and Leading*), Amit Shah *released* the book, and it was *based on* M. Venkaiah Naidu; in Q65 (*Moving On, Moving Forward*), Venkaiah Naidu was the *author*.
+   * **Elimination Rule:** Read carefully for *"authored by"*, *"based on"*, *"released by"*, and *"along with"* (co-authors like G.R. Vishwanath & R. Kaushik in Q17, or Dalai Lama & Desmond Tutu in Q24).
+5. **The "Verbatim Static Repeat" Pattern:**
+   * Exact books reappear years later across different exams: *Dreams from My Father* (Q52 in 2019, Q39 in 2021) and *The Argumentative Indian* (Q62 in 2019, Q38 in 2021). Static GK classics are recycled directly.
 
 ---
 
 ## 5. High-Yield Revision Checklist
 
-- **RBI, NPCI & Payment Rail Caps:**
-  - RTGS UTR length (22 chars, Q11), ATM interchange/customer fee beyond free limit (Rs 23, Q68), UPI123Pay (Rs 10,000) & UPI Lite (Rs 5,000, Q86), NFC/UPI ATM limits (Rs 5,000 / Rs 10,000, Q193–194), Nepal remittance cap (Rs 50,000, Q241, Q332), TReDS platforms (5 platforms, Q47; not for GST, Q122), and BHIM languages/global UPI countries (20 languages / 11 countries, Q12, Q20, Q42, Q61, Q66, Q117).
-- **Banking Structure, Ownership & Mergers:**
-  - Current counts (12 PSBs, 43 RRBs, 12 SFBs, 2 LABs, 6 PBs—Q126, Q225), RRB ownership (50:15:35, Q456, Q560) & CBI sponsoring zero RRBs (Q1), Slice–NESFB merger (Q87) & SFB-to-Universal Bank eligibility (Q119), D-SIIs (LIC, GIC Re, New India Assurance—Q78, Q137), and SIDBI/Jio PB/Yes Bank stakes (Q49, Q221, Q310, Q469).
-- **NBFC, HFC, UCB & Capital Norms:**
-  - NBFC minimum NOF (Rs 10cr, Q91, Q216), UCB CAR (9%, Q93) & 4 tiers (Q160), HFC liquid assets (14%, Q82) & deposit ceiling (1.5x NOF, Q96), SFB CAR (15%, Q359), and AIFIs list (NABARD, SIDBI, NHB, EXIM, NaBFID—not ECGC, Q195).
-- **SEBI, Capital Markets, Bonds & Resolution:**
-  - SGB rules & Digital discount (Q33, Q305, Q358, Q448, Q637), Social Stock Exchange (Q196, Q275, Q590), NARCL/Bad Bank & Canara Bank sponsorship (Q203, Q217, Q248, Q296), DRT Rs 20L limit (Q108, Q147), and CKYCR/CERSAI under SARFAESI (Q6, Q476).
-- **Social Security, Insurance, Small Savings & Cyber Security:**
-  - EPFO 12-digit UAN & Rs 5L auto-settlement (Q10, Q25), NPS 2009 & NPS Vatsalya (Q27, Q45), SCSS/ELSS 3-yr rules (Q57, Q60), LIC Saral Jeevan Bima Rs 5L (Q51), DEA Fund no claim limit (Q115), and AI/Cyber tools: Digital Arrest Scam (Q3), MuleHunter.AI (Q71), Pension Sahayak (Q18), Vishing (Q201).
-- **Core Statutory Acts & Committees:**
-  - Basel III LCR (Q13), FEMA 1999 (Q253, Q477), PMLA 10% beneficial owner (Q242), BR Act 1949 (Q234, Q566), NI Act Section 13 & 3 grace days (Q436, Q568), and PJ Nayak / Janakiraman / T M Bhasin (ABBF) committees (Q284, Q383, Q387).
+* [ ] **Booker & International Booker Tracker (Top Priority for 2025–2026):**
+  * Current year + previous year winners, authors, translators, nationalities, and **complete 6-book shortlists** (for PO Mains).
+  * Indian milestones (e.g., first Indian International Booker winner, Q1).
+* [ ] **RBI Governors, Economists & Banking Journalists:**
+  * Every book by current/former RBI Governors and Deputy Governors (e.g., C. Rangarajan, Urjit Patel, Raghuram Rajan) and noted economists/banking writers (Amartya Sen, Meghnad Desai, Tamal Bandyopadhyay, Ruchir Sharma).
+* [ ] **Prolific Repeat Authors (Multi-Book Mapping):**
+  * Ruskin Bond, Anupam Kher, Bill Gates, Dalai Lama, Sudha Murty, Devdutt Pattanaik, Shobhaa De, Arundhati Roy, Vikram Seth, Jhumpa Lahiri.
+* [ ] **Autobiographies & Memoirs (Current + Iconic Static):**
+  * Sports personalities (Q8-style milestones, Q17, Q28), constitutional/political figures (Q6, Q26, Q29, Q39/Q52), and veteran actors (Q4, Q64/Q67).
+* [ ] **Obituaries (Last 6–8 Months Before Exam):**
+  * Focus on **Economists, Judiciary (CJIs/Legal Pioneers), Corporate Founders, Classical Musicians/Actors, and Global Political/Space Pioneers**—always noting exact profession, brand, or country.
+* [ ] **Evergreen Static GK Bestsellers:**
+  * Freedom struggle/early Indian economic classics (*A Nation in Making*, *Planned Economy of India*, *India 2020*, *Amar Sonar Bangla*) and global bestsellers (*The Alchemist*, *The Da Vinci Code*, *The Secret* series, *Who Will Cry When You Die*).
 
 ---
-- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-05 | **Engine:** `gemini-4-hydrogen:medium`
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
+
+
+---
+## FILE: `distilled/Fixing GitHub Actions Workflow Errors.md`
+<!-- Q-MAP: Q1: `.github/workflows/build-pdfs.yml | Q2: `render.py` (Tokenization, Merge, >1 MB Delete &… | Q3: `Code.gs` & Deploy Order -->
+
+# Fixing GitHub Actions Workflow Errors (Distilled)
+
+> **Source:** `chats/Fixing GitHub Actions Workflow Errors.md` | **Updated:** 2026-11-28 | **Engine:** `gemini-4-hydrogen`
+
+---
+
+## TL;DR
+Fixes a GitHub Actions + Google Apps Script (GAS) AI Studio PDF pipeline—resolving Ubuntu 26.04 WeasyPrint deprecations, PEP 668 errors, GAS lock starvation, and MathJax v3 SVG rendering—and upgrades it to incremental turn-only rendering (`Option A`). By hashing turn prefixes and merging deltas via `pypdf`, follow-up renders cut GitHub Actions minutes by **75%–90%+** and Git history bloat by **~98%**.
+
+---
+
+## Key Concepts, Rules & Formulas
+
+* **Platform Quotas & Limits:**
+  * **GitHub Actions (Free, Private):** **2,000 min/month**, **500 MB** artifacts, **20** concurrent jobs, **4 vCPUs / 16 GB RAM / 14 GB SSD**, **1,000 req/hr** (`GITHUB_TOKEN`). `GET /contents/{path}` fails (`403 too_large`) **> 1 MB** (`PUT` allows 100 MB).
+  * **GAS (Consumer):** **6 min/exec** (220s time guard), **90 min/day** triggers, **20,000 URL Fetch/day**, **50 MB** `UrlFetchApp`/`DriveApp` cap (~**20–35 MB** practical `doPost` JSON/base64 V8 ceiling).
+* **Ubuntu 26.04 & PEP 668:** `libgdk-pixbuf2.0-0` is removed. Install `libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola` + `fc-cache -f`, and pass `--break-system-packages` to `pip` in CI.
+* **GAS Auth & Lock Optimization:** Deploy as **Execute as: Me**, **Who has access: Anyone** via `/exec` (never `/dev`). Use `CacheService` (300s TTL) for scan exclusivity; restrict `LockService` (`waitLock(10000)`) to atomic `PropertiesService` writes.
+* **LaTeX & MathJax v3:** Pin `mathjax-full@3` with `SVG({ fontCache: 'none' })`. Keep `height: auto` off inline math SVGs to preserve `ex` alignment. Stash code blocks and math (`$$...$$`, `\(...\)`, `$...$`) into `\uE000M{i}\uE001` tokens *before* text regexes or CommonMark parsing.
+* **Incremental Turn Hashing (`Option A`):** GAS stores `tc` (turn count) and `th` (SHA-256 of `turns[0..tc-1]`):
+  * `prefixHash === th` & `fullTc === tc` → rename/timestamp update only (**0 GH min**).
+  * `prefixHash === th` & `fullTc > tc` & PDF **< 15 MB** → `mode: 'append'` (renders `turns.slice(tc)`, fetches old PDF, merges with `pypdf`; **~0.7 min** vs. 2.5–9+ min).
+  * Existing PDF **>= 15 MB** → `mode: 'new_part'` (keeps `Part 1`, writes `Part 2.pdf`).
+  * `prefixHash !== th` or missing PDF → `mode: 'full'`.
+
+---
+
+## Final Working Code / Config / Decisions ONLY
+
+### 1. `.github/workflows/build-pdfs.yml`
+```yaml
+name: Build AI Studio PDFs
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ai-studio-pdf-renderer
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola
+          fc-cache -f
+      - run: python3 -m pip install --break-system-packages -q weasyprint markdown-it-py pygments beautifulsoup4 requests pypdf
+      - run: npm install --no-save --prefix /tmp/mj mathjax-full@3
+      - env:
+          GAS_WEBHOOK_URL: ${{ secrets.GAS_WEBHOOK_URL }}
+          GAS_SECRET: ${{ secrets.GAS_SECRET }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: python3 render.py
+```
+
+### 2. `render.py` (Tokenization, Merge, >1 MB Delete & Retry)
+* **MathJax Node bridge:** `TeX({ packages: AllPackages })` + `SVG({ fontCache: 'none' })`; log `proc.returncode`/`proc.stderr` on failure (`timeout=120`).
+* **Tokenize safely:** Stash fenced/inline code first, then `$$...$$`, `\( ... \)`, and `$...$` (`(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)`), then restore code before Markdown parsing.
+* **Incremental merge & >1 MB deletion:** Fetch `existingPdfId` via `doPost` (`action: 'get_pdf'`), stitch with `PdfWriter().append(old)` + `append(delta)`, and use `"Cont. · Page " counter(page) " of " counter(pages)` footers. Resolve large job SHAs locally before `DELETE`:
+```python
+p = subprocess.run(['git', 'rev-parse', f'HEAD:{rel_path}'], text=True, capture_output=True, timeout=10)
+sha = p.stdout.strip() if p.returncode == 0 else None
+```
+* **Webhook retries (`timeout=180`):** Retry up to 4× with `attempt * 15`s backoff on `lock timeout` / `timed out`; wrap `resp.json()` in `try/except`.
+
+### 3. `Code.gs` & Deploy Order
+* **`cleanTextArtifacts_`:** Stash code/math tokens, apply `text.replace(/([.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')`, then restore.
+* **`doPost` guards:** Verify `expectedTc === prev.tc` on `append` to reject stale deltas; skip trashing `prev.p` when `payload.mode === 'new_part'`.
+* **Deploy order:** Commit workflow + `render.py` → update `Code.gs` → **Deploy → Manage deployments → Edit → New version** → run `requeueAllPastChats()` once.
+
+---
+
+## Gotchas & Pitfalls
+* **Path & YAML Casing:** Path must be exact lowercase `.github/workflows/build-pdfs.yml` with `workflow_dispatch:` indented 2 spaces; `.github/build-pdfs.yml` or `.GitHub/` causes `422` trigger errors.
+* **Workflow Re-runs (`↻`):** Re-running an old run executes its original commit SHA; trigger a **new** `workflow_dispatch` after committing fixes.
+* **Unpinned `mathjax-full`:** Installing v4 breaks `/js/` requires (moved to `cjs/`/`mjs/`), silently producing gray `.math-fallback` boxes.
+* **Regex & Currency:** Using `\s+\*` instead of `[ \t]+\*` collapses newlines (`:\n* item` → `:* item`). Omitting `(?!\d)` or space lookarounds breaks `$50`–`$100` currency text.
+* **>1 MB Jobs & Part 1 Deletion:** Without `git rev-parse`, >1 MB `jobs/*.json` fail deletion and re-render forever. Unconditionally trashing `prev.p` in `doPost` deletes `Part 1` on `new_part` rollover.

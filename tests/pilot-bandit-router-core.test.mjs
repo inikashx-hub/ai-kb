@@ -71,6 +71,25 @@ test('pilot-bandit-router: computeQuotaPressureSnapshot merges quotaSummary and 
   assert.ok(tightToday.pressure >= 0.9);
   assert.deepEqual(tightToday.exhaustedModels, ['gemini-4-hydrogen']);
   assert.equal(tightToday.rpm429Counts['gemini-4-hydrogen'], 4);
+
+  const nonTextHeavy = computeQuotaPressureSnapshot({
+    quotaToday: {
+      counts: {
+        'gemini-4-hydrogen': 3,
+        'gemini-3.6-flash': 2,
+        'gemini-embedding-2': 415,
+        'gemini-3.8-flash-tts': 2,
+        'gemini-3.5-flash-lite': 300,
+      },
+      exhausted: {},
+      key_count: 6,
+      rpm_429s: {},
+    },
+  });
+  assert.equal(nonTextHeavy.isTight, false);
+  assert.equal(nonTextHeavy.isCritical, false);
+  assert.equal(nonTextHeavy.tier, 'nominal');
+  assert.ok(nonTextHeavy.todayPressure < 0.1);
 });
 
 test('pilot-bandit-router: extractRoutingContextVector integrates QBAT D_1(q)/sigma(q) hardness and lexical fallback', () => {

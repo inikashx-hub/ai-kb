@@ -389,9 +389,13 @@ def write_hot_core_bundles(hot_core_items: list[dict]) -> list[str]:
 
     urls: list[str] = []
     total = len(chunks)
+    if total > 2:
+        print(f"WARN: hot-core split into {total} parts (>2) — run distill.py / prune mastered mistakes to keep Turn 1 lean.")
     for idx, blocks in enumerate(chunks, start=1):
         fname = "hot-core.md" if idx == 1 else f"hot-core-p{idx}.md"
         header = f"# Tier 1: Core Knowledge (Part {idx}/{total})\n" if total > 1 else "# Tier 1: Core Knowledge\n"
+        if total > 2 and idx == 1:
+            header += f"> WARN: hot-core spans {total} parts. Evict mastered mistakes in Weak Areas & Mistake Radar.md to keep Session N+1 lean.\n"
         (OUT_DIR / fname).write_text(header + "".join(blocks), encoding="utf-8")
         urls.append(f"{RAW_BASE}/_ai_bundles/{fname}")
     return urls
@@ -2075,24 +2079,38 @@ def build_sidx(
         if utf8_len(cand_txt) <= MAX_SIDX_BYTES:
             chosen_root_groups = candidate
 
+    omitted_count = len(prioritized_groups) - len(chosen_root_groups)
+    effective_hdr = list(extra_hdr)
+    if omitted_count > 0:
+        effective_hdr.append(
+            f"# OVERFLOW: {omitted_count} catalog group(s) live only in [SUBJECT_CATALOGS] shards below — fetch cat-*.md on demand."
+        )
+
     root_text = render_grouped_catalog_text(
         "Mini Search Catalog (<=28KB Direct Content Router)",
         chosen_root_groups,
-        extra_header=extra_hdr,
+        extra_header=effective_hdr,
         subject_catalog_lines=subj_cat_lines,
         skip_predeclared_groups=True,
     )
     if utf8_len(root_text) > MAX_SIDX_BYTES:
-        fallback_hdr = list(extra_hdr[:4])
-        if topic_router_lines:
-            fallback_hdr.extend(["", "[TOPIC_ROUTERS]"] + topic_router_lines[:24])
-        root_text = render_grouped_catalog_text(
-            "Mini Search Catalog (<=28KB Subject Router)",
-            [],
-            extra_header=fallback_hdr,
-            subject_catalog_lines=subj_cat_lines,
-            skip_predeclared_groups=True,
-        )
+        for router_cap in (24, 10, 0):
+            fallback_hdr = list(extra_hdr[:4])
+            if router_cap > 0 and topic_router_lines:
+                fallback_hdr.extend(["", "[TOPIC_ROUTERS]"] + topic_router_lines[:router_cap])
+            if omitted_count > 0:
+                fallback_hdr.append(
+                    f"# OVERFLOW: {omitted_count} catalog group(s) live only in [SUBJECT_CATALOGS] shards below — fetch cat-*.md on demand."
+                )
+            root_text = render_grouped_catalog_text(
+                "Mini Search Catalog (<=28KB Subject Router)",
+                [],
+                extra_header=fallback_hdr,
+                subject_catalog_lines=subj_cat_lines,
+                skip_predeclared_groups=True,
+            )
+            if utf8_len(root_text) <= MAX_SIDX_BYTES:
+                break
         if utf8_len(root_text) > MAX_SIDX_BYTES:
             root_text = truncate_lines_to_bytes(root_text, MAX_SIDX_BYTES)
 
@@ -3478,13 +3496,15 @@ def main() -> None:
                 t_slug = short_slug(t_slug, 36)
 
             exams_seen.add(exam)
-            sort_d = info["updated_date"] or recent_dates.get(path) or date.min
+            has_git_history = bool(recent_dates or git_created)
+            mtime_date = date.fromtimestamp(path.stat().st_mtime)
+            sort_d = info["updated_date"] or recent_dates.get(path) or (mtime_date if not has_git_history else date.min)
             cr_ts = git_created.get(path, path.stat().st_mtime)
 
             if (
                 not is_hot
                 and not is_topic_mastery
-                and (info["updated_date"] or path in recent_dates)
+                and (info["updated_date"] or path in recent_dates or not has_git_history)
                 and (sort_d == date.min or (TODAY - sort_d).days <= RECENT_DAYS)
                 and subj_slug not in EXCLUDED_HOT_SUBJECTS
             ):
