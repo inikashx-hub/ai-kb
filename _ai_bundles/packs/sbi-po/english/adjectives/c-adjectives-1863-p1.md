@@ -1,5 +1,8 @@
 # Subject Pack: c-adjectives-1863 (Part 1/1 · Oldest-First)
 
+## 🔗 Related
+- [english] adjectives · Part 8/8 (`0.73`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
+
 
 ---
 ## FILE: `chats/english/Adjectives.md`

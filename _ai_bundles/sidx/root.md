@@ -33,15 +33,15 @@
 - Pattern Analysis: 9. MoUs, Partnerships & Acquisitions (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p9.md
 
 [SUBJECT_CATALOGS]
-- Core Semantic (4 topic(s), 2.0KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-core-semantic.md
+- Core Semantic (4 topic(s), 2.2KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-core-semantic.md
 - Distilled (6 topic(s), 2.7KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-distilled.md
 - General Awareness (36 topic(s), 20.6KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-general-awareness.md
 - English (3 topic(s), 1.9KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-english.md
 - Miscellaneous (1 topic(s), 1.4KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-miscellaneous.md
 
 [URL_TABLE]
-U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/core-unclustered.md
-U2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/english-unclustered.md
+U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjective-vs-adverb-copular-verbs-ly-adjectives-compound-nominalized-adjectives-confused-adjective-pairs-elder-older-farther-further-later-latter.md
+U2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/core-unclustered.md
 U3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/general-awareness-unclustered.md
 U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p1.md
 U5: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p15.md
@@ -82,8 +82,8 @@ U39: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 U40: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p18.md
 
 [CATALOG]
-- U1 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • Num: 232, 268 • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
-- U2 | [core-semantic] Cluster: English · Unclustered (1 part(s), 2KB) | Sec: english • KW: english, unclustered, adjective, adverb, copular, verbs, adjectives, compound
+- U1 | [core-semantic] Cluster: Adjective Vs. Adverb (Copular Verbs &  Ly Adjectives) / Compound & Nominaliz (1 part(s), 3KB) | Sec: english • KW: adjective, adverb, copular, verbs, adjectives, compound, nominalized, confused
+- U2 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • Num: 226, 262 • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
 - U3 | [core-semantic] Cluster: General Awareness · Unclustered (1 part(s), 1KB) | Sec: general-awareness • Num: 224 • KW: general, awareness, unclustered, document, rbi, monetary, policy, 224
 - U4§banking-insur-5e31 | [distilled] Banking & Insurance General Awareness Compendium (Distilled) (1 part(s), 27KB) | Sec: Banking & Insurance General Awareness Compendium (Distilled); TL;DR; Key Concepts, Rules & Formulas • Num: 40%, 18%, 4%, 2%, 6% • Q: Monetary Policy & Liquidity Norms | Capital Requirements & Net…
 - U5 | [distilled] Examiner Pattern Index: document (18/18 Chapters Ready) (1 part(s), 3KB) | Sec: Examiner Pattern Index: document (18/18 Chapters Ready) • Num: 18/18, 224, 10, 11, 12 • KW: examiner, document, pattern, index, 18/18, chapters, ready, rbi

@@ -1,6 +1,72 @@
 {
-  "last_generated_date": "2026-12-26",
+  "last_generated_date": "2027-01-01",
   "tracks": [
+    {
+      "id": "interview-drill-2027-01-01",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO Interview & Group Exercise Initiation Audio Drill",
+      "date": "2027-01-01",
+      "topics": [
+        "Group Exercise Openers",
+        "O-B-Q Framework",
+        "P-R-E-P Framework",
+        "Central Bank Digital Currency & UPI Offline",
+        "PSU Bank Asset Quality & IBC"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2027-01-01.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2027-01-01.mp3",
+      "transcript": [
+        "Panelist: Welcome candidate. In an SBI PO group exercise or interview turn, starting strong sets the entire direction. Let us kick off Drill One. Imagine your group topic is: Should India fast track Central Bank Digital Currency for all retail transactions? Pause the audio now, take five seconds, and deliver your opening statement.",
+        "Coach: Excellent initiative. A model opener using the Point Reason Example Point framework goes like this. I strongly believe retail Central Bank Digital Currency should be rolled out in phased stages rather than rushed universally. Rushing full adoption risks operational friction given existing rural digital literacy gaps, whereas a phased rollout protects public trust while modernizing cross border settlements.",
+        "Panelist: Good structure. Now let us pivot to current affairs. If I ask you in your interview turn, how will the integration of UPI Lite and offline digital payments impact financial inclusion in semi-urban India? How do you structure a crisp two sentence response?",
+        "Coach: Here is a sharp PREP answer. Offline UPI integration directly expands financial inclusion by allowing instant transactions in zero connectivity regions without micro transaction failure rates. For instance, small vendors in remote markets can now accept micro payments reliably, driving formal credit creation through verifiable digital transaction trails.",
+        "Panelist: Let us test your Observation Benefit Question framework with Drill Two. Your group exercise topic is: Are PSU banks ready to compete with nimble fintech firms in SME lending? Pause the audio right now and practice your opening line.",
+        "Coach: Here is how you nail the OBQ opening. While fintechs lead in customer onboarding speed, public sector banks hold an unmatched advantage in low cost deposit bases and deep branch networks. Leveraging joint co lending models allows banks to combine their capital strength with fintech agility, so how can we best align regulatory frameworks to foster this synergy?",
+        "Panelist: That OBQ structure effectively shifts the group from debate to constructive discussion. What about our second banking talking point on asset quality and PSU bank recovery mechanisms under the Insolvency and Bankruptcy Code?",
+        "Coach: You can summarize that cleanly. Robust recovery through the Insolvency and Bankruptcy Code alongside strict provisioning has dragged PSU bank net non performing assets down to multi year lows. Consequently, balance sheets are now primed to fund national infrastructure growth, moving banks from asset cleanup to aggressive credit expansion.",
+        "Panelist: That demonstrates strong domain grasp and strategic clarity. To summarize today's communication drill, what key tactical takeaways should SBI PO aspirants remember before stepping into the interview panel?",
+        "Coach: Always lead with clear structural frameworks like PREP for technical queries and OBQ for group exercises. Keep your delivery composed, anchor your points with crisp banking facts, and practice taking that deliberate one second pause before you speak."
+      ],
+      "size_kb": 1070.1,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2027-01-01.mp3"
+    },
+    {
+      "id": "daily-briefing-2027-01-01",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Daily Strategy: Copular Verbs, Quantifiers, and Syllogism Traps",
+      "date": "2027-01-01",
+      "topics": [
+        "English Copular Verbs",
+        "Quantifiers and Adjectives",
+        "Reasoning Syllogism Exclusivity"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2027-01-01.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2027-01-01.mp3",
+      "transcript": [
+        "Host: Welcome back to the SBI PO 2027 daily prep breakdown! We are two hundred twenty-six days away from Prelims in Phase One foundation. Today we are unpacking key modifier traps, quantifier rules, and syllogism exclusivity. Mentor, what stood out in Drill One?",
+        "Mentor: In Drill One, the sentence reads that the CFO appeared remarkably calmly. The trap is assuming an extra suffix is required after a verb. But appeared is a copular linking verb describing the subject, so it demands the predicative adjective calm, not the adverb calmly.",
+        "Host: That auto adverb reflex trips up so many candidates under pressure! How do we replace that habit with a five-second optimal mental trigger?",
+        "Mentor: Whenever you see sensory or state verbs like appear, seem, or feel, immediately pause for a copular check. Ask if the word describes the state of the noun. If it does, lock in the plain adjective without an L Y ending.",
+        "Host: That is crystal clear. Moving to Drill Two on quantifiers, how do we choose between fewer, less, and further in bank questions?",
+        "Mentor: Borrowers are countable, so we use fewer borrowers. Capital is uncountable, so we need less capital. For branch expansion, we mean abstract addition, so we select further rather than farther, which is reserved for physical distance.",
+        "Host: Awesome precision! What about our Reasoning syllogism drill featuring that tricky exclusive statement, Only Cash is Offline? How does that simplify conclusion evaluation?",
+        "Mentor: That exclusive statement means all Offline is strictly inside Cash and cannot touch anything else. Therefore, conclusion two, stating No Offline is UPI, is completely true by definition.",
+        "Host: That exclusivity rule instantly eliminates ambiguity without drawing messy Venn diagrams! What is our core focus as we execute today's Phase One study session?",
+        "Mentor: Always prioritize syntactic function over surface appearance, clear your daily spaced revision drills, and practice these five-second triggers consistently. You have plenty of time to master this!"
+      ],
+      "size_kb": 732.6,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2027-01-01.mp3"
+    },
     {
       "id": "interview-drill-2026-12-26",
       "kind": "interview",
@@ -670,5 +736,5 @@
       "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-10.mp3"
     }
   ],
-  "updated_at": "2026-12-26T04:40:50Z"
+  "updated_at": "2027-01-01T13:24:06Z"
 }

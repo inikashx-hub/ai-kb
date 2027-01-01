@@ -1,5 +1,8 @@
 # Subject Pack: mastery-sbi-po-english-adjectives (Part 1/1 · Oldest-First)
 
+## 🔗 Related
+- [english] Adjectives · Concepts (`0.73`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/c-adjectives-1863-p1.md
+
 
 ---
 ## FILE: `core/topic-mastery/sbi-po/english/adjectives.md`
@@ -122,4 +125,4 @@
 - **[S1·Full] Rule:** Latinate -ior adjectives (senior, junior, superior, inferior, prior, anterior, posterior) and 'preferable' take 'to' instead of 'than' and never take
 ---
 - **Sessions Consolidated:** 1 (`S1:Adjectives`)
-- **Updated:** 2026-12-26 | **Engine:** `gemini-4-hydrogen:high+0rpd-tail`
+- **Updated:** 2027-01-01 | **Engine:** `gemini-4-hydrogen:high+0rpd-tail`

@@ -1,54 +1,54 @@
 {
-  "date": "2026-12-26",
+  "date": "2027-01-01",
   "model": "gemini-4-hydrogen:high",
   "items": [
     {
-      "id": "1",
-      "category": "Banking & RBI Policy",
-      "title": "SDF vs. Reverse Repo in Liquidity Management",
-      "framework": "Definition -> Collateral Contrast -> Policy Corridor Purpose",
-      "prompt": "Why did the RBI introduce the Standing Deposit Facility (SDF) in 2022 when it already had the Fixed Rate Reverse Repo to absorb excess liquidity?",
-      "sample_opener": "Sir/Ma'am, the key limitation of Reverse Repo was that the RBI had to pledge government securities as collateral to absorb liquidity. SDF solved this collateral constraint by allowing uncollateralized absorption at the floor of the LAF corridor, giving the RBI flexible headroom to drain excess liquidity."
+      "id": "sbi-po-2027-q1",
+      "category": "HR & Motivation",
+      "title": "Why SBI PO and Why Start Early",
+      "framework": "Institutional Scale + Role Accountability + Structured Readiness",
+      "prompt": "You are preparing over seven months ahead of the 2027 Prelims. Why specifically target SBI PO over private sector roles or other regulatory bodies, and how do you use a long runway without losing intensity?",
+      "sample_opener": "Sir, SBI offers unmatched scale across retail, corporate, and rural credit, and starting early lets me build deep conceptual mastery for Mains while cultivating the banking awareness expected of an officer."
     },
     {
-      "id": "2",
-      "category": "Priority Sector & Financial Inclusion",
-      "title": "SMF (10%) vs. Weaker Sections (12%) Sub-Targets",
-      "framework": "Target Distinction -> Ground Reality -> Branch Execution",
-      "prompt": "How do you explain the difference between the 10% Small and Marginal Farmers target and the 12% Weaker Sections target under PSL, and why does RBI ring-fence both?",
-      "sample_opener": "Sir/Ma'am, while the 10% SMF sub-target sits inside the 18% Agriculture mandate to protect land-constrained farmers from being crowded out by large agribusinesses, the 12% Weaker Sections norm cuts across sectors to ensure credit reaches SC/ST borrowers, SHGs, and artisans."
+      "id": "sbi-po-2027-q2",
+      "category": "Banking Fundamentals",
+      "title": "CASA Ratio Pressure on Net Interest Margin",
+      "framework": "Definition + Cost of Funds + Strategic Response",
+      "prompt": "In a competitive deposit environment where depositors shift toward higher-yielding term deposits or mutual funds, how does a falling CASA ratio affect a bank's Net Interest Margin, and what can a branch do about it?",
+      "sample_opener": "Ma'am, CASA deposits are low-cost funds, so a drop in CASA raises the bank's overall cost of funds and compresses NIM unless offset by higher-yielding quality advances or stronger fee-based cross-selling."
     },
     {
-      "id": "3",
-      "category": "Personal Motivation & Preparation Strategy",
-      "title": "Sustaining a Long-Run 2027 SBI PO Roadmap",
-      "framework": "Why Banking/SBI -> Structured Habit -> Measurable Outcome",
-      "prompt": "Your target exam is in late 2027. How do you keep yourself sharp and avoid burnout over an eight-month preparation cycle?",
-      "sample_opener": "Sir/Ma'am, I treat preparation like credit risk management—building foundation depth early while running daily timed diagnostics on my mistake traps. Tracking error patterns rather than blindly chasing mock counts keeps both accuracy and motivation steady."
+      "id": "sbi-po-2027-q3",
+      "category": "Situational Judgment",
+      "title": "Irate Customer Reporting Unauthorized Digital Debit",
+      "framework": "De-escalation + Immediate Card/Channel Freeze + RBI Liability Timeline",
+      "prompt": "As an Assistant Manager at a busy branch, a senior citizen rushes to your desk shouting that Rs. 45,000 was debited via UPI without consent. What are your exact first three actions in the next five minutes?",
+      "sample_opener": "First, I would move the customer to a calm seating area, immediately block their digital channels and debit card to prevent further loss, and log a formal dispute ticket while explaining RBI's zero-liability reporting window."
     },
     {
-      "id": "4",
-      "category": "Group Exercise (GE) — Prioritization",
-      "title": "Digital Inclusion vs. Brick-and-Mortar Branch Expansion",
-      "framework": "Acknowledge Trade-off -> Segment Needs -> Hybrid Recommendation",
-      "prompt": "If SBI has a fixed expansion budget for semi-urban belts, should it prioritize mobile-first banking (YONO) or open full-service physical branches?",
-      "sample_opener": "I believe it isn't an either-or choice, but a phased sequencing problem: deploy digital kiosks and Business Correspondents for high-frequency transactions first, while anchoring trust and complex MSME credit underwriting through lean physical touchpoints."
+      "id": "sbi-po-2027-q4",
+      "category": "Group Exercise",
+      "title": "Prioritizing Branch Improvement Budget",
+      "framework": "Impact vs Effort + Customer Retention + Compliance First",
+      "prompt": "In a Group Exercise, your rural-semi-urban branch has budget for only two of four upgrades: kiosk banking terminals, dedicated MSME relationship desk, queue management display, or staff cybersecurity training. Rank your top two and defend the trade-off.",
+      "sample_opener": "I would prioritize staff cybersecurity training first to safeguard trust and compliance, followed by kiosk terminals to decongest routine teller queues and free officers for high-value credit appraisal."
     },
     {
-      "id": "5",
-      "category": "Situational Judgment (Branch Operations)",
-      "title": "Handling an Angry Customer Over a KYC Freeze",
-      "framework": "De-escalate -> Explain Policy Empathetically -> Actionable Resolution",
-      "prompt": "A senior citizen storms into your branch because their pension account was frozen due to pending Re-KYC, and they blame the bank for harassment. How do you handle the first 60 seconds?",
-      "sample_opener": "Sir/Ma'am, my first step would be to invite them to sit down away from the queue, listen without interrupting, and validate their urgency. I would then explain that Re-KYC is an RBI safeguard against fraud and immediately assist them in completing the verification on the spot."
+      "id": "sbi-po-2027-q5",
+      "category": "Digital & Financial Inclusion",
+      "title": "Bridging Digital Adoption Without Excluding Elderly Customers",
+      "framework": "Assisted Digital Model + Fraud Literacy + Branch Touchpoint Balance",
+      "prompt": "Banks are pushing YONO and digital self-service to cut operating costs, yet many semi-urban and elderly customers resist app-based banking. How should an SBI PO balance branch efficiency with empathetic service?",
+      "sample_opener": "Digital adoption should be assisted rather than forced; dedicating floor coordinators for live app demos alongside safe-banking education builds confidence without alienating senior customers."
     },
     {
-      "id": "6",
-      "category": "Conversation Initiation & Ethics",
-      "title": "Balancing Loan Growth Targets with Asset Quality",
-      "framework": "Commercial Mandate -> Due Diligence Guardrail -> Long-Term Value",
-      "prompt": "As a newly posted Probationary Officer under pressure to meet quarterly retail and MSME loan targets, how would you resist cutting corners on credit appraisal?",
-      "sample_opener": "Sir/Ma'am, an aggressive sanction today becomes a stressed asset tomorrow, which hurts both the branch's profitability and the borrower. I would meet targets by expanding quality sourcing—like pre-vetted salaried tie-ups and verified cash-flow MSMEs—rather than relaxing due diligence."
+      "id": "sbi-po-2027-q6",
+      "category": "Credit & Risk Management",
+      "title": "Appraising a Cash-Flow Strong MSME With Thin Collateral",
+      "framework": "Cash-Flow Lending + GST/Account Aggregator Verification + Guarantee Schemes",
+      "prompt": "A local manufacturing MSME owner has strong GST turnover and clean repayment history but lacks hard real-estate collateral for a working capital enhancement. Would you reject the proposal or structure it differently?",
+      "sample_opener": "I would not reject solely on thin collateral; instead, I would verify cash flows using GST returns and bank statements, assess working capital cycle hygiene, and explore CGTMSE coverage to mitigate credit risk."
     }
   ]
 }
