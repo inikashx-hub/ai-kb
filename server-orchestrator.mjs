@@ -6,13 +6,18 @@
  */
 
 import {
+  DEFAULT_COOLDOWN_BASE_MS,
+  DEFAULT_COOLDOWN_MAX_MS,
   DEFAULT_MAX_CONCURRENT_RUNS,
+  DEFAULT_MAX_COOLDOWN_RETRIES,
   DEFAULT_MAX_RUN_STEPS,
   DEFAULT_RUN_SLICE_ROUNDS,
   RUN_EVENT_TYPES,
   clampMaxRunSteps,
   clampSliceRounds,
   isTerminalRunState,
+  planJobCooldownRetry,
+  readJobCooldownMeta,
 } from './web/lib/run-state-core.mjs';
 import {
   buildApprovalNotificationPayload,
@@ -50,7 +55,7 @@ import { resolveSchedulerConfig } from './web/lib/deploy-core.mjs';
 import { logSwallowed } from './lib/error-log.mjs';
 
 export function createOrchestrationService({
-  defaultPrimaryModel = 'gemini-2.5-flash',
+  defaultPrimaryModel = 'gemini-helium',
   getServerJobStore,
   getServerRunStore,
   getLocalEdge,
@@ -75,11 +80,69 @@ export function createOrchestrationService({
   getCredentialBroker = () => null,
   getEgressProxy = () => null,
   getServerSandbox = () => null,
+  getServerAiClient = null,
 } = {}) {
   const activeExecutionJobs = new Set();
   const bootedAtMs = Date.now();
   let lastReaperStats = null;
   let reaperTimer = null;
+  let cooldownWakeTimer = null;
+  let cooldownWakeTargetMs = 0;
+
+  const clearCooldownWakeTimer = () => {
+    if (cooldownWakeTimer) {
+      clearTimeout(cooldownWakeTimer);
+      cooldownWakeTimer = null;
+      cooldownWakeTargetMs = 0;
+    }
+  };
+
+  const scheduleCooldownWake = targetMs => {
+    const cleanTarget = Math.floor(Number(targetMs) || 0);
+    if (!cleanTarget) return;
+    if (cooldownWakeTimer && cooldownWakeTargetMs > 0 && cooldownWakeTargetMs <= cleanTarget) {
+      return;
+    }
+    clearCooldownWakeTimer();
+    cooldownWakeTargetMs = cleanTarget;
+    const delayMs = Math.max(250, Math.min(600_000, cleanTarget - Date.now() + 75));
+    cooldownWakeTimer = setTimeout(() => {
+      cooldownWakeTimer = null;
+      cooldownWakeTargetMs = 0;
+      void drainQueuedRuns().catch(() => {});
+    }, delayMs);
+    cooldownWakeTimer.unref?.();
+  };
+
+  const getCooldownEnvConfig = () => ({
+    maxRetries: Math.max(
+      0,
+      Math.min(12, Number(process.env.AIKB_BG_COOLDOWN_MAX_RETRIES ?? DEFAULT_MAX_COOLDOWN_RETRIES))
+    ),
+    baseMs: Math.max(
+      1_000,
+      Math.min(120_000, Number(process.env.AIKB_BG_COOLDOWN_BASE_MS || DEFAULT_COOLDOWN_BASE_MS) || DEFAULT_COOLDOWN_BASE_MS)
+    ),
+    maxMs: Math.max(
+      5_000,
+      Math.min(600_000, Number(process.env.AIKB_BG_COOLDOWN_MAX_MS || DEFAULT_COOLDOWN_MAX_MS) || DEFAULT_COOLDOWN_MAX_MS)
+    ),
+  });
+
+  const cancelRemoteInteractionBestEffort = async (interactionId, wsId) => {
+    const cleanId = String(interactionId || '').trim();
+    if (!cleanId || typeof getServerAiClient !== 'function') return;
+    try {
+      const { keys } = await resolveEffectiveGeminiKeysForWorkspace(wsId);
+      if (!Array.isArray(keys) || !keys.length) return;
+      const client = await getServerAiClient({ slotIndex: 0, apiKey: keys[0] });
+      if (typeof client?.interactions?.cancel === 'function') {
+        await client.interactions.cancel(cleanId);
+      }
+    } catch (_err) {
+      logSwallowed('server-orchestrator:cancelRemoteInteraction', _err);
+    }
+  };
 
   const getMaxConcurrentRuns = () =>
     Math.max(1, Math.min(16, Number(process.env.AIKB_MAX_CONCURRENT_RUNS || DEFAULT_MAX_CONCURRENT_RUNS) || DEFAULT_MAX_CONCURRENT_RUNS));
@@ -308,7 +371,7 @@ export function createOrchestrationService({
     const edge = getLocalEdge();
     const currentJob = (await jobStore?.getJobAsync?.(jobId)) || jobStore?.getJob?.(jobId);
 
-    if (result?.pausedForApproval || result?.pausedForTakeover || currentJob?.status === 'cancelled') {
+    if (result?.pausedForApproval || result?.pausedForTakeover || result?.cancelled || currentJob?.status === 'cancelled') {
       return;
     }
 
@@ -320,6 +383,7 @@ export function createOrchestrationService({
           modelUsed: result?.meta?.model || doneJob?.modelUsed || '',
           fallbackFrom: result?.meta?.fallbackFrom || '',
           pendingToolAction: null,
+          queuedPayload: null,
         }).catch(() => {});
       }
       if (typeof onSettled === 'function') {
@@ -351,11 +415,64 @@ export function createOrchestrationService({
       });
     } else {
       const errMsg = formatGeminiError(result?.lastErr, 'Background task failed');
+      const existingRun = isValidAgentRunId(runId)
+        ? await (runStore?.getRunAsync ? runStore.getRunAsync(runId) : Promise.resolve(runStore?.getRun?.(runId))).catch(() => null)
+        : null;
+      const existingCd = readJobCooldownMeta(currentJob?.checkpoint) || readJobCooldownMeta(existingRun?.checkpoint);
+      const hasRetryablePayload = Boolean(existingRun?.queuedPayload || currentJob?.pausedLoopState || currentJob?.checkpoint?.interactionId);
+      const cdCfg = getCooldownEnvConfig();
+      const plan = hasRetryablePayload
+        ? planJobCooldownRetry({
+            err: result?.lastErr,
+            errMsg,
+            retryCount: existingCd?.retryCount || 0,
+            maxRetries: cdCfg.maxRetries,
+            baseMs: cdCfg.baseMs,
+            maxMs: cdCfg.maxMs,
+            cancelled: Boolean(result?.cancelled || currentJob?.status === 'cancelled'),
+          })
+        : { shouldRetry: false, nextRetryCount: 0, maxRetries: cdCfg.maxRetries, delayMs: 0, nextRetryAtMs: 0, nextRetryAt: '', reason: 'no_payload' };
+
+      if (plan.shouldRetry && typeof jobStore?.scheduleJobRetry === 'function') {
+        const scheduled = jobStore.scheduleJobRetry(jobId, {
+          retryCount: plan.nextRetryCount,
+          maxRetries: plan.maxRetries,
+          nextRetryAtMs: plan.nextRetryAtMs,
+          nextRetryAt: plan.nextRetryAt,
+          error: errMsg,
+        });
+        if (scheduled && isValidAgentRunId(runId)) {
+          await runStore?.updateRunStateAsync?.(runId, 'queued', {
+            checkpoint: scheduled.checkpoint,
+            pendingToolAction: null,
+            error: errMsg,
+          }).catch(() => {});
+        }
+        if (scheduled) {
+          scheduleCooldownWake(plan.nextRetryAtMs);
+          edge?.broadcastEvent?.({
+            type: 'job_cooldown',
+            jobId,
+            runId,
+            threadId,
+            workspaceId: wsId,
+            retryCount: plan.nextRetryCount,
+            maxRetries: plan.maxRetries,
+            nextRetryAtMs: plan.nextRetryAtMs,
+            nextRetryAt: plan.nextRetryAt,
+            error: errMsg,
+            job: scheduled.job,
+          });
+          return;
+        }
+      }
+
       const errJob = jobStore?.failJob?.(jobId, errMsg);
       if (isValidAgentRunId(runId)) {
         await runStore?.updateRunStateAsync?.(runId, 'failed', {
           error: errMsg,
           pendingToolAction: null,
+          queuedPayload: null,
         }).catch(() => {});
       }
       if (typeof onSettled === 'function') {
@@ -430,7 +547,60 @@ export function createOrchestrationService({
       const registerController = ctrl => { activeAttemptController = ctrl; };
 
       let result;
-      if (isResuming && pausedState) {
+      if (isResuming && pausedState?.interactionId) {
+        const resumeId = String(pausedState.interactionId).trim();
+        const resumeModel = 'gemini-helium';
+        const resumeThinking = pausedState.thinkingLevel || 'HIGH';
+        if (pausedState.kind === 'synthesize') {
+          result = await runServerSynthesizeCascade({
+            keys,
+            params: {
+              workspaceId: wsId,
+              promptText: 'Resume background interaction',
+              requestedPrimaryModel: resumeModel,
+              requestedLevel: resumeThinking,
+              roleFallbackModels: [],
+              enableTools: false,
+              filterEnabled: true,
+              initialSources: [],
+              systemInstruction: '',
+              isBackground: true,
+              pinPrimaryModel: true,
+              allowFallback: false,
+              resumeInteractionId: resumeId,
+            },
+            callbacks,
+            isAborted,
+            registerController,
+          });
+        } else {
+          result = await runServerChatCascade({
+            keys,
+            params: {
+              workspaceId: wsId,
+              actorUserId,
+              jobId,
+              runId,
+              threadId: String(pausedState.threadId || payload?.threadId || ''),
+              requestedPrimaryModel: resumeModel,
+              model: resumeModel,
+              requestedLevel: resumeThinking,
+              thinkingLevel: resumeThinking,
+              roleFallbackModels: [],
+              toolsEnabled: false,
+              isBackground: true,
+              pinPrimaryModel: true,
+              allowFallback: false,
+              resumeInteractionId: resumeId,
+              interactionId: resumeId,
+              contents: [{ role: 'user', parts: [{ text: 'Resume background interaction' }] }],
+            },
+            callbacks,
+            isAborted,
+            registerController,
+          });
+        }
+      } else if (isResuming && pausedState) {
         result = await resumeServerChatAfterApproval({
           keys,
           pausedState: { ...pausedState, jobId, runId, workspaceId: wsId, actorUserId },
@@ -442,8 +612,17 @@ export function createOrchestrationService({
         });
       } else if (payload?.kind === 'synthesize') {
         const synthParams = parseSynthesizeRequestParams(
-          { ...(payload || {}), workspaceId: wsId, actorUserId },
-          { workspaceId: wsId, actorUserId }
+          {
+            ...(payload || {}),
+            primaryModel: 'gemini-helium',
+            fallbackModels: [],
+            pinPrimaryModel: true,
+            allowFallback: false,
+            workspaceId: wsId,
+            actorUserId,
+            isBackground: true,
+          },
+          { workspaceId: wsId, actorUserId, isBackground: true, pinPrimaryModel: true, allowFallback: false }
         );
         if (synthParams.error) {
           throw new Error(synthParams.error);
@@ -458,7 +637,18 @@ export function createOrchestrationService({
       } else {
         const activePack = await resolveActiveDomainPackAsync(payload?.domainPackId || '', wsId);
         const chatParams = parseChatRequestParams(
-          { ...(payload || {}), workspaceId: wsId, actorUserId, jobId, runId, isBackground: true },
+          {
+            ...(payload || {}),
+            primaryModel: 'gemini-helium',
+            fallbackModels: [],
+            pinPrimaryModel: true,
+            allowFallback: false,
+            workspaceId: wsId,
+            actorUserId,
+            jobId,
+            runId,
+            isBackground: true,
+          },
           {
             workspaceId: wsId,
             actorUserId,
@@ -469,6 +659,8 @@ export function createOrchestrationService({
             jobId,
             runId,
             isBackground: true,
+            pinPrimaryModel: true,
+            allowFallback: false,
             isAutonomous: Boolean(payload?.isAutonomous),
             routineId: payload?.routineId || '',
             progentPolicy: payload?.progentPolicy || null,
@@ -519,11 +711,19 @@ export function createOrchestrationService({
       ? runStore.selectNextRunnableAsync({ maxConcurrent })
       : runStore.selectNextRunnable({ maxConcurrent }));
     const selected = Array.isArray(next?.selected) ? next.selected : [];
+    if (next?.nextCooldownWakeAtMs) {
+      scheduleCooldownWake(next.nextCooldownWakeAtMs);
+    }
     let launched = 0;
 
     for (const run of selected) {
       if (!run?.runId || activeExecutionJobs.has(run.jobId)) continue;
       if (run.status !== 'queued' && run.status !== 'paused_resumable') continue;
+      const runCd = readJobCooldownMeta(run.checkpoint);
+      if (runCd && runCd.nextRetryAtMs > Date.now()) {
+        scheduleCooldownWake(runCd.nextRetryAtMs);
+        continue;
+      }
       const claimed = runStore.claimRunAsync
         ? await runStore.claimRunAsync(run.runId, ['queued', 'paused_resumable'])
         : runStore.updateRunState(run.runId, 'running');
@@ -532,7 +732,7 @@ export function createOrchestrationService({
       const wsId = sanitizeTenantId(run.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
       const { keys } = await resolveEffectiveGeminiKeysForWorkspace(wsId);
       if (!keys.length) {
-        await runStore.updateRunStateAsync?.(run.runId, 'failed', { error: 'No Gemini API keys configured.' }).catch(() => {});
+        await runStore.updateRunStateAsync?.(run.runId, 'failed', { error: 'No Gemini API keys configured.', queuedPayload: null }).catch(() => {});
         jobStore.failJob?.(run.jobId, 'No Gemini API keys configured.');
         continue;
       }
@@ -581,13 +781,14 @@ export function createOrchestrationService({
       ? opts.keys
       : (await resolveEffectiveGeminiKeysForWorkspace(wsId)).keys;
 
+    const heliumDefaultModel = defaultPrimaryModel === 'gemini-helium' ? defaultPrimaryModel : 'gemini-helium';
     const job = jobStore.createJob({
       jobId: jobIdReq,
       workspaceId: wsId,
       actorUserId,
       kind,
       requestedThinkingLevel: payload.thinkingLevel || 'HIGH',
-      primaryModel: payload.primaryModel || payload.model || defaultPrimaryModel,
+      primaryModel: heliumDefaultModel,
       status: initialStatus,
     });
     const runId = `run-${job.jobId}`.slice(0, 64);
@@ -609,7 +810,7 @@ export function createOrchestrationService({
       allowedConnectors: payload.allowedConnectors || [],
       onViolation: payload.progentOnViolation || '',
     });
-    const payloadWithProgent = { ...payload, progentPolicy: initialProgent };
+    const payloadWithProgent = { ...payload, primaryModel: heliumDefaultModel, fallbackModels: [], progentPolicy: initialProgent };
 
     const run = runStore
       ? await (runStore.createRunAsync
@@ -621,12 +822,12 @@ export function createOrchestrationService({
               actorUserId,
               kind,
               sandboxMode: payload.sandboxMode || 'cloud_vm',
-              modelUsed: payload.primaryModel || payload.model || defaultPrimaryModel,
+              modelUsed: heliumDefaultModel,
               status: initialStatus,
               maxSteps: clampMaxRunSteps(payload.maxRounds ?? opts.maxRounds ?? DEFAULT_MAX_RUN_STEPS),
               sliceRounds: clampSliceRounds(payload.sliceRounds ?? opts.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS),
               progentPolicy: initialProgent,
-              queuedPayload: shouldQueue ? sanitizeCheckpointTokens(payloadWithProgent) : null,
+              queuedPayload: sanitizeCheckpointTokens(payloadWithProgent),
             })
           : runStore.createRun({
               runId,
@@ -637,7 +838,7 @@ export function createOrchestrationService({
               kind,
               status: initialStatus,
               progentPolicy: initialProgent,
-              queuedPayload: shouldQueue ? sanitizeCheckpointTokens(payloadWithProgent) : null,
+              queuedPayload: sanitizeCheckpointTokens(payloadWithProgent),
             }))
       : null;
 
@@ -853,6 +1054,7 @@ export function createOrchestrationService({
   };
 
   const stopReaper = () => {
+    clearCooldownWakeTimer();
     if (reaperTimer) {
       clearInterval(reaperTimer);
       reaperTimer = null;
@@ -866,7 +1068,7 @@ export function createOrchestrationService({
       if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
       const originCheck = verifyExpressSameOrigin(req);
       if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site job creation rejected.' });
-      const quotaCheck = await enforceTenantQuotaForRequest(tenant.workspaceId);
+      const quotaCheck = await enforceTenantQuotaForRequest(tenant.workspaceId, { allowQueue: true });
       if (!quotaCheck.allowed) {
         return res.status(quotaCheck.status).json({ error: quotaCheck.message, code: quotaCheck.code });
       }
@@ -925,10 +1127,12 @@ export function createOrchestrationService({
     app.get('/api/project/jobs/:jobId', async (req, res) => {
       const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
       if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const jobId = normalizeBackgroundJobId(req.params.jobId);
+      if (!jobId) return res.status(400).json({ error: 'Invalid jobId' });
       const jobStore = getServerJobStore();
       const job = await (jobStore.getJobAsync
-        ? jobStore.getJobAsync(req.params.jobId)
-        : jobStore.getJob(req.params.jobId));
+        ? jobStore.getJobAsync(jobId)
+        : jobStore.getJob(jobId));
       if (!job) return res.status(404).json({ error: 'Background job not found' });
       if (sanitizeTenantId(job.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
         return res.status(403).json({ error: 'Background job belongs to another workspace.' });
@@ -939,10 +1143,12 @@ export function createOrchestrationService({
     app.get('/api/project/jobs/:jobId/stream', async (req, res) => {
       const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
       if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const jobId = normalizeBackgroundJobId(req.params.jobId);
+      if (!jobId) return res.status(400).json({ error: 'Invalid jobId' });
       const jobStore = getServerJobStore();
       const initialJob = await (jobStore.getJobAsync
-        ? jobStore.getJobAsync(req.params.jobId)
-        : jobStore.getJob(req.params.jobId));
+        ? jobStore.getJobAsync(jobId)
+        : jobStore.getJob(jobId));
       if (!initialJob) return res.status(404).json({ error: 'Background job not found' });
       if (sanitizeTenantId(initialJob.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
         return res.status(403).json({ error: 'Background job belongs to another workspace.' });
@@ -951,11 +1157,17 @@ export function createOrchestrationService({
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
       res.flushHeaders?.();
-      res.write(`data: ${JSON.stringify({ type: 'job', job: initialJob })}\n\n`);
+      try {
+        res.write(`data: ${JSON.stringify({ type: 'job', job: initialJob })}\n\n`);
+      } catch (err) {
+        logSwallowed('server-orchestrator:job-stream-init', err);
+        return;
+      }
 
       let closed = false;
-      let prevSig = `${initialJob.status}:${initialJob.text.length}:${initialJob.toolCalls.length}:${initialJob.updatedAt}`;
+      let prevSig = `${initialJob.status}:${initialJob.retryCount || 0}:${initialJob.nextRetryAtMs || 0}:${initialJob.text.length}:${initialJob.toolCalls.length}:${initialJob.updatedAt}`;
       const isTerminalJob = st => st === 'done' || st === 'error' || st === 'cancelled';
       if (isTerminalJob(initialJob.status)) {
         res.end();
@@ -964,24 +1176,31 @@ export function createOrchestrationService({
 
       let pollInFlight = false;
       const pollTimer = setInterval(async () => {
-        if (closed || res.writableEnded || pollInFlight) return;
+        if (closed || res.writableEnded || res.destroyed || pollInFlight) return;
         pollInFlight = true;
         try {
           const latest = await (jobStore.getJobAsync
             ? jobStore.getJobAsync(req.params.jobId)
             : Promise.resolve(jobStore.getJob(req.params.jobId))).catch(() => null);
-          if (closed || res.writableEnded) return;
+          if (closed || res.writableEnded || res.destroyed) return;
           if (!latest) {
             clearInterval(pollTimer);
             if (!res.writableEnded) res.end();
             return;
           }
-          const sig = `${latest.status}:${latest.text.length}:${latest.toolCalls.length}:${latest.updatedAt}`;
-          if (sig !== prevSig) {
-            prevSig = sig;
-            res.write(`data: ${JSON.stringify({ type: 'job', job: latest })}\n\n`);
-          } else {
-            res.write(': keepalive\n\n');
+          const sig = `${latest.status}:${latest.retryCount || 0}:${latest.nextRetryAtMs || 0}:${latest.text.length}:${latest.toolCalls.length}:${latest.updatedAt}`;
+          try {
+            if (sig !== prevSig) {
+              prevSig = sig;
+              res.write(`data: ${JSON.stringify({ type: 'job', job: latest })}\n\n`);
+            } else {
+              res.write(': keepalive\n\n');
+            }
+          } catch (writeErr) {
+            logSwallowed('server-orchestrator:job-stream-write', writeErr);
+            closed = true;
+            clearInterval(pollTimer);
+            return;
           }
           if (isTerminalJob(latest.status)) {
             clearInterval(pollTimer);
@@ -1357,8 +1576,10 @@ export function createOrchestrationService({
       if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
       const originCheck = verifyExpressSameOrigin(req);
       if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site resume rejected.' });
+      const jobId = normalizeBackgroundJobId(req.params.jobId);
+      if (!jobId) return res.status(400).json({ error: 'Invalid jobId' });
       const jobStore = getServerJobStore();
-      const job = await (jobStore.getJobAsync ? jobStore.getJobAsync(req.params.jobId) : jobStore.getJob(req.params.jobId));
+      const job = await (jobStore.getJobAsync ? jobStore.getJobAsync(jobId) : jobStore.getJob(jobId));
       if (!job) return res.status(404).json({ error: 'Background job not found' });
       if (sanitizeTenantId(job.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
         return res.status(403).json({ error: 'Background job belongs to another workspace.' });
@@ -1366,7 +1587,7 @@ export function createOrchestrationService({
       const { keys } = await resolveEffectiveGeminiKeysForWorkspace(tenant.workspaceId);
       const pack = await resolveRequestDomainPackAsync(req, req.body || {}, tenant.workspaceId);
       const workspaceTokens = await resolveMergedWorkspaceTokens(req, pack, null, tenant.workspaceId);
-      const out = await launchResumedBackgroundJob(req.params.jobId, {
+      const out = await launchResumedBackgroundJob(jobId, {
         appendUserPrompt: String(req.body?.appendUserPrompt || req.body?.prompt || ''),
         workspaceTokens,
         keys,
@@ -1380,21 +1601,27 @@ export function createOrchestrationService({
       if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
       const originCheck = verifyExpressSameOrigin(req);
       if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site cancel rejected.' });
+      const jobId = normalizeBackgroundJobId(req.params.jobId);
+      if (!jobId) return res.status(400).json({ error: 'Invalid jobId' });
       const jobStore = getServerJobStore();
-      const existing = await (jobStore.getJobAsync ? jobStore.getJobAsync(req.params.jobId) : jobStore.getJob(req.params.jobId));
+      const existing = await (jobStore.getJobAsync ? jobStore.getJobAsync(jobId) : jobStore.getJob(jobId));
       if (!existing) return res.status(404).json({ error: 'Background job not found' });
       if (sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
         return res.status(403).json({ error: 'Background job belongs to another workspace.' });
       }
       const cancelled = await (jobStore.cancelJobAsync
-        ? jobStore.cancelJobAsync(req.params.jobId)
-        : jobStore.cancelJob(req.params.jobId));
+        ? jobStore.cancelJobAsync(jobId)
+        : jobStore.cancelJob(jobId));
+      const remoteInteractionId = existing.interactionId || existing.checkpoint?.interactionId || '';
+      if (remoteInteractionId) {
+        void cancelRemoteInteractionBestEffort(remoteInteractionId, tenant.workspaceId);
+      }
       const runStore = getServerRunStore();
-      const runId = `run-${req.params.jobId}`.slice(0, 64);
+      const runId = `run-${jobId}`.slice(0, 64);
       if (runStore && isValidAgentRunId(runId)) {
         await (runStore.cancelRunAsync ? runStore.cancelRunAsync(runId) : runStore.cancelRun(runId)).catch(() => {});
       }
-      getLocalEdge()?.broadcastEvent?.({ type: 'job_cancelled', jobId: req.params.jobId, workspaceId: tenant.workspaceId });
+      getLocalEdge()?.broadcastEvent?.({ type: 'job_cancelled', jobId, workspaceId: tenant.workspaceId });
       void drainQueuedRuns().catch(() => {});
       return res.json({ ok: true, ...(cancelled || {}) });
     });
@@ -1530,8 +1757,15 @@ export function createOrchestrationService({
         return res.status(403).json({ error: 'Run belongs to another workspace.' });
       }
       const cancelled = await (runStore.cancelRunAsync ? runStore.cancelRunAsync(runId) : runStore.cancelRun(runId));
+      const jobStore = getServerJobStore();
+      const linkedJob = existing.jobId
+        ? await (jobStore?.getJobAsync ? jobStore.getJobAsync(existing.jobId) : Promise.resolve(jobStore?.getJob?.(existing.jobId))).catch(() => null)
+        : null;
+      const remoteInteractionId = existing.checkpoint?.interactionId || linkedJob?.interactionId || linkedJob?.checkpoint?.interactionId || '';
+      if (remoteInteractionId) {
+        void cancelRemoteInteractionBestEffort(remoteInteractionId, tenant.workspaceId);
+      }
       if (existing.jobId) {
-        const jobStore = getServerJobStore();
         await (jobStore?.cancelJobAsync ? jobStore.cancelJobAsync(existing.jobId) : Promise.resolve(jobStore?.cancelJob?.(existing.jobId))).catch(() => {});
       }
       void drainQueuedRuns().catch(() => {});

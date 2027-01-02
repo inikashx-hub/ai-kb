@@ -75,6 +75,22 @@ export interface BuildTextModelAttemptSequenceOptions {
 export declare function buildTextModelAttemptSequence({ keys, workerOffset, preferredKeyIndex, primaryModel, fallbackModels, fallbackModel, skippedModels, cooldownPairs, disabledKeys, retrySingleKeyPrimary, }?: BuildTextModelAttemptSequenceOptions): CascadeAttemptStep[];
 export declare function findNextCascadeIndex(attempts: CascadeAttemptStep[], currentPos: number, err: unknown, failedKeyIndices?: Set<number> | number[] | null): number;
 /**
+ * Shared failure transition for server cascade callers:
+ * - Delegates cooldown bookkeeping to `tracker.recordFailure(...)` (preserving primary/fallback/404/403/429 semantics).
+ * - On the first model-wide overload (`503`/`504`/timeout) of the primary model, puts the primary model on
+ *   cooldown and jumps directly to the next fallback model instead of stalling on remaining keys of the same model.
+ * - Falls back to `findNextCascadeIndex` for key-specific errors (`429`/`401`/`403`), `404`, fallback models,
+ *   or when no alternate model remains.
+ */
+export declare function advanceCascadeOnFailure({ attempts, currentPos, err, tracker, requestDisabledKeys, primaryOverloadCooldownTtlMs, }: {
+    attempts: CascadeAttemptStep[];
+    currentPos: number;
+    err: unknown;
+    tracker: Pick<ReturnType<typeof createCooldownTracker>, 'recordFailure' | 'markFallbackOverloaded' | 'setPreferredKeyIndex'>;
+    requestDisabledKeys: Set<number>;
+    primaryOverloadCooldownTtlMs?: number;
+}): number;
+/**
  * Stateful cooldown tracker designed to persist via SQLite `runtime_kv_state`
  * across Cloudflare Durable Object alarms/wake-ups and Express restarts.
  */
@@ -131,7 +147,8 @@ export declare function createCooldownTracker({ initialState, persistFn, nowFn, 
 };
 export interface PlanProactiveCascadeOptions extends BuildTextModelAttemptSequenceOptions {
     routingMode?: 'auto' | 'deterministic' | 'adaptive';
-    latencyMode?: 'default' | 'interactive';
+    latencyMode?: 'default' | 'interactive' | 'background_quality';
+    pinPrimaryModel?: boolean;
     banditRouter?: ReturnType<typeof import('./cascade-routers.js').createPilotBanditRouter> | null;
     cscrRouter?: ReturnType<typeof createCscrRouter> | null;
     enableStepRoleRouting?: boolean;
@@ -167,7 +184,7 @@ interface CascadeRoutingDecisionShape {
  * - Preserves frontier/primary for final synthesis, planning, code tasks, or error recovery (unless quota is nearly exhausted).
  * - Routes routine intermediate tool-output/JSON parsing rounds to the fast fallback when available.
  */
-export declare function selectDeterministicModelCascade({ primaryModel, fallbackModels, skippedModels, round, isFinalSynthesis, hasToolResults, quotaPressure, stepRole, hasErrorSignal, latencyMode, }: {
+export declare function selectDeterministicModelCascade({ primaryModel, fallbackModels, skippedModels, round, isFinalSynthesis, hasToolResults, quotaPressure, stepRole, hasErrorSignal, latencyMode, pinPrimaryModel, }: {
     primaryModel?: string;
     fallbackModels?: string[];
     skippedModels?: unknown;
@@ -177,7 +194,8 @@ export declare function selectDeterministicModelCascade({ primaryModel, fallback
     quotaPressure?: number;
     stepRole?: string | null;
     hasErrorSignal?: boolean;
-    latencyMode?: 'default' | 'interactive';
+    latencyMode?: 'default' | 'interactive' | 'background_quality';
+    pinPrimaryModel?: boolean;
 }): {
     selectedModel: string;
     orderedModels: string[];
@@ -189,7 +207,7 @@ export declare function selectDeterministicModelCascade({ primaryModel, fallback
 /**
  * Proactive Cascade Planner (supports deterministic single-user policy or optional bandit/CSCR routers).
  */
-export declare function planProactiveModelCascade({ keys, workerOffset, preferredKeyIndex, primaryModel, fallbackModels, fallbackModel, skippedModels, cooldownPairs, disabledKeys, routingMode, latencyMode, banditRouter, cscrRouter, enableStepRoleRouting, routingContext, qbatFeatures, taskQuery, round, isFinalSynthesis, hasToolResults, promptChars, toolCount, threadRole, quotaSummary, quotaToday, activeContents, traceSteps, toolDeclarations, }?: PlanProactiveCascadeOptions): {
+export declare function planProactiveModelCascade({ keys, workerOffset, preferredKeyIndex, primaryModel, fallbackModels, fallbackModel, skippedModels, cooldownPairs, disabledKeys, routingMode, latencyMode, pinPrimaryModel, banditRouter, cscrRouter, enableStepRoleRouting, routingContext, qbatFeatures, taskQuery, round, isFinalSynthesis, hasToolResults, promptChars, toolCount, threadRole, quotaSummary, quotaToday, activeContents, traceSteps, toolDeclarations, }?: PlanProactiveCascadeOptions): {
     selectedModel: string;
     requestedPrimaryModel: string;
     orderedModels: string[];

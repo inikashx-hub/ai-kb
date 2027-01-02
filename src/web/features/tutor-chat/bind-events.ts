@@ -107,6 +107,7 @@ import {
   renderAmbientInnerThoughtBar,
 } from "./ambient-gemini.js";
 import { consumeChatSseStream } from "./sse-stream.js";
+import { formatStreamFailureMessage } from "./sse-error.js";
 import {
   acquireTeamLeaseFromForm,
   refreshHooksView,
@@ -145,6 +146,7 @@ import {
 } from "./surface-intel.js";
 import {
   addFilesToChatComposer,
+  cancelBackgroundJob,
   captureTurnCheckpoint,
   clearActiveThreadWithUndo,
   createNewChatThread,
@@ -155,6 +157,7 @@ import {
   renderTutorAll,
   renderTutorPendingAttachments,
   renderUndoClearBanner,
+  resumePendingBackgroundJobs,
   runManualCompaction,
   setTutorAttachNotice,
   startGoalLoop,
@@ -293,12 +296,26 @@ export function initTutorBindings(): void {
       if (!modelNode) return;
       modelNode.isStreaming = true;
       th.isStreaming = true;
-      const { paused } = await consumeChatSseStream(resp, th, modelNode, { initialText: modelNode.text || "" });
-      if (!paused) {
+      try {
+        const { paused, streamTruncated } = await consumeChatSseStream(resp, th, modelNode, { initialText: modelNode.text || "" });
+        if (streamTruncated) {
+          const toolEventCount = Array.isArray(modelNode.toolEvents) ? modelNode.toolEvents.length : 0;
+          const hasPartialText = Boolean(String(modelNode.text || "").trim());
+          const notice = formatStreamFailureMessage(null, { toolEventCount, hasPartialText, isTruncated: true });
+          modelNode.text = hasPartialText ? `${modelNode.text}${notice}` : notice;
+        }
+        if (!paused) {
+          ingestModelOutputs(th, modelNode, { finalizeStatus: true });
+        } else {
+          modelNode.isStreaming = false;
+          th.isStreaming = false;
+        }
+      } catch (err: unknown) {
+        const toolEventCount = Array.isArray(modelNode.toolEvents) ? modelNode.toolEvents.length : 0;
+        const hasPartialText = Boolean(String(modelNode.text || "").trim());
+        const notice = formatStreamFailureMessage(err, { toolEventCount, hasPartialText });
+        modelNode.text = hasPartialText ? `${modelNode.text}${notice}` : notice;
         ingestModelOutputs(th, modelNode, { finalizeStatus: true });
-      } else {
-        modelNode.isStreaming = false;
-        th.isStreaming = false;
       }
       replaceThreadInCache(th);
       renderTutorAll();
@@ -718,9 +735,33 @@ export function initTutorBindings(): void {
   if (stopBtn && !stopBtn.dataset.bound) {
     stopBtn.dataset.bound = "1";
     stopBtn.addEventListener("click", () => {
-      const { activeId } = getTutorThreadsState();
+      const { threads, activeId } = getTutorThreadsState();
       const ctrl = tutorThreadAbortMap.get(activeId);
       if (ctrl) ctrl.abort();
+      const activeTh = threads.find((t: any) => t.id === activeId);
+      const jobId = String(activeTh?.bgJobId || "").trim();
+      if (jobId) {
+        void cancelBackgroundJob(jobId, activeTh?.bgJobEndpoint || "");
+        if (activeTh) {
+          activeTh.bgJobId = "";
+          activeTh.bgJobStatus = "";
+          activeTh.isStreaming = false;
+          const activeNodes = getActiveThreadNodes(activeTh);
+          const lastNode = activeNodes[activeNodes.length - 1];
+          if (lastNode) {
+            lastNode.isStreaming = false;
+            lastNode.bgJobId = "";
+            if (!String(lastNode.text || "").trim() || String(lastNode.text || "").startsWith("> ")) {
+              lastNode.text = "Background task cancelled.";
+            }
+          }
+          replaceThreadInCache(activeTh);
+          renderTutorAll();
+          const anyRun = getRunningThreadIdSet().size > 0;
+          sendBtn?.classList.toggle("hidden", anyRun);
+          stopBtn?.classList.toggle("hidden", !anyRun);
+        }
+      }
     });
   }
   if (inputBox && !inputBox.dataset.bound) {
@@ -1849,4 +1890,13 @@ export function initTutorBindings(): void {
 
   renderTutorAll();
   void refreshSleepFollowupDrafts();
+  void resumePendingBackgroundJobs({ forcePollNow: true });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      void resumePendingBackgroundJobs({ forcePollNow: true });
+    }
+  });
+  window.addEventListener("online", () => {
+    void resumePendingBackgroundJobs({ forcePollNow: true });
+  });
 }

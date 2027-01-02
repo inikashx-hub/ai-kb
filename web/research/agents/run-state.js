@@ -39,9 +39,12 @@ export const DEFAULT_RUN_SLICE_ROUNDS = 4;
 export const DEFAULT_WORKER_ALARM_DELAY_MS = 50;
 export const DEFAULT_MAX_CONCURRENT_RUNS = 8;
 export const DEFAULT_STALE_HEARTBEAT_MS = 90_000;
+export const DEFAULT_MAX_COOLDOWN_RETRIES = 6;
+export const DEFAULT_COOLDOWN_BASE_MS = 15_000;
+export const DEFAULT_COOLDOWN_MAX_MS = 300_000;
 const ALLOWED_TRANSITIONS = new Map([
     ['queued', new Set(['running', 'paused_resumable', 'cancelled', 'failed'])],
-    ['running', new Set(['running', 'paused_approval', 'paused_browser_takeover', 'paused_resumable', 'completed', 'failed', 'cancelled', 'budget_exceeded'])],
+    ['running', new Set(['running', 'queued', 'paused_approval', 'paused_browser_takeover', 'paused_resumable', 'completed', 'failed', 'cancelled', 'budget_exceeded'])],
     ['paused_approval', new Set(['running', 'queued', 'paused_resumable', 'cancelled', 'failed'])],
     ['paused_browser_takeover', new Set(['running', 'queued', 'paused_resumable', 'cancelled', 'failed'])],
     ['paused_resumable', new Set(['running', 'queued', 'cancelled', 'failed'])],
@@ -50,6 +53,135 @@ const ALLOWED_TRANSITIONS = new Map([
     ['cancelled', new Set([])],
     ['budget_exceeded', new Set([])],
 ]);
+export function readJobCooldownMeta(checkpoint) {
+    if (!checkpoint || typeof checkpoint !== 'object')
+        return null;
+    const cd = checkpoint.cooldown;
+    if (!cd || typeof cd !== 'object')
+        return null;
+    const rec = cd;
+    const retryCount = Math.max(0, Math.floor(Number(rec.retryCount) || 0));
+    const maxRetries = Math.max(0, Math.floor(Number(rec.maxRetries) || 0));
+    const nextRetryAtMs = Math.max(0, Math.floor(Number(rec.nextRetryAtMs) || 0));
+    const nextRetryAt = nextRetryAtMs > 0 ? new Date(nextRetryAtMs).toISOString() : String(rec.nextRetryAt || '');
+    const lastError = String(rec.lastError || '').slice(0, 600);
+    if (!retryCount && !nextRetryAtMs && !lastError)
+        return null;
+    return { retryCount, maxRetries, nextRetryAtMs, nextRetryAt, lastError };
+}
+export function extractRetryAfterMs(errOrMsg) {
+    if (errOrMsg && typeof errOrMsg === 'object') {
+        const rec = errOrMsg;
+        const msVal = Number(rec.retryAfterMs);
+        if (Number.isFinite(msVal) && msVal > 0) {
+            return Math.max(1_000, Math.min(600_000, Math.round(msVal)));
+        }
+        const secVal = Number(rec.retryAfter);
+        if (Number.isFinite(secVal) && secVal > 0) {
+            return Math.max(1_000, Math.min(600_000, Math.round(secVal * 1_000)));
+        }
+    }
+    const text = errOrMsg instanceof Error
+        ? errOrMsg.message
+        : typeof errOrMsg === 'string'
+            ? errOrMsg
+            : '';
+    const match = text.match(/retry(?:\s+after|\s+in)?\s+(\d+(?:\.\d+)?)\s*(ms|s|sec|seconds|m|min|minutes)?/i);
+    if (!match)
+        return 0;
+    const amount = Number(match[1]);
+    if (!Number.isFinite(amount) || amount <= 0)
+        return 0;
+    const unit = String(match[2] || 's').toLowerCase();
+    const mult = unit.startsWith('ms') ? 1 : unit.startsWith('m') ? 60_000 : 1_000;
+    return Math.max(1_000, Math.min(600_000, Math.round(amount * mult)));
+}
+export function isRetryableJobError(errOrMsg) {
+    let code = 0;
+    let text = '';
+    if (errOrMsg && typeof errOrMsg === 'object') {
+        const rec = errOrMsg;
+        code = Number(rec.status || rec.code || 0);
+        if (typeof rec.message === 'string')
+            text = rec.message;
+        else if (errOrMsg instanceof Error)
+            text = errOrMsg.message;
+    }
+    else {
+        text = String(errOrMsg || '');
+    }
+    if ([400, 401, 403, 404].includes(code))
+        return false;
+    if ([408, 429, 500, 502, 503, 504].includes(code))
+        return true;
+    const low = text.toLowerCase();
+    if (!low)
+        return false;
+    if (low.includes('api key not valid') ||
+        low.includes('invalid api key') ||
+        low.includes('permission denied') ||
+        low.includes('not configured') ||
+        low.includes('cancelled by user')) {
+        return false;
+    }
+    return (/\b(408|429|500|502|503|504)\b/.test(low) ||
+        low.includes('high demand') ||
+        low.includes('unavailable') ||
+        low.includes('overloaded') ||
+        low.includes('rate limit') ||
+        low.includes('resource_exhausted') ||
+        low.includes('quota exceeded') ||
+        low.includes('timeout') ||
+        low.includes('timed out') ||
+        low.includes('temporarily') ||
+        low.includes('econnreset') ||
+        low.includes('etimedout') ||
+        low.includes('fetch failed') ||
+        low.includes('socket hang up') ||
+        low.includes('error in input stream'));
+}
+export function computeCooldownDelayMs(retryAttempt, errOrMsg = '', opts = {}) {
+    const attempt = Math.max(1, Math.floor(Number(retryAttempt) || 1));
+    const baseMs = Math.max(1_000, Math.min(120_000, Number(opts.baseMs) || DEFAULT_COOLDOWN_BASE_MS));
+    const maxMs = Math.max(baseMs, Math.min(600_000, Number(opts.maxMs) || DEFAULT_COOLDOWN_MAX_MS));
+    const expMs = Math.min(maxMs, baseMs * Math.pow(2, attempt - 1));
+    const jitterRaw = typeof opts.jitterFn === 'function' ? opts.jitterFn() : Math.random();
+    const jitter = Math.max(0, Math.min(1, Number.isFinite(jitterRaw) ? jitterRaw : 0));
+    const jittered = Math.round(expMs * (0.85 + jitter * 0.3));
+    const retryAfterMs = extractRetryAfterMs(errOrMsg);
+    return Math.max(1_000, Math.min(maxMs, Math.max(jittered, retryAfterMs)));
+}
+export function planJobCooldownRetry(input) {
+    const retryCount = Math.max(0, Math.floor(Number(input.retryCount) || 0));
+    const maxRetries = Math.max(0, Math.min(12, input.maxRetries !== undefined ? Math.floor(Number(input.maxRetries) || 0) : DEFAULT_MAX_COOLDOWN_RETRIES));
+    if (input.cancelled) {
+        return { shouldRetry: false, nextRetryCount: retryCount, maxRetries, delayMs: 0, nextRetryAtMs: 0, nextRetryAt: '', reason: 'cancelled' };
+    }
+    if (retryCount >= maxRetries) {
+        return { shouldRetry: false, nextRetryCount: retryCount, maxRetries, delayMs: 0, nextRetryAtMs: 0, nextRetryAt: '', reason: 'max_retries_exhausted' };
+    }
+    const probe = input.err !== undefined ? input.err : input.errMsg || '';
+    if (!isRetryableJobError(probe) && !isRetryableJobError(input.errMsg || '')) {
+        return { shouldRetry: false, nextRetryCount: retryCount, maxRetries, delayMs: 0, nextRetryAtMs: 0, nextRetryAt: '', reason: 'non_retryable' };
+    }
+    const nextRetryCount = retryCount + 1;
+    const delayMs = computeCooldownDelayMs(nextRetryCount, probe || input.errMsg || '', {
+        baseMs: input.baseMs,
+        maxMs: input.maxMs,
+        jitterFn: input.jitterFn,
+    });
+    const nowMs = Number.isFinite(input.nowMs) ? Number(input.nowMs) : Date.now();
+    const nextRetryAtMs = nowMs + delayMs;
+    return {
+        shouldRetry: true,
+        nextRetryCount,
+        maxRetries,
+        delayMs,
+        nextRetryAtMs,
+        nextRetryAt: new Date(nextRetryAtMs).toISOString(),
+        reason: 'transient_cooldown',
+    };
+}
 export function normalizeSandboxMode(raw = '') {
     const clean = String(raw || '').trim().toLowerCase();
     if (clean === 'browser_tier0' || clean === 'tier0' || clean === 'wasm' || clean === 'browser') {
@@ -132,7 +264,8 @@ export function isRunStaleHeartbeat(run = {}, { nowMs = Date.now(), staleAfterMs
  * Select waiting runs to admit into active execution slots in FIFO order,
  * prioritizing crash-recovered `paused_resumable` runs ahead of fresh `queued` runs.
  */
-export function selectRunnableQueueCandidates(runs = [], { maxConcurrent = DEFAULT_MAX_CONCURRENT_RUNS } = {}) {
+export function selectRunnableQueueCandidates(runs = [], { maxConcurrent = DEFAULT_MAX_CONCURRENT_RUNS, nowMs } = {}) {
+    const effectiveNowMs = Number.isFinite(nowMs) ? Number(nowMs) : Date.now();
     const parsedMax = typeof maxConcurrent === 'number' || (typeof maxConcurrent === 'string' && maxConcurrent.trim() !== '')
         ? Number(maxConcurrent)
         : NaN;
@@ -141,6 +274,7 @@ export function selectRunnableQueueCandidates(runs = [], { maxConcurrent = DEFAU
         : DEFAULT_MAX_CONCURRENT_RUNS;
     const list = Array.isArray(runs) ? runs : [];
     let activeCount = 0;
+    let nextCooldownWakeAtMs = 0;
     const resumable = [];
     const queued = [];
     for (const r of list) {
@@ -148,16 +282,25 @@ export function selectRunnableQueueCandidates(runs = [], { maxConcurrent = DEFAU
         if (st === 'running') {
             activeCount += 1;
         }
-        else if (st === 'paused_resumable') {
-            resumable.push(r);
-        }
-        else if (st === 'queued') {
-            queued.push(r);
+        else if (st === 'paused_resumable' || st === 'queued') {
+            const cd = readJobCooldownMeta(r?.checkpoint);
+            if (cd && cd.nextRetryAtMs > effectiveNowMs) {
+                if (!nextCooldownWakeAtMs || cd.nextRetryAtMs < nextCooldownWakeAtMs) {
+                    nextCooldownWakeAtMs = cd.nextRetryAtMs;
+                }
+                continue;
+            }
+            if (st === 'paused_resumable') {
+                resumable.push(r);
+            }
+            else {
+                queued.push(r);
+            }
         }
     }
     const availableSlots = Math.max(0, cap - activeCount);
     if (availableSlots <= 0) {
-        return { activeCount, availableSlots: 0, selected: [] };
+        return { activeCount, availableSlots: 0, selected: [], nextCooldownWakeAtMs };
     }
     const readSeq = (r) => {
         const raw = r?.queueSeq ?? r?.queue_seq;
@@ -206,6 +349,7 @@ export function selectRunnableQueueCandidates(runs = [], { maxConcurrent = DEFAU
         activeCount,
         availableSlots,
         selected,
+        nextCooldownWakeAtMs,
     };
 }
 /**

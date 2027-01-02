@@ -144,6 +144,7 @@ export function startServer() {
     getCredentialBroker: ai.getCredentialBroker,
     getEgressProxy: wsRuntime.getServerEgressProxy,
     getServerSandbox: () => wsRuntime.serverSandbox,
+    getServerAiClient: ai.getServerAiClient,
   } as any);
 
   const ctx: ServerRuntimeContext = {

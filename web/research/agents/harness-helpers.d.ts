@@ -188,7 +188,7 @@ export declare function executeHarnessFocusCalls({ focusCalls, roundNum, protect
     contentsSeq: HarnessTransientSeq;
     activeRopeRoot: string;
 }>;
-export declare function resolveHarnessDynamicRoute({ roundNum, isFinalSynthesis, activeContents, toolCount, toolDeclarations, traceSteps, resolveRoutingContext, estimatePromptChars, taskQuery, qbatFeatures, quotaSummary, quotaToday, threadRole, keyList, workerOffset, preferredKeyIndex, primaryModel, fallbackModels, skippedModels, cooldownPairs, disabledKeys, banditRouter, cscrRouter, enableStepRoleRouting, hasCscrRouter, routingMode, }: {
+export declare function resolveHarnessDynamicRoute({ roundNum, isFinalSynthesis, activeContents, toolCount, toolDeclarations, traceSteps, resolveRoutingContext, estimatePromptChars, taskQuery, qbatFeatures, quotaSummary, quotaToday, threadRole, keyList, workerOffset, preferredKeyIndex, primaryModel, fallbackModels, skippedModels, cooldownPairs, disabledKeys, banditRouter, cscrRouter, enableStepRoleRouting, hasCscrRouter, routingMode, latencyMode, pinPrimaryModel, }: {
     roundNum?: number;
     isFinalSynthesis?: boolean;
     activeContents?: unknown[];
@@ -215,5 +215,7 @@ export declare function resolveHarnessDynamicRoute({ roundNum, isFinalSynthesis,
     enableStepRoleRouting: boolean;
     hasCscrRouter: boolean;
     routingMode?: 'auto' | 'deterministic' | 'adaptive';
+    latencyMode?: 'default' | 'interactive' | 'background_quality';
+    pinPrimaryModel?: boolean;
 }): Promise<HarnessDynamicRouteResult>;
 //# sourceMappingURL=harness-helpers.d.ts.map

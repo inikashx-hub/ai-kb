@@ -43,10 +43,13 @@ function serializePublicJob(job) {
     traceSteps: (job.traceSteps || []).map(s => ({ ...s })),
     addedSources: job.addedSources.map(s => ({ ...s })),
     pendingToolAction: job.pendingToolAction ? { ...job.pendingToolAction } : null,
+    interactionId: String(job.checkpoint?.interactionId || ""),
     checkpoint: job.checkpoint ? {
       round: Number(job.checkpoint.round || 0),
       maxRounds: Number(job.checkpoint.maxRounds || 48),
       model: String(job.checkpoint.model || ""),
+      interactionId: String(job.checkpoint.interactionId || ""),
+      mode: String(job.checkpoint.mode || ""),
       taintedReasons: Array.isArray(job.checkpoint.taintedReasons) ? [...job.checkpoint.taintedReasons] : [],
       ropeRootHash: String(job.checkpoint.ropeRootHash || ""),
       hashropeStats: job.checkpoint.hashropeStats ? { ...job.checkpoint.hashropeStats } : null,
@@ -54,6 +57,10 @@ function serializePublicJob(job) {
     } : null,
     memoryTainted: Boolean(job.memoryTainted),
     taintReason: String(job.taintReason || ""),
+    retryCount: Math.max(0, Math.floor(Number(job.checkpoint?.cooldown?.retryCount) || 0)),
+    maxRetries: Math.max(0, Math.floor(Number(job.checkpoint?.cooldown?.maxRetries) || 0)),
+    nextRetryAtMs: Math.max(0, Math.floor(Number(job.checkpoint?.cooldown?.nextRetryAtMs) || 0)),
+    nextRetryAt: String(job.checkpoint?.cooldown?.nextRetryAt || ""),
     error: job.error,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
@@ -562,16 +569,25 @@ export function createBackgroundJobStore({
     if (!Array.isArray(toolCalls)) toolCalls = [];
 
     if (recoverInterrupted && status === "running") {
-      if (checkpoint && typeof checkpoint === "object" && (Array.isArray(checkpoint.loopContents) || Boolean(checkpoint.ropeRootHash))) {
-        const hydratedCp = hydrateCheckpointLoopContents(checkpoint);
+      if (
+        checkpoint &&
+        typeof checkpoint === "object" &&
+        (Array.isArray(checkpoint.loopContents) || Boolean(checkpoint.ropeRootHash) || Boolean(checkpoint.interactionId))
+      ) {
+        const hasLoopPayload = Array.isArray(checkpoint.loopContents) || Boolean(checkpoint.ropeRootHash);
+        const hydratedCp = hasLoopPayload ? hydrateCheckpointLoopContents(checkpoint) : null;
         status = "paused_resumable";
         updatedAtMs = now;
         updatedAt = new Date(now).toISOString();
         pausedLoopState = {
           ...checkpoint,
-          loopContents: hydratedCp.loopContents,
-          ropeRootHash: hydratedCp.ropeRootHash || checkpoint.ropeRootHash || "",
-          hashropeStats: hydratedCp.hashropeStats || checkpoint.hashropeStats || null,
+          ...(hydratedCp
+            ? {
+                loopContents: hydratedCp.loopContents,
+                ropeRootHash: hydratedCp.ropeRootHash || checkpoint.ropeRootHash || "",
+                hashropeStats: hydratedCp.hashropeStats || checkpoint.hashropeStats || null,
+              }
+            : {}),
         };
         toolCalls = toolCalls.map(t => (t.status === "running" ? { ...t, status: "done" } : t));
       } else {
@@ -842,7 +858,12 @@ export function createBackgroundJobStore({
     toolCount: job.toolCalls.length,
     traceCount: (job.traceSteps || []).length,
     traceSteps: (job.traceSteps || []).slice(-10).map(s => ({ ...s })),
+    interactionId: String(job.checkpoint?.interactionId || ""),
     pendingToolAction: job.pendingToolAction ? { ...job.pendingToolAction } : null,
+    retryCount: Math.max(0, Math.floor(Number(job.checkpoint?.cooldown?.retryCount) || 0)),
+    maxRetries: Math.max(0, Math.floor(Number(job.checkpoint?.cooldown?.maxRetries) || 0)),
+    nextRetryAtMs: Math.max(0, Math.floor(Number(job.checkpoint?.cooldown?.nextRetryAtMs) || 0)),
+    nextRetryAt: String(job.checkpoint?.cooldown?.nextRetryAt || ""),
     error: job.error,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
@@ -1079,6 +1100,12 @@ export function createBackgroundJobStore({
       if (resolvedFallback.model) job.modelUsed = String(resolvedFallback.model).slice(0, 80);
       if (resolvedFallback.thinkingLevel) job.effectiveThinkingLevel = String(resolvedFallback.thinkingLevel).slice(0, 24);
     }
+    const isCooldownRetry = job.status === "queued" && Boolean(job.checkpoint?.cooldown?.retryCount);
+    if (isCooldownRetry) {
+      job.text = "";
+      job.toolCalls = [];
+      job.traceSteps = [];
+    }
     job.status = "running";
     job.error = "";
     job.pendingToolAction = null;
@@ -1189,6 +1216,35 @@ export function createBackgroundJobStore({
     touch(job);
     persistJob(job);
     return serializePublicJob(job);
+  };
+
+  const scheduleJobRetry = (jobId, { retryCount = 1, maxRetries = 6, nextRetryAtMs = 0, nextRetryAt = "", error = "" } = {}) => {
+    const id = normalizeBackgroundJobId(jobId);
+    const job = id ? jobs.get(id) : null;
+    if (!job) return null;
+    if (job.status === "cancelled" || job.status === "done") return null;
+    const cleanErr = String(error || "Temporary upstream error; retrying after cooldown.").slice(0, 1200);
+    const tsMs = Math.max(nowFn(), Math.floor(Number(nextRetryAtMs) || 0));
+    const tsIso = nextRetryAt || new Date(tsMs).toISOString();
+    const prevCp = job.checkpoint && typeof job.checkpoint === "object" ? { ...job.checkpoint } : {};
+    job.checkpoint = {
+      ...prevCp,
+      cooldown: {
+        retryCount: Math.max(1, Math.floor(Number(retryCount) || 1)),
+        maxRetries: Math.max(1, Math.floor(Number(maxRetries) || 6)),
+        nextRetryAtMs: tsMs,
+        nextRetryAt: tsIso,
+        lastError: cleanErr.slice(0, 600),
+      },
+    };
+    job.status = "queued";
+    job.pendingToolAction = null;
+    job.error = cleanErr;
+    job.toolCalls = job.toolCalls.map(t => (t.status === "running" || t.status === "waiting_approval" ? { ...t, status: "done" } : t));
+    job.abortController = new AbortController();
+    touch(job);
+    persistJob(job);
+    return { job: serializePublicJob(job), checkpoint: job.checkpoint };
   };
 
   const failJob = (jobId, errMsg) => {
@@ -1317,6 +1373,7 @@ export function createBackgroundJobStore({
     getResumableJobs,
     getResumableJobsAsync,
     finishJob,
+    scheduleJobRetry,
     failJob,
     cancelJob,
     cancelJobAsync,

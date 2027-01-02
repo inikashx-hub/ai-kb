@@ -1127,7 +1127,7 @@ export async function bindPlanTemplateSlotsWithCascade({
       workerOffset,
       preferredKeyIndex: tracker.getPreferredKeyIndex(),
       primaryModel: model || APC_SLOT_BINDER_MODEL,
-      fallbackModels: Array.isArray(fallbackModels) && fallbackModels.length ? fallbackModels : APC_SLOT_BINDER_FALLBACK_MODELS,
+      fallbackModels: Array.isArray(fallbackModels) ? fallbackModels : APC_SLOT_BINDER_FALLBACK_MODELS,
       skippedModels: tracker.getSkippedModels(),
       cooldownPairs: tracker.getCooldownPairs(),
       disabledKeys: tracker.getDisabledKeySet(keyList),

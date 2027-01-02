@@ -30,9 +30,7 @@ import {
 import { widenProgentPolicyWithAuthorization } from '../../../web/lib/progent-policy-core.mjs';
 import {
   buildCoordinatorRetrievalGrounding,
-  buildRoleFallbackModels,
   normalizeRoleThinkingLevel,
-  normalizeRoutableModelId,
 } from '../../../web/lib/project-core.mjs';
 import { sanitizeTenantId } from '../../../web/lib/tenancy-core.mjs';
 import { selectFollowupChipsForTurn } from '../../../web/lib/sleep-time-compute-core.mjs';
@@ -58,6 +56,7 @@ import {
 } from '../services/coding-agent-loop.js';
 import type { ServerRuntimeContext } from '../types.js';
 import { logSwallowed } from '../services/error-log.js';
+import { createSseStreamController } from '../services/sse-writer.js';
 
 export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContext): void {
   app.post('/api/project/chat', async (req: Request, res: Response) => {
@@ -95,36 +94,25 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       return res.status(400).json({ error: params.error });
     }
 
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders?.();
-    res.write(': connected\n\n');
+    let activeAttemptController: AbortController | null = null;
+    const sse = createSseStreamController(res, {
+      onAbort: () => {
+        activeAttemptController?.abort(new Error('Client disconnected'));
+      },
+      onWriteError: (err) => {
+        logSwallowed('project-chat:sse-write', err);
+      },
+    });
     if (params.contextBudget || params.contextBreakdown || params.repoRules) {
-      res.write(`data: ${JSON.stringify({
+      sse.writeEvent({
         ...(params.contextBudget ? { contextBudget: params.contextBudget } : {}),
         ...(params.contextBreakdown ? { contextBreakdown: params.contextBreakdown } : {}),
         ...(params.repoRules ? { repoRules: params.repoRules } : {}),
         planMode: Boolean(params.planMode),
-      })}\n\n`);
+      });
     }
 
-    let aborted = false;
-    let activeAttemptController: AbortController | null = null;
-    res.on('close', () => {
-      if (!res.writableEnded) {
-        aborted = true;
-        activeAttemptController?.abort(new Error('Client disconnected'));
-      }
-    });
-
-    const keepaliveTimer = setInterval(() => {
-      if (!aborted && !res.writableEnded) {
-        try {
-          res.write(': keepalive\n\n');
-        } catch (_err) { logSwallowed('project-chat:L124', _err); }
-      }
-    }, 4000);
+    const stopKeepalive = sse.startKeepalive(4000);
 
     let gatheredText = '';
     let result: any = { completed: false, pausedForApproval: false, approval: null, lastErr: null, meta: {} };
@@ -156,8 +144,8 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
             sc.pyqCurrentAffairs?.coverage || null,
             sc.costMeter || sc.pyqCurrentAffairs?.optimization?.costMeter || null
           );
-          clearInterval(keepaliveTimer);
-          if (!aborted && !res.writableEnded) {
+          stopKeepalive();
+          if (!sse.isAborted()) {
             const webSources = caHits.map((h: any) => ({
               id: h.citeKey || h.url,
               citeKey: h.citeKey || '',
@@ -167,20 +155,18 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
               domain: h.domain || '',
               sourceKind: 'web',
             }));
-            res.write(`data: ${JSON.stringify({ sourcesAppend: webSources })}\n\n`);
-            res.write(`data: ${JSON.stringify({ chunk: doc.wrappedArtifact })}\n\n`);
-            res.write(
-              `data: ${JSON.stringify({
-                meta: {
-                  model: 'pyq-ca-document',
-                  pyqDocumentDelivered: true,
-                  documentTitle: doc.title,
-                  costMeter: sc.costMeter || null,
-                },
-              })}\n\n`
-            );
-            res.write(`data: ${JSON.stringify({ done: true, paused: false, followupDrafts: [], inferences: [] })}\n\n`);
-            res.end();
+            sse.writeEvent({ sourcesAppend: webSources });
+            sse.writeEvent({ chunk: doc.wrappedArtifact });
+            sse.writeEvent({
+              meta: {
+                model: 'pyq-ca-document',
+                pyqDocumentDelivered: true,
+                documentTitle: doc.title,
+                costMeter: sc.costMeter || null,
+              },
+            });
+            sse.writeEvent({ done: true, paused: false, followupDrafts: [], inferences: [] });
+            sse.end();
           }
           return undefined;
         }
@@ -192,34 +178,26 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       result = await ctx.runServerChatCascade({
         keys,
         params,
-        isAborted: () => aborted,
+        isAborted: () => sse.isAborted(),
         registerController: (ctrl: AbortController | null) => {
           activeAttemptController = ctrl;
         },
         callbacks: {
           onMeta: (meta: any) => {
-            if (!aborted && !res.writableEnded) {
-              res.write(`data: ${JSON.stringify({ meta })}\n\n`);
-            }
+            sse.writeEvent({ meta });
           },
           onChunk: (text: string) => {
             gatheredText += String(text || '');
-            if (!aborted && !res.writableEnded) {
-              res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
-            }
+            sse.writeEvent({ chunk: text });
           },
           onToolEvent: (evt: any) => {
-            if (!aborted && !res.writableEnded) {
-              res.write(`data: ${JSON.stringify({ toolEvent: evt })}\n\n`);
-            }
+            sse.writeEvent({ toolEvent: evt });
           },
           onSourcesAppend: (addedSources: any) => {
-            if (!aborted && !res.writableEnded) {
-              res.write(`data: ${JSON.stringify({ sourcesAppend: addedSources })}\n\n`);
-            }
+            sse.writeEvent({ sourcesAppend: addedSources });
           },
           onToolApproval: async ({ approval, loopState }: any) => {
-            if (!aborted && !res.writableEnded && approval?.pendingToolAction?.approvalId) {
+            if (sse.isWritable() && approval?.pendingToolAction?.approvalId) {
               const saveFn = wsMcp.savePendingApprovalAsync || wsMcp.savePendingApproval;
               await saveFn(approval.pendingToolAction.approvalId, {
                 ...loopState,
@@ -230,16 +208,23 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
                 approval.kind === 'client_tool_request'
                   ? { client_tool_request: approval, toolApproval: approval }
                   : { toolApproval: approval };
-              res.write(`data: ${JSON.stringify(payload)}\n\n`);
+              sse.writeEvent(payload);
             }
           },
         },
       });
+    } catch (cascadeErr) {
+      const msg = formatGeminiError(cascadeErr, 'Gemini stream failed unexpectedly');
+      console.error('[project-chat] uncaught cascade error:', cascadeErr);
+      if (!sse.isAborted()) {
+        sse.writeErrorAndEnd(msg);
+      }
+      return undefined;
     } finally {
-      clearInterval(keepaliveTimer);
+      stopKeepalive();
     }
 
-    if (!aborted) {
+    if (!sse.isAborted()) {
       if (result.completed) {
         if (!params.isTemporary && gatheredText.trim() && wsCtx?.kgStore) {
           try {
@@ -316,16 +301,14 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
             }
           } catch (_err) { logSwallowed('project-chat:L316', _err); }
         }
-        res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
-        res.write(
-          `data: ${JSON.stringify({ done: true, paused: Boolean(result.pausedForApproval), followupDrafts, inferences: sleepInferences })}\n\n`
-        );
+        sse.writeEvent({ meta: result.meta });
+        sse.writeEvent({ done: true, paused: Boolean(result.pausedForApproval), followupDrafts, inferences: sleepInferences });
       } else {
         const msg = formatGeminiError(result.lastErr, 'Gemini generation failed');
         console.error('[project-chat] all cascade attempts failed:', msg);
-        res.write(`data: ${JSON.stringify({ error: msg })}\n\n`);
+        sse.writeEvent({ error: msg });
       }
-      res.end();
+      sse.end();
     }
     return undefined;
   });
@@ -444,28 +427,16 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       ? authVal.resolvedArgs
       : (body.confirmEditedArgs === true && body.args && typeof body.args === 'object' ? body.args : authVal.resolvedArgs);
 
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders?.();
-    res.write(': connected\n\n');
-
-    let aborted = false;
     let activeAttemptController: AbortController | null = null;
-    res.on('close', () => {
-      if (!res.writableEnded) {
-        aborted = true;
+    const sse = createSseStreamController(res, {
+      onAbort: () => {
         activeAttemptController?.abort(new Error('Client disconnected'));
-      }
+      },
+      onWriteError: (err) => {
+        logSwallowed('project-chat:resume-sse-write', err);
+      },
     });
-
-    const keepaliveTimer = setInterval(() => {
-      if (!aborted && !res.writableEnded) {
-        try {
-          res.write(': keepalive\n\n');
-        } catch (_err) { logSwallowed('project-chat:L465', _err); }
-      }
-    }, 4000);
+    const stopKeepalive = sse.startKeepalive(4000);
 
     const serverCredentialBroker = ctx.getCredentialBroker();
     let result: any = { completed: false, pausedForApproval: false, lastErr: null, meta: {} };
@@ -632,25 +603,25 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
           sandboxResult: body.sandboxResult,
         },
         workspaceTokens,
-        isAborted: () => aborted,
+        isAborted: () => sse.isAborted(),
         registerController: (ctrl: AbortController | null) => {
           activeAttemptController = ctrl;
         },
         callbacks: {
           onMeta: (meta: any) => {
-            if (!aborted && !res.writableEnded) res.write(`data: ${JSON.stringify({ meta })}\n\n`);
+            sse.writeEvent({ meta });
           },
           onChunk: (text: string) => {
-            if (!aborted && !res.writableEnded) res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
+            sse.writeEvent({ chunk: text });
           },
           onToolEvent: (evt: any) => {
-            if (!aborted && !res.writableEnded) res.write(`data: ${JSON.stringify({ toolEvent: evt })}\n\n`);
+            sse.writeEvent({ toolEvent: evt });
           },
           onSourcesAppend: (addedSources: any) => {
-            if (!aborted && !res.writableEnded) res.write(`data: ${JSON.stringify({ sourcesAppend: addedSources })}\n\n`);
+            sse.writeEvent({ sourcesAppend: addedSources });
           },
           onToolApproval: async ({ approval, loopState }: any) => {
-            if (!aborted && !res.writableEnded && approval?.pendingToolAction?.approvalId) {
+            if (sse.isWritable() && approval?.pendingToolAction?.approvalId) {
               await saveApprovalFn(approval.pendingToolAction.approvalId, {
                 ...loopState,
                 workspaceId: wsId,
@@ -660,23 +631,30 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
                 approval.kind === 'client_tool_request'
                   ? { client_tool_request: approval, toolApproval: approval }
                   : { toolApproval: approval };
-              res.write(`data: ${JSON.stringify(payload)}\n\n`);
+              sse.writeEvent(payload);
             }
           },
         },
       });
+    } catch (resumeErr) {
+      const msg = formatGeminiError(resumeErr, 'Tool approval resume failed unexpectedly');
+      console.error('[project-chat/resume-tool] uncaught error:', resumeErr);
+      if (!sse.isAborted()) {
+        sse.writeErrorAndEnd(msg);
+      }
+      return undefined;
     } finally {
-      clearInterval(keepaliveTimer);
+      stopKeepalive();
     }
 
-    if (!aborted) {
+    if (!sse.isAborted()) {
       if (result.completed) {
-        res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
-        res.write(`data: ${JSON.stringify({ done: true, paused: Boolean(result.pausedForApproval) })}\n\n`);
+        sse.writeEvent({ meta: result.meta });
+        sse.writeEvent({ done: true, paused: Boolean(result.pausedForApproval) });
       } else {
-        res.write(`data: ${JSON.stringify({ error: formatGeminiError(result.lastErr, 'Tool approval resume failed') })}\n\n`);
+        sse.writeEvent({ error: formatGeminiError(result.lastErr, 'Tool approval resume failed') });
       }
-      res.end();
+      sse.end();
     }
     return undefined;
   });
@@ -704,7 +682,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
     try {
       wsCtx?.recordQuotaUsage?.({
         kind: 'interactive',
-        model: normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL),
+        model: DEFAULT_PRIMARY_TEXT_MODEL,
         role: 'coordinator',
       });
     } catch (_err) { logSwallowed('project-chat:L709', _err); }
@@ -726,6 +704,22 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
     const cleanInst = String(body.instructions || '').trim().slice(0, 4000);
     const cleanMem = String(body.projectMemory || '').trim().slice(0, 3000);
 
+    let aborted = false;
+    const dispatchAbortCtrl = new AbortController();
+    let activeAttemptController: AbortController | null = null;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        aborted = true;
+        if (!dispatchAbortCtrl.signal.aborted) {
+          dispatchAbortCtrl.abort(new Error('Client disconnected'));
+        }
+        activeAttemptController?.abort(new Error('Client disconnected'));
+      }
+    });
+
+    const useGroundingVectors = body.useVectors !== false && Array.isArray(keys) && keys.length > 0;
+    const useGroundingFilter = body.filterEnabled !== false && useGroundingVectors;
+
     let groundingBlock = '';
     let groundingMeta: any = {
       hitCount: 0,
@@ -733,6 +727,8 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       weakCount: 0,
       clusterCount: 0,
       conflictCount: 0,
+      usedVectors: false,
+      filterUsed: false,
       suggestedTopicKeys: [],
     };
     try {
@@ -740,9 +736,37 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
         executeServerKbTool(
           'search_kb_hybrid',
           { query: goal.slice(0, 360), topicKey: String(body.topicScope || '').trim(), intent: 'tutor', topK: 6 },
-          { rootDir: ROOT_REAL, workspaceId, citedSources: [], filterEnabled: false }
+          {
+            rootDir: ROOT_REAL,
+            workspaceId,
+            citedSources: [],
+            filterEnabled: useGroundingFilter,
+            abortSignal: dispatchAbortCtrl.signal,
+            embedClauses: useGroundingVectors
+              ? (clauses: string[]) =>
+                  ctx.embedClausesServer(clauses, {
+                    keys,
+                    workspaceId,
+                    abortSignal: dispatchAbortCtrl.signal,
+                  })
+              : null,
+            filterCandidates: useGroundingFilter
+              ? (payload: Record<string, unknown>) =>
+                  ctx.filterCandidatesServer({
+                    ...payload,
+                    keys,
+                    workspaceId,
+                    isAborted: () => Boolean(aborted || dispatchAbortCtrl.signal.aborted),
+                  })
+              : null,
+          }
         ),
-        executeServerKbTool('get_weak_radar_and_clusters', {}, { rootDir: ROOT_REAL, workspaceId, citedSources: [] }),
+        executeServerKbTool('get_weak_radar_and_clusters', {}, {
+          rootDir: ROOT_REAL,
+          workspaceId,
+          abortSignal: dispatchAbortCtrl.signal,
+          citedSources: [],
+        }),
       ]);
       const sRes: any = searchOut?.toolResult || {};
       const rRes: any = radarOut?.toolResult || {};
@@ -764,11 +788,14 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
         weakCount: Array.isArray(rRes.recurringWeakTopics) ? rRes.recurringWeakTopics.length : 0,
         clusterCount: Array.isArray(rRes.semanticClusters) ? rRes.semanticClusters.length : 0,
         conflictCount: Array.isArray(sRes.conflicts) ? sRes.conflicts.length : 0,
+        usedVectors: Boolean(sRes.usedVectors ?? sRes.siftMaxStats),
+        filterUsed: Boolean(sRes.finalFilter?.used),
         suggestedTopicKeys,
       };
     } catch {
       groundingBlock = '';
     }
+    if (aborted || res.writableEnded) return undefined;
 
     const visualArtifacts = Boolean(body.visualArtifacts);
     const activePack = ctx.resolveRequestDomainPack(req, body, workspaceId);
@@ -789,14 +816,10 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       .filter(Boolean)
       .join('\n');
 
-    const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
+    const requestedPrimaryModel = DEFAULT_PRIMARY_TEXT_MODEL;
     const requestedLevel = normalizeRoleThinkingLevel(body.thinkingLevel, 'HIGH', true);
-    const roleFallbackModels = Array.isArray(body.fallbackModels)
-      ? body.fallbackModels.map((m: any) => normalizeRoutableModelId(m, '')).filter(Boolean)
-      : buildRoleFallbackModels(requestedPrimaryModel, 'coordinator');
+    const roleFallbackModels: string[] = [];
 
-    const dispatchPilotRouter = ctx.getPilotRouterForWorkspace(workspaceId);
-    const dispatchCscrRouter = ctx.getCscrRouterForWorkspace(workspaceId);
     const dispatchPlan = planProactiveModelCascade({
       keys,
       workerOffset: 0,
@@ -806,9 +829,10 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       skippedModels: wsCooldownTracker.getSkippedModels(),
       cooldownPairs: wsCooldownTracker.getCooldownPairs(),
       disabledKeys: wsCooldownTracker.getDisabledKeySet(keys),
-      banditRouter: dispatchPilotRouter,
-      cscrRouter: dispatchCscrRouter,
-      enableStepRoleRouting: true,
+      banditRouter: null,
+      cscrRouter: null,
+      enableStepRoleRouting: false,
+      pinPrimaryModel: true,
       taskQuery: goal,
       isFinalSynthesis: true,
       threadRole: 'coordinator',
@@ -819,14 +843,6 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
     const requestDisabledKeys = new Set<number>();
     let primaryTimeoutCount = 0;
     let lastErr: any = null;
-    let aborted = false;
-    let activeAttemptController: AbortController | null = null;
-    res.on('close', () => {
-      if (!res.writableEnded) {
-        aborted = true;
-        activeAttemptController?.abort(new Error('Client disconnected'));
-      }
-    });
 
     for (let pos = 0; pos < attempts.length; pos++) {
       if (aborted) break;
@@ -921,23 +937,6 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
         }
         clearTimeout(attemptTimer);
         wsCooldownTracker.markSuccess(step.idx);
-        const dispatchLatencyMs = Date.now() - dispatchStartedMs;
-        dispatchPilotRouter.recordOutcome({
-          model: step.model,
-          keyIdx: step.idx,
-          ok: true,
-          latencyMs: dispatchLatencyMs,
-          isFinalSynthesis: true,
-          taskQuery: goal,
-          quotaToday: ctx.readQuotaTodaySnapshot(),
-        });
-        dispatchCscrRouter.recordContrastiveOutcome({
-          model: step.model,
-          zPrompt: dispatchPlan?.cscrDecision?.zPrompt || null,
-          stepRole: dispatchPlan?.stepRole || 'planning',
-          ok: true,
-          latencyMs: dispatchLatencyMs,
-        });
         const parsed = JSON.parse((resp.text || '{}').trim());
         const rawTasks = Array.isArray(parsed.tasks) ? parsed.tasks : [];
         const tasks = rawTasks
@@ -965,23 +964,6 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
             })
           : err;
         lastErr = finalErr;
-        dispatchPilotRouter.recordOutcome({
-          model: step.model,
-          keyIdx: step.idx,
-          ok: false,
-          err: finalErr,
-          status: finalErr?.status,
-          isFinalSynthesis: true,
-          taskQuery: goal,
-          quotaToday: ctx.readQuotaTodaySnapshot(),
-        });
-        dispatchCscrRouter.recordContrastiveOutcome({
-          model: step.model,
-          zPrompt: dispatchPlan?.cscrDecision?.zPrompt || null,
-          stepRole: dispatchPlan?.stepRole || 'planning',
-          ok: false,
-          latencyMs: Date.now() - dispatchStartedMs,
-        });
         if (aborted) break;
 
         if (!step.isFallbackModel && timedOut) {
@@ -1059,75 +1041,62 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       return res.status(400).json({ error: params.error });
     }
 
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders?.();
-    res.write(': connected\n\n');
-
-    let aborted = false;
     let activeAttemptController: AbortController | null = null;
-    res.on('close', () => {
-      if (!res.writableEnded) {
-        aborted = true;
+    const sse = createSseStreamController(res, {
+      onAbort: () => {
         activeAttemptController?.abort(new Error('Client disconnected'));
-      }
+      },
+      onWriteError: (err) => {
+        logSwallowed('project-chat:synth-sse-write', err);
+      },
     });
-
-    const keepaliveTimer = setInterval(() => {
-      if (!aborted && !res.writableEnded) {
-        try {
-          res.write(': keepalive\n\n');
-        } catch (_err) { logSwallowed('project-chat:L1080', _err); }
-      }
-    }, 4000);
+    const stopKeepalive = sse.startKeepalive(4000);
 
     let result: any = { completed: false, lastErr: null, meta: {} };
     try {
       result = await ctx.runServerSynthesizeCascade({
         keys,
         params,
-        isAborted: () => aborted,
+        isAborted: () => sse.isAborted(),
         registerController: (ctrl: AbortController | null) => {
           activeAttemptController = ctrl;
         },
         callbacks: {
           onMeta: (meta: any) => {
-            if (!aborted && !res.writableEnded) {
-              res.write(`data: ${JSON.stringify({ meta })}\n\n`);
-            }
+            sse.writeEvent({ meta });
           },
           onToolEvent: (evt: any) => {
-            if (!aborted && !res.writableEnded) {
-              res.write(`data: ${JSON.stringify({ toolEvent: evt })}\n\n`);
-            }
+            sse.writeEvent({ toolEvent: evt });
           },
           onSourcesAppend: (sources: any) => {
-            if (!aborted && !res.writableEnded) {
-              res.write(`data: ${JSON.stringify({ sourcesAppend: sources })}\n\n`);
-            }
+            sse.writeEvent({ sourcesAppend: sources });
           },
           onChunk: (text: string) => {
-            if (!aborted && !res.writableEnded) {
-              res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
-            }
+            sse.writeEvent({ chunk: text });
           },
         },
       });
+    } catch (synthErr) {
+      const msg = formatGeminiError(synthErr, 'Coordinator synthesis failed unexpectedly');
+      console.error('[project-synthesize] uncaught error:', synthErr);
+      if (!sse.isAborted()) {
+        sse.writeErrorAndEnd(msg);
+      }
+      return undefined;
     } finally {
-      clearInterval(keepaliveTimer);
+      stopKeepalive();
     }
 
-    if (!aborted) {
+    if (!sse.isAborted()) {
       if (result.completed) {
-        res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
-        res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+        sse.writeEvent({ meta: result.meta });
+        sse.writeEvent({ done: true });
       } else {
         const msg = formatGeminiError(result.lastErr, 'Coordinator synthesis failed');
         console.error('[project-synthesize] all cascade attempts failed:', msg);
-        res.write(`data: ${JSON.stringify({ error: msg })}\n\n`);
+        sse.writeEvent({ error: msg });
       }
-      res.end();
+      sse.end();
     }
     return undefined;
   });
@@ -1296,14 +1265,19 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       const { keys } = await ctx.resolveEffectiveGeminiKeysForWorkspace(wsId);
       if (keys.length > 0 && body.deterministicOnly !== true) {
         const prompt = buildFocusedCompactionPrompt(toCompact, focus);
-        const ai = await ctx.getServerAiClient({ slotIndex: 0, apiKey: keys[0] });
-        if (ai) {
+        const wsCooldownTracker = ctx.getCooldownTrackerForWorkspace(wsId);
+        const orderedKeys = typeof ctx.getOrderedKeyEntries === 'function'
+          ? ctx.getOrderedKeyEntries(keys, 0, wsCooldownTracker)
+          : keys.map((apiKey: string, idx: number) => ({ idx, apiKey }));
+        for (const { idx, apiKey } of orderedKeys) {
+          const ai = await ctx.getServerAiClient({ slotIndex: idx, apiKey });
+          if (!ai) continue;
           const ctrl = new AbortController();
           const timer = setTimeout(() => ctrl.abort(new Error('Compaction timeout')), 18_000);
           try {
             const resp: any = await raceWithAbort(
               ai.models.generateContent({
-                model: 'gemini-3.5-flash-lite',
+                model: DEFAULT_PRIMARY_TEXT_MODEL,
                 contents: prompt,
                 config: { abortSignal: ctrl.signal },
               }),
@@ -1312,10 +1286,22 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
             );
             const candidate = String(resp?.text || '').trim();
             if (candidate.length >= 20) {
+              wsCooldownTracker.clearKeyDisabled(idx);
+              wsCooldownTracker.setPreferredKeyIndex(idx);
               summary = candidate.includes('<session-summary>')
                 ? candidate
                 : `<session-summary>\n${candidate}\n</session-summary>`;
               mode = 'gemini';
+              break;
+            }
+          } catch (keyErr: any) {
+            if (isKeyAuthOrDisabledError(keyErr)) {
+              wsCooldownTracker.markKeyDisabled(idx);
+            } else if (shouldRotateGeminiKey(keyErr)) {
+              wsCooldownTracker.markPairCooldown(DEFAULT_PRIMARY_TEXT_MODEL, idx);
+            }
+            if (!isKeyAuthOrDisabledError(keyErr) && !shouldRotateGeminiKey(keyErr)) {
+              throw keyErr;
             }
           } finally {
             clearTimeout(timer);
@@ -1323,9 +1309,9 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
         }
       }
     } catch (_err) {
-  // Fall back to deterministic compaction cleanly
-  logSwallowed('project-chat:L1324', _err);
-}
+      // Fall back to deterministic compaction cleanly
+      logSwallowed('project-chat:L1324', _err);
+    }
 
     if (!summary) {
       summary = buildDeterministicCompactionSummary(toCompact, focus);

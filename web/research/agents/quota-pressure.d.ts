@@ -40,6 +40,16 @@ export interface QuotaPressureSnapshot {
     rpm429Counts: Record<string, number>;
 }
 /**
+ * Return true for non-text-generation models (embeddings, TTS, audio/live,
+ * image, video, music, decision) whose quotas are separate from text RPM/RPD.
+ */
+export declare function isNonTextGenerationModel(model: string): boolean;
+/**
+ * Return true for Flash-Lite models whose high filter/compaction/fallback
+ * volume should not lock out frontier or standard Flash text models.
+ */
+export declare function isFlashLiteModel(model: string): boolean;
+/**
  * Combine workspace rolling quotaSummary and tracker/quota_today.json counts
  * into a single normalized [0, 1] quota pressure snapshot.
  */

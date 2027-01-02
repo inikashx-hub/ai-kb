@@ -7,8 +7,9 @@ import {
   resolveSubagentToolAllowlist,
 } from '../../../web/lib/coding-session-core.mjs';
 import { runManagedToolLoop } from '../../../web/lib/managed-agent-harness.mjs';
+import { DEFAULT_PRIMARY_TEXT_MODEL } from '../../../server-keys.mjs';
 import { iterateStreamWithAbort, sleepWithAbort } from './ai-runtime.js';
-import { extractSubagentJsonSummary, pickSubagentModelForTier } from './chat-loop-helpers.js';
+import { extractSubagentJsonSummary } from './chat-loop-helpers.js';
 
 interface SubagentToolDecl {
     name?: string;
@@ -122,18 +123,18 @@ export function createSpawnSubagent({
   callbacks,
   isAborted,
   localEdge,
-  primaryModel,
+  primaryModel: _primaryModel,
   requestedLevel,
   threadRole: _threadRole,
-  roleFallbackModels,
+  roleFallbackModels: _roleFallbackModels,
   systemInstruction: _systemInstruction,
   workerOffset,
   maxRounds: _maxRounds,
   wsId,
   wsCtx,
   wsCooldownTracker,
-  wsPilotRouter,
-  wsCscrRouter,
+  wsPilotRouter: _wsPilotRouter,
+  wsCscrRouter: _wsCscrRouter,
   wsThunkPool,
   chargeCompactionQuotaOnce,
   sharedStepBudget,
@@ -226,7 +227,7 @@ export function createSpawnSubagent({
                 const allowedToolSet = new Set(effectiveToolNames);
                 const childToolDecls = toolDecls.filter((d) => allowedToolSet.has(String(d?.name || '')));
                 const tier = resolveSubagentModelTier(subArgs.model || def.model || def.modelTier);
-                const childPrimaryModel = pickSubagentModelForTier(tier, primaryModel, roleFallbackModels);
+                const childPrimaryModel = DEFAULT_PRIMARY_TEXT_MODEL;
                 const childMaxRounds = Math.max(1, Math.min(20, Math.min(sharedStepBudget.remaining(), Math.floor(Number(subArgs.maxRounds) || Number(def.maxRounds) || 8))));
                 const isolation = subArgs.isolation === 'worktree' || subArgs.isolation === 'shared'
                     ? subArgs.isolation
@@ -332,7 +333,7 @@ export function createSpawnSubagent({
                     const childLoopRes = await runManagedToolLoop({
                         keys,
                         primaryModel: childPrimaryModel,
-                        fallbackModels: roleFallbackModels.filter((m) => m !== childPrimaryModel),
+                        fallbackModels: [],
                         requestedLevel: tier === 'fast' ? 'LOW' : requestedLevel,
                         workerOffset,
                         cooldownTracker: wsCooldownTracker,
@@ -346,9 +347,10 @@ export function createSpawnSubagent({
                         contextIndex: null,
                         enableFocusTools: false,
                         taskQuery: taskPrompt,
-                        routingMode: wsPilotRouter || wsCscrRouter ? 'auto' : 'deterministic',
-                        banditRouter: wsPilotRouter,
-                        cscrRouter: wsCscrRouter,
+                        routingMode: 'deterministic',
+                        pinPrimaryModel: true,
+                        banditRouter: null,
+                        cscrRouter: null,
                         enableStepRoleRouting: false,
                         threadRole: 'side',
                         quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
@@ -384,7 +386,7 @@ export function createSpawnSubagent({
                                 return { blocked: false };
                             }
                             : null,
-                        summarizeHistory: ({ prompt, models }: { prompt: string; models: string[] }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
+                        summarizeHistory: ({ prompt }: { prompt: string; models: string[] }) => summarizeExpressLoopHistory({ prompt, models: [DEFAULT_PRIMARY_TEXT_MODEL], keys, isAborted }),
                         isAborted,
                         sleepFn: sleepWithAbort,
                         generateRound: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, toolDeclarations: decls, }: {

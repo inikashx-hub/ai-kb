@@ -605,6 +605,8 @@ export async function resolveHarnessDynamicRoute({
   enableStepRoleRouting,
   hasCscrRouter,
   routingMode,
+  latencyMode = 'default',
+  pinPrimaryModel = false,
 }: {
   roundNum?: number;
   isFinalSynthesis?: boolean;
@@ -632,6 +634,8 @@ export async function resolveHarnessDynamicRoute({
   enableStepRoleRouting: boolean;
   hasCscrRouter: boolean;
   routingMode?: 'auto' | 'deterministic' | 'adaptive';
+  latencyMode?: 'default' | 'interactive' | 'background_quality';
+  pinPrimaryModel?: boolean;
 }): Promise<HarnessDynamicRouteResult> {
   let dynExtra: HarnessRecord | null = null;
   if (typeof resolveRoutingContext === 'function') {
@@ -691,6 +695,8 @@ export async function resolveHarnessDynamicRoute({
     cooldownPairs,
     disabledKeys,
     routingMode: effectiveRoutingMode,
+    latencyMode,
+    pinPrimaryModel,
     banditRouter: isDeterministic ? null : banditRouter,
     cscrRouter: isDeterministic ? null : cscrRouter,
     enableStepRoleRouting: isDeterministic ? false : (enableStepRoleRouting === true || hasCscrRouter),

@@ -43,6 +43,7 @@ import {
 import { selectAmbientInnerThoughtCue } from "../../../research/agents/sleep-time-compute.js";
 import { getOrderedBrowserKeyEntries, loadBrowserKeyPool, searchProviderKeyHeaders } from "../keys.js";
 import { handleApprovalResolvedEvent, switchMode } from "../navigation.js";
+import { computeBackgroundPollDelayMs, formatBackgroundJobStatusText } from "./sse-error.js";
 import {
   edgeAuthHeaders,
   edgeRelayAwareFetch,
@@ -853,25 +854,63 @@ export function renderTutorAll(): void {
   renderUndoClearBanner();
 }
 
+let bgPollTimerId: ReturnType<typeof setTimeout> | null = null;
+let bgPollInFlight = false;
+
+export function clearBackgroundJobPollTimer(): void {
+  if (bgPollTimerId) {
+    clearTimeout(bgPollTimerId);
+    bgPollTimerId = null;
+  }
+}
+
 export async function pollBackgroundJob(
   threadId: string,
   nodeId: string,
   jobId: string,
-  _endpointBase = ""
+  _endpointBase = "",
+  opts: { loop?: boolean } = {}
 ): Promise<void> {
   if (!jobId) return;
+  if (opts.loop) clearBackgroundJobPollTimer();
   const base = resolveBackgroundJobEndpointBase(_endpointBase);
   const url = base ? `${base.replace(/\/+$/, "")}/api/project/jobs/${encodeURIComponent(jobId)}` : resolveSiteUrl(`api/project/jobs/${encodeURIComponent(jobId)}`);
   try {
     const resp = await edgeRelayAwareFetch(url, { headers: edgeAuthHeaders() });
-    if (!resp.ok) return;
+    if (!resp.ok) {
+      if (resp.status === 404) {
+        const threads = loadProjectThreads();
+        const th = threads.find((t: any) => t.id === threadId);
+        if (th) {
+          th.bgJobId = "";
+          th.bgJobStatus = "";
+          const node = (th.nodes || []).find((n: any) => n.id === nodeId) || th.nodes?.[th.nodes.length - 1];
+          if (node) {
+            node.isStreaming = false;
+            node.bgJobId = "";
+            if (!String(node.text || "").trim()) {
+              node.text = "Background job expired or was not found on the server. Resend to start a new job.";
+            }
+          }
+          th.isStreaming = false;
+          replaceThreadInCache(th);
+          renderTutorAll();
+        }
+        return;
+      }
+      if (opts.loop) {
+        bgPollTimerId = setTimeout(() => {
+          void pollBackgroundJob(threadId, nodeId, jobId, _endpointBase, { loop: true });
+        }, 3000);
+      }
+      return;
+    }
     const data = await resp.json().catch(() => ({}));
     const job = data?.job || data;
     const threads = loadProjectThreads();
     const th = threads.find((t: any) => t.id === threadId);
     if (!th) return;
     const node = (th.nodes || []).find((n: any) => n.id === nodeId) || th.nodes?.[th.nodes.length - 1];
-    if (node && job?.text) node.text = job.text;
     const isWaiting =
       job?.status === "waiting_approval" ||
       job?.status === "paused_browser_takeover" ||
@@ -882,29 +921,81 @@ export async function pollBackgroundJob(
       job?.status === "error" ||
       job?.status === "failed" ||
       job?.status === "cancelled";
+
+    if (node) {
+      node.bgJobId = isTerminal ? "" : String(job?.jobId || jobId);
+      if (job?.modelUsed) node.model = job.modelUsed;
+      if (Array.isArray(job?.toolCalls) && job.toolCalls.length > 0) {
+        node.toolEvents = job.toolCalls;
+      } else if (job?.status === "queued" && Number(job?.retryCount || 0) > 0) {
+        node.toolEvents = [];
+      }
+      if (Array.isArray(job?.addedSources) && job.addedSources.length > 0) {
+        node.sources = job.addedSources;
+      }
+      if (job?.text) {
+        node.text = job.text;
+      } else if (job?.status === "error" || job?.status === "failed") {
+        node.text = `Error: ${job?.error || "Background job failed."}`;
+      } else if (job?.status === "cancelled") {
+        node.text = String(node.text || "").trim() && !String(node.text || "").startsWith("> ")
+          ? node.text
+          : "Background task cancelled.";
+      } else if (!isTerminal) {
+        const statusLine = formatBackgroundJobStatusText(job);
+        if (statusLine) node.text = statusLine;
+      }
+      node.isError = job?.status === "error" || job?.status === "failed";
+      node.isStreaming = !isTerminal && !isWaiting;
+    }
+
     if (isWaiting || job?.pendingApproval || job?.pendingToolAction || job?.clarification) {
       applyToolApprovalToThread(th, node?.id || "", job?.pendingApproval || job?.pendingToolAction || job?.clarification, {
         clarification: job?.clarification,
-        jobId: job?.id || jobId,
+        jobId: job?.id || job?.jobId || jobId,
       });
       handleApprovalResolvedEvent({ threadId, jobId, pendingApproval: th.pendingApproval });
-    } else if (job?.status === "running" || isTerminal) {
+      th.bgJobStatus = job.status;
+      th.isStreaming = false;
+    } else if (job?.status === "running" || job?.status === "queued" || isTerminal) {
       th.pendingApproval = null;
       th.clarification = null;
       th.bgJobStatus = job.status;
+      th.isStreaming = !isTerminal;
     }
     if (isTerminal) {
       th.bgJobId = "";
       th.bgJobStatus = "";
+      th.isStreaming = false;
       if (node) ingestModelOutputs(th, node, { finalizeStatus: true });
+      const sendBtn = domEl("tutorSendBtn");
+      const stopBtn = domEl("tutorStopBtn");
+      const anyRun = getRunningThreadIdSet().size > 0;
+      sendBtn?.classList.toggle("hidden", anyRun);
+      stopBtn?.classList.toggle("hidden", !anyRun);
     }
     replaceThreadInCache(th);
     renderTutorAll();
-  } catch {}
+
+    if (opts.loop && !isTerminal && !isWaiting) {
+      const delayMs = computeBackgroundPollDelayMs(job);
+      bgPollTimerId = setTimeout(() => {
+        void pollBackgroundJob(threadId, nodeId, jobId, _endpointBase, { loop: true });
+      }, delayMs);
+    }
+  } catch (err) {
+    console.warn("[bg-job] poll failed:", err);
+    if (opts.loop) {
+      bgPollTimerId = setTimeout(() => {
+        void pollBackgroundJob(threadId, nodeId, jobId, _endpointBase, { loop: true });
+      }, 3500);
+    }
+  }
 }
 
 export async function cancelBackgroundJob(jobId: string, base = ""): Promise<void> {
   if (!jobId) return;
+  clearBackgroundJobPollTimer();
   const endpointBase = resolveBackgroundJobEndpointBase(base);
   const url = endpointBase
     ? `${endpointBase.replace(/\/+$/, "")}/api/project/jobs/${encodeURIComponent(jobId)}/cancel`
@@ -913,15 +1004,21 @@ export async function cancelBackgroundJob(jobId: string, base = ""): Promise<voi
 }
 
 export async function resumePendingBackgroundJobs(opts: { forcePollNow?: boolean } = {}): Promise<void> {
-  const threads = loadProjectThreads();
-  for (const th of threads) {
-    const activeNodes = Array.isArray(th.nodes) ? th.nodes : [];
-    const bgNode = activeNodes.find((n: any) => n?.bgJobId) || activeNodes[activeNodes.length - 1];
-    const jobId = String(th.bgJobId || th.pendingJobId || bgNode?.bgJobId || "").trim();
-    const nodeId = String(bgNode?.id || th.pendingNodeId || "");
-    if (jobId && opts.forcePollNow) {
-      await pollBackgroundJob(th.id, nodeId, jobId, th.bgJobEndpoint || "");
+  if (bgPollInFlight) return;
+  bgPollInFlight = true;
+  try {
+    const threads = loadProjectThreads();
+    for (const th of threads) {
+      const activeNodes = Array.isArray(th.nodes) ? th.nodes : [];
+      const bgNode = [...activeNodes].reverse().find((n: any) => n?.bgJobId) || activeNodes[activeNodes.length - 1];
+      const jobId = String(th.bgJobId || th.pendingJobId || bgNode?.bgJobId || "").trim();
+      const nodeId = String(bgNode?.id || th.pendingNodeId || "");
+      if (jobId && (opts.forcePollNow || th.bgJobStatus === "running" || th.bgJobStatus === "queued")) {
+        await pollBackgroundJob(th.id, nodeId, jobId, th.bgJobEndpoint || "", { loop: true });
+      }
     }
+  } finally {
+    bgPollInFlight = false;
   }
 }
 

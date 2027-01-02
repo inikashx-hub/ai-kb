@@ -794,7 +794,7 @@ export function createWorkspaceRuntime(deps: {
 
   async function enforceTenantQuotaForRequest(
     workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
-    _opts: { isAutonomous?: boolean } = {}
+    opts: { isAutonomous?: boolean; allowQueue?: boolean } = {}
   ) {
     const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
     const { keys, hasByok } = await resolveEffectiveGeminiKeysForWorkspace(cleanWs);
@@ -825,6 +825,15 @@ export function createWorkspaceRuntime(deps: {
       activeRunsCount,
     });
     if (!verdict.allowed) {
+      if (opts?.allowQueue && verdict.reason === 'concurrent_runs_limit') {
+        return {
+          allowed: true,
+          queued: true,
+          verdict,
+          keys,
+          hasByok,
+        };
+      }
       return {
         allowed: false,
         status: 429,

@@ -376,6 +376,10 @@ async function runMakePrompt(promptObj: { prompt: string; title?: string; format
           role: "coordinator",
           prompt: promptObj.prompt,
           topicScope: (domEl("makeCreateScopeSelect") as HTMLSelectElement | null)?.value || "",
+          primaryModel: "gemini-helium",
+          fallbackModels: [],
+          pinPrimaryModel: true,
+          allowFallback: false,
           enableTools,
           background,
           isBackground: background,
@@ -403,6 +407,7 @@ async function runMakePrompt(promptObj: { prompt: string; title?: string; format
     } else if (keys.length) {
       const res = await callBrowserGeminiGenerate({
         keys,
+        primaryModel: "gemini-helium",
         contents: [{ role: "user", parts: [{ text: promptObj.prompt }] }],
       });
       responseText = res.text;

@@ -693,6 +693,7 @@ declare module '*/self-healing-core.mjs' {
 declare module '*/server-keys.mjs' {
   export const DEFAULT_FALLBACK_TEXT_MODELS: typeof import('../../web/research/agents/gemini-cascade.js').DEFAULT_FALLBACK_TEXT_MODELS;
   export const DEFAULT_PRIMARY_TEXT_MODEL: typeof import('../../web/research/agents/gemini-cascade.js').DEFAULT_PRIMARY_TEXT_MODEL;
+  export const advanceCascadeOnFailure: typeof import('../../web/research/agents/gemini-cascade.js').advanceCascadeOnFailure;
   export const buildTextModelAttemptSequence: typeof import('../../web/research/agents/gemini-cascade.js').buildTextModelAttemptSequence;
   export const collectGeminiApiKeys: typeof import('../../web/research/agents/gemini-cascade.js').collectGeminiApiKeys;
   export const createCooldownTracker: typeof import('../../web/research/agents/gemini-cascade.js').createCooldownTracker;

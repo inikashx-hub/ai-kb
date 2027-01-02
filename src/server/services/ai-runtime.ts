@@ -4,13 +4,12 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   DEFAULT_FALLBACK_TEXT_MODELS,
   DEFAULT_PRIMARY_TEXT_MODEL,
+  advanceCascadeOnFailure,
   buildTextModelAttemptSequence,
   collectGeminiApiKeys,
   createCooldownTracker,
-  findNextCascadeIndex,
   isKeyAuthOrDisabledError,
   isModelUnavailableError,
-  isModelWideOverloadError,
   isVertexExpressKey,
   resolveThinkingLevelForModel,
   shouldRotateGeminiKey,
@@ -91,6 +90,293 @@ export async function* iterateStreamWithAbort<T = any>(
       await iter.return?.();
     } catch {}
   }
+}
+
+export function extractInteractionOutputText(interaction: any): string {
+  if (typeof interaction?.output_text === 'string' && interaction.output_text) {
+    return interaction.output_text;
+  }
+  const steps = Array.isArray(interaction?.steps) ? interaction.steps : [];
+  const trailing: string[] = [];
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step?.type !== 'model_output') {
+      if (trailing.length > 0) break;
+      continue;
+    }
+    const content = Array.isArray(step.content) ? step.content : [];
+    const chunk = content
+      .filter((c: any) => c?.type === 'text' && typeof c.text === 'string')
+      .map((c: any) => c.text)
+      .join('');
+    if (chunk) trailing.unshift(chunk);
+  }
+  return trailing.join('');
+}
+
+export function convertContentsToInteractionInput(contents: any): string | any[] {
+  if (typeof contents === 'string') return contents;
+  if (!Array.isArray(contents)) return '';
+  if (contents.length === 1 && (!contents[0]?.role || contents[0].role === 'user')) {
+    const parts = Array.isArray(contents[0]?.parts) ? contents[0].parts : [];
+    if (parts.length === 1 && typeof parts[0]?.text === 'string') {
+      return parts[0].text;
+    }
+    if (typeof contents[0]?.text === 'string' && !parts.length) {
+      return contents[0].text;
+    }
+  }
+  const blocks: any[] = [];
+  for (const msg of contents) {
+    const parts = Array.isArray(msg?.parts) ? msg.parts : [];
+    const textParts: any[] = [];
+    for (const p of parts) {
+      if (typeof p?.text === 'string' && p.text) {
+        textParts.push({ type: 'text', text: p.text });
+      } else if (p?.inlineData?.data && p?.inlineData?.mimeType) {
+        const mt = String(p.inlineData.mimeType);
+        const blockType = mt.startsWith('image/')
+          ? 'image'
+          : mt.startsWith('audio/')
+            ? 'audio'
+            : mt.startsWith('video/')
+              ? 'video'
+              : 'document';
+        textParts.push({ type: blockType, mime_type: mt, data: String(p.inlineData.data) });
+      }
+    }
+    if (!textParts.length && typeof msg?.text === 'string' && msg.text) {
+      textParts.push({ type: 'text', text: msg.text });
+    }
+    if (!textParts.length) continue;
+    blocks.push({
+      type: msg?.role === 'model' || msg?.role === 'assistant' ? 'model_output' : 'user_input',
+      content: textParts,
+    });
+  }
+  if (!blocks.length) return '';
+  return blocks;
+}
+
+export function isRetryableTransientError(err: unknown): boolean {
+  const { code, message } = unwrapGeminiError(err);
+  if ([408, 429, 500, 502, 503, 504].includes(Number(code))) return true;
+  const low = String(message || (err as any)?.message || err || '').toLowerCase();
+  return (
+    low.includes('timeout') ||
+    low.includes('timed out') ||
+    low.includes('high demand') ||
+    low.includes('unavailable') ||
+    low.includes('overloaded') ||
+    low.includes('rate limit') ||
+    low.includes('resource_exhausted') ||
+    low.includes('econnreset') ||
+    low.includes('etimedout') ||
+    low.includes('fetch failed') ||
+    low.includes('socket hang up')
+  );
+}
+
+export function resolveBackgroundTimeoutConfig(env: NodeJS.ProcessEnv = process.env) {
+  const firstChunkMs = Math.max(
+    30_000,
+    Math.min(1_800_000, Number(env.AIKB_BG_FIRST_CHUNK_TIMEOUT_MS || 180_000) || 180_000)
+  );
+  const idleChunkMs = Math.max(
+    20_000,
+    Math.min(600_000, Number(env.AIKB_BG_IDLE_TIMEOUT_MS || 90_000) || 90_000)
+  );
+  const interactionMaxWaitMs = Math.max(
+    60_000,
+    Math.min(3_600_000, Number(env.AIKB_BG_HELIUM_MAX_WAIT_MS || 30 * 60 * 1000) || 30 * 60 * 1000)
+  );
+  const maxPrimaryRetries = Math.max(
+    0,
+    Math.min(6, Number(env.AIKB_BG_PRIMARY_RETRIES ?? 2))
+  );
+  return { firstChunkMs, idleChunkMs, interactionMaxWaitMs, maxPrimaryRetries };
+}
+
+export async function runBackgroundGeminiInteraction({
+  client,
+  model = DEFAULT_PRIMARY_TEXT_MODEL,
+  input,
+  systemInstruction = '',
+  thinkingLevel = 'HIGH',
+  resumeInteractionId = '',
+  isAborted = () => false,
+  onInteractionId,
+  onChunk,
+  pollIntervalMs = 2500,
+  maxWaitMs,
+  maxPollErrors = 8,
+}: {
+  client: any;
+  model?: string;
+  input?: string | any[];
+  systemInstruction?: string;
+  thinkingLevel?: string;
+  resumeInteractionId?: string;
+  isAborted?: () => boolean;
+  onInteractionId?: (id: string, status: string) => void | Promise<void>;
+  onChunk?: (text: string) => void;
+  pollIntervalMs?: number;
+  maxWaitMs?: number;
+  maxPollErrors?: number;
+}): Promise<{
+  completed: boolean;
+  cancelled?: boolean;
+  text: string;
+  interactionId: string;
+  usage: any;
+  error?: any;
+}> {
+  if (!client?.interactions || typeof client.interactions.create !== 'function' || typeof client.interactions.get !== 'function') {
+    throw new Error('Interactions API is unavailable on the configured Gemini client.');
+  }
+  const effectiveMaxWaitMs = maxWaitMs ?? resolveBackgroundTimeoutConfig().interactionMaxWaitMs;
+  const startedAt = Date.now();
+  let interactionId = String(resumeInteractionId || '').trim();
+
+  const cancelRemoteBestEffort = async () => {
+    if (!interactionId || typeof client.interactions.cancel !== 'function') return;
+    try {
+      await client.interactions.cancel(interactionId);
+    } catch {}
+  };
+
+  if (!interactionId) {
+    const resolvedLevel = resolveThinkingLevelForModel(thinkingLevel || 'HIGH', model).toLowerCase();
+    const createPayload: any = {
+      model,
+      input: convertContentsToInteractionInput(input),
+      background: true,
+      store: true,
+    };
+    if (systemInstruction) {
+      createPayload.system_instruction = String(systemInstruction);
+    }
+    if (['minimal', 'low', 'medium', 'high', 'xhigh'].includes(resolvedLevel)) {
+      createPayload.generation_config = { thinking_level: resolvedLevel };
+    }
+    const created = await client.interactions.create(createPayload);
+    interactionId = String(created?.id || '').trim();
+    const initialStatus = String(created?.status || 'in_progress');
+    if (!interactionId) {
+      throw new Error(`Gemini background interaction for ${model} did not return an interaction id.`);
+    }
+    await onInteractionId?.(interactionId, initialStatus);
+    if (initialStatus === 'completed') {
+      const text = extractInteractionOutputText(created);
+      if (text) onChunk?.(text);
+      return { completed: true, text, interactionId, usage: created?.usage || null };
+    }
+    if (initialStatus === 'failed' || initialStatus === 'cancelled') {
+      const errMsg = String(created?.error?.message || created?.error || `Interaction ${initialStatus}`);
+      return {
+        completed: false,
+        cancelled: initialStatus === 'cancelled',
+        text: '',
+        interactionId,
+        usage: created?.usage || null,
+        error: new Error(errMsg),
+      };
+    }
+  } else {
+    await onInteractionId?.(interactionId, 'in_progress');
+  }
+
+  let pollErrors = 0;
+  let pollAttempt = 0;
+  while (Date.now() - startedAt < effectiveMaxWaitMs) {
+    if (isAborted()) {
+      await cancelRemoteBestEffort();
+      return {
+        completed: false,
+        cancelled: true,
+        text: '',
+        interactionId,
+        usage: null,
+        error: new Error('Background interaction cancelled by user.'),
+      };
+    }
+    const delayMs = pollAttempt === 0
+      ? Math.max(250, pollIntervalMs)
+      : pollAttempt < 4
+        ? Math.max(400, Math.round(pollIntervalMs * 1.4))
+        : Math.max(500, Math.round(pollIntervalMs * 2.2));
+    await sleepWithAbort(Math.min(delayMs, 6000), isAborted);
+    if (isAborted()) {
+      await cancelRemoteBestEffort();
+      return {
+        completed: false,
+        cancelled: true,
+        text: '',
+        interactionId,
+        usage: null,
+        error: new Error('Background interaction cancelled by user.'),
+      };
+    }
+    pollAttempt += 1;
+
+    let current: any;
+    try {
+      current = await client.interactions.get(interactionId);
+      pollErrors = 0;
+    } catch (pollErr: unknown) {
+      pollErrors += 1;
+      if (!isRetryableTransientError(pollErr) || pollErrors >= maxPollErrors) {
+        return {
+          completed: false,
+          text: '',
+          interactionId,
+          usage: null,
+          error: pollErr,
+        };
+      }
+      const backoffMs = Math.min(20_000, 1500 * Math.pow(2, Math.min(pollErrors, 4)));
+      await sleepWithAbort(backoffMs, isAborted);
+      continue;
+    }
+
+    const status = String(current?.status || '');
+    if (status === 'completed') {
+      const text = extractInteractionOutputText(current);
+      if (!text.trim()) {
+        return {
+          completed: false,
+          text: '',
+          interactionId,
+          usage: current?.usage || null,
+          error: new Error(`Gemini (${model}) background interaction completed with empty output.`),
+        };
+      }
+      onChunk?.(text);
+      return { completed: true, text, interactionId, usage: current?.usage || null };
+    }
+    if (status === 'failed' || status === 'cancelled') {
+      const errMsg = String(current?.error?.message || current?.error || `Gemini (${model}) interaction ${status}.`);
+      return {
+        completed: false,
+        cancelled: status === 'cancelled',
+        text: '',
+        interactionId,
+        usage: current?.usage || null,
+        error: Object.assign(new Error(errMsg), { status: status === 'cancelled' ? 499 : 502 }),
+      };
+    }
+  }
+
+  return {
+    completed: false,
+    text: '',
+    interactionId,
+    usage: null,
+    error: Object.assign(
+      new Error(`Gemini (${model}) background interaction exceeded ${Math.round(effectiveMaxWaitMs / 60_000)}m max wait (interactionId=${interactionId}).`),
+      { name: 'TimeoutError', status: 504 }
+    ),
+  };
 }
 
 export interface AiRuntimeDeps {
@@ -243,34 +529,80 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
     {
       keys: providedKeys = null,
       workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
-    }: { keys?: string[] | null; workspaceId?: string } = {}
+      timeoutMs = 5000,
+      abortSignal = null,
+      role = 'query',
+      onError,
+    }: {
+      keys?: string[] | null;
+      workspaceId?: string;
+      timeoutMs?: number;
+      abortSignal?: AbortSignal | null;
+      role?: 'query' | 'document';
+      onError?: (err: unknown) => void;
+    } = {}
   ): Promise<number[][]> => {
+    if (abortSignal?.aborted) return [];
     const cleanClauses = (Array.isArray(clauses) ? clauses : [])
       .map(c => String(c || '').trim().slice(0, 600))
       .filter(Boolean)
-      .slice(0, 6);
+      .slice(0, 36);
     if (!cleanClauses.length) return [];
     const keys = Array.isArray(providedKeys) && providedKeys.length ? providedKeys : getGeminiApiKeys();
     if (!keys.length) return [];
+    const prefix = role === 'document' ? 'title: none | text: ' : 'task: search result | query: ';
+    const batches: string[][] = [];
+    for (let i = 0; i < cleanClauses.length; i += 6) {
+      batches.push(cleanClauses.slice(i, i + 6));
+    }
+    const perAttemptTimeoutMs = Math.max(1000, Math.min(20_000, Number(timeoutMs) || 5000));
     const tracker = deps.getCooldownTrackerForWorkspace(workspaceId);
     const orderedKeys = getOrderedKeyEntries(keys, 0, tracker);
+    let lastErr: unknown = null;
     for (let pos = 0; pos < orderedKeys.length; pos++) {
+      if (abortSignal?.aborted) return [];
       const { idx, apiKey } = orderedKeys[pos];
       const ai = await getServerAiClient({ slotIndex: idx, apiKey });
       if (!ai) continue;
+
+      const attemptCtrl = new AbortController();
+      const onCallerAbort = () => {
+        try {
+          attemptCtrl.abort(abortSignal?.reason || new Error('Embedding aborted by caller'));
+        } catch {}
+      };
+      if (abortSignal) abortSignal.addEventListener('abort', onCallerAbort, { once: true });
+      const attemptTimer = setTimeout(() => {
+        try {
+          attemptCtrl.abort(new Error(`Embedding request timed out after ${perAttemptTimeoutMs}ms`));
+        } catch {}
+      }, perAttemptTimeoutMs);
+
       const runEmbed = async (client: any) => {
-        const resp = await client.models.embedContent({
-          model: 'gemini-embedding-2',
-          contents: cleanClauses.map(c => ({ parts: [{ text: `task: search result | query: ${c}` }] })),
-          config: { outputDimensionality: 256 },
-        });
-        return (resp?.embeddings || []).map((e: any) => e?.values || []).filter((v: number[]) => v.length === 256);
+        const allVectors: number[][] = [];
+        for (const batch of batches) {
+          const resp: any = await raceWithAbort(
+            client.models.embedContent({
+              model: 'gemini-embedding-2',
+              contents: batch.map(c => ({ parts: [{ text: `${prefix}${c}` }] })),
+              config: { outputDimensionality: 256, abortSignal: attemptCtrl.signal },
+            }),
+            attemptCtrl.signal,
+            `Embedding request timed out after ${perAttemptTimeoutMs}ms`
+          );
+          const vecs = (resp?.embeddings || [])
+            .map((e: any) => e?.values || [])
+            .filter((v: number[]) => v.length === 256);
+          allVectors.push(...vecs);
+        }
+        return allVectors;
       };
       try {
         let vectors: number[][];
         try {
           vectors = await runEmbed(ai);
         } catch (primaryErr: unknown) {
+          if (abortSignal?.aborted) return [];
           const { code: primaryCode } = unwrapGeminiError(primaryErr);
           const canFallbackVertex =
             isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
@@ -282,16 +614,29 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
         tracker.markSuccess(idx);
         return vectors;
       } catch (err: unknown) {
+        lastErr = err;
+        if (abortSignal?.aborted) return [];
         if (isKeyAuthOrDisabledError(err)) tracker.markKeyDisabled(idx);
         if (
           pos + 1 < orderedKeys.length &&
+          Number((err as { status?: unknown })?.status) !== 504 &&
           (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
         ) {
           tracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
           continue;
         }
-        return [];
+        break;
+      } finally {
+        clearTimeout(attemptTimer);
+        if (abortSignal) abortSignal.removeEventListener('abort', onCallerAbort);
       }
+    }
+    if (lastErr) {
+      const msg = String((lastErr as { message?: unknown })?.message || lastErr).slice(0, 240);
+      console.warn(`[embedClausesServer] embedding failed: ${msg}`);
+      try {
+        onError?.(lastErr);
+      } catch {}
     }
     return [];
   };
@@ -427,7 +772,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
           const useDualEnd = filterPlan.selectionMode === 'dual_end' && Boolean(dual.dualEnd);
           const singlePayload = useDualEnd ? dual.dualEnd! : dual.forward;
           const singleMode = useDualEnd ? 'dual_end' : 'listwise';
-          const fwdVerdict = await runPass(client, singlePayload.prompt, ThinkingLevel.LOW, singleMode);
+          const fwdVerdict = await runPass(client, singlePayload.prompt, ThinkingLevel.MINIMAL, singleMode);
           const fusedList = fuseDualOrderFilterVerdicts(cleanCandidates, fwdVerdict, null, { maxPool: cleanCandidates.length });
           const keptIdSet = new Set(fusedList.map((c: any) => c.id));
           const keepIds = fusedList.filter((c: any) => c.llmVerified).map((c: any) => c.id);
@@ -443,7 +788,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
             selectionMode: singleMode,
             reason: String(reason).slice(0, 160),
             modelUsed: 'gemini-3.5-flash-lite',
-            thinkingLevel: 'LOW',
+            thinkingLevel: 'MINIMAL',
           };
         }
         const [fwdRes, revRes] = await Promise.allSettled([
@@ -537,7 +882,6 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
       disabledKeys: tracker.getDisabledKeySet(keys),
     } as any);
     const requestDisabledKeys = new Set<number>();
-    let primaryTimeoutCount = 0;
     let lastErr: any = null;
     let aborted = false;
     let activeAttemptController: AbortController | null = null;
@@ -569,7 +913,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
       const timeoutMs = !hasMoreModels
         ? (highBudget ? 55000 : 45000)
         : !step.isFallbackModel
-        ? (primaryTimeoutCount > 0 ? 22000 : (highBudget ? 55000 : 32000))
+        ? (highBudget ? 55000 : 32000)
         : (highBudget ? 35000 : 28000);
 
       const attemptController = new AbortController();
@@ -637,42 +981,14 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
         lastErr = finalErr;
         if (aborted) break;
 
-        if (!step.isFallbackModel && timedOut) {
-          primaryTimeoutCount += 1;
-        }
-
-        if (isModelUnavailableError(finalErr)) {
-          const hasNonVertexSameModel = attempts
-            .slice(pos + 1)
-            .some(
-              (a: any) =>
-                a.model === step.model &&
-                !isVertexExpressKey(a.apiKey) &&
-                !requestDisabledKeys.has(a.idx)
-            );
-          if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) {
-            tracker.markModelUnavailable(step.model);
-          }
-        } else if (isKeyAuthOrDisabledError(finalErr)) {
-          tracker.markKeyDisabled(step.idx);
-          requestDisabledKeys.add(step.idx);
-        } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
-          tracker.markFallbackOverloaded(step.model);
-        } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
-          tracker.markPairCooldown(step.model, step.idx);
-        }
-
-        let nextPos = -1;
-        if (!step.isFallbackModel && timedOut && primaryTimeoutCount >= 2 && hasMoreModels) {
-          nextPos = attempts.findIndex(
-            (a: any, idx: number) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx)
-          );
-        }
-        if (nextPos === -1) {
-          nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
-        }
+        const nextPos = advanceCascadeOnFailure({
+          attempts,
+          currentPos: pos,
+          err: finalErr,
+          tracker,
+          requestDisabledKeys,
+        });
         if (nextPos === -1) break;
-        tracker.setPreferredKeyIndex(attempts[nextPos].idx);
         pos = nextPos - 1;
       } finally {
         clearTimeout(attemptTimer);

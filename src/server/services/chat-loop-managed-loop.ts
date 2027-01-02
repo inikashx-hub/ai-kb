@@ -1,8 +1,8 @@
 import type { ToolDeclarationLike } from '../../research/agents/gemini-usage.js';
 import { ThinkingLevel, } from '@google/genai';
-import { DEFAULT_PRIMARY_TEXT_MODEL, isKeyAuthOrDisabledError, isVertexExpressKey, resolveThinkingLevelForModel, unwrapGeminiError, } from '../../../server-keys.mjs';
+import { DEFAULT_PRIMARY_TEXT_MODEL, isKeyAuthOrDisabledError, isVertexExpressKey, resolveThinkingLevelForModel, shouldRotateGeminiKey, unwrapGeminiError, } from '../../../server-keys.mjs';
 import { isValidAgentRunId, } from '../../../server-runs.mjs';
-import { buildRoleFallbackModels, extractGeminiFunctionCalls, getKbToolDeclarations, makeThreadUid, } from '../../../web/lib/project-core.mjs';
+import { extractGeminiFunctionCalls, getKbToolDeclarations, makeThreadUid, } from '../../../web/lib/project-core.mjs';
 import { buildMcpGeminiToolDeclarations, MCP_DISCOVER_TOOL_NAME, prependSchemaHintsToDeclarations, } from '../../../web/lib/mcp-core.mjs';
 import { filterStudyArtifactToolsFromBundle, isStudyArtifactWidgetToolName, } from '../../../web/lib/mcp-protocol-core.mjs';
 import { SCS_READ_TOOL_DECLARATION, } from '../../../web/lib/mcp-shared-context-core.mjs';
@@ -28,8 +28,8 @@ import { ROOT_REAL, } from '../config/env.js';
 import { PTC_EXEC_DECLARATION, normalizePtcState, } from '../../../web/lib/iptc-core.mjs';
 import { bindPlanTemplateSlotsWithCascade, } from '../../../web/lib/agentic-plan-cache-core.mjs';
 import { applyEvpiChoiceToTurnParams, assessQueryClarificationEvpi, } from '../../../web/lib/proactivity-core.mjs';
-import { THINKING_LEVEL_MAP, iterateStreamWithAbort, raceWithAbort, sleepWithAbort, } from './ai-runtime.js';
-import { extractSubagentJsonSummary, pickSubagentModelForTier, } from './chat-loop-helpers.js';
+import { THINKING_LEVEL_MAP, isRetryableTransientError, iterateStreamWithAbort, raceWithAbort, resolveBackgroundTimeoutConfig, runBackgroundGeminiInteraction, sleepWithAbort, } from './ai-runtime.js';
+import { extractSubagentJsonSummary, } from './chat-loop-helpers.js';
 import { runCodingAgentLoop, } from './coding-agent-loop.js';
 import { compactGeminiContentsAppendOnly, } from './append-only-compaction.js';
 import { createCodingTurnRouter, evaluateFinalDiffCriticGate, extractLastRoundToolActivity, type CodingModelTierConfig, } from './coding-model-router.js';
@@ -45,6 +45,11 @@ interface GeminiClientLike {
     models: {
         generateContent: (params: LooseRecord) => Promise<LooseRecord>;
         generateContentStream: (params: LooseRecord) => Promise<AsyncIterable<LooseRecord>>;
+    };
+    interactions?: {
+        create?: (params: LooseRecord) => Promise<LooseRecord>;
+        get?: (id: string) => Promise<LooseRecord>;
+        cancel?: (id: string) => Promise<LooseRecord>;
     };
 }
 
@@ -101,6 +106,10 @@ interface ManagedLoopSrc extends LooseRecord {
     codingSessionId?: string;
     isAutonomous?: boolean;
     isBackground?: boolean;
+    pinPrimaryModel?: boolean;
+    allowFallback?: boolean;
+    resumeInteractionId?: string;
+    interactionId?: string;
     routineId?: string;
     domainPackId?: string;
     visualArtifacts?: boolean;
@@ -218,15 +227,11 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
         const connectedBrowserClientWs = deps.getConnectedBrowserClientWs();
         const isResume = Boolean(pausedState);
         const src: ManagedLoopSrc = (pausedState || params || {}) as ManagedLoopSrc;
-        const requestedPrimaryModel: string = String(src.requestedPrimaryModel || src.model || DEFAULT_PRIMARY_TEXT_MODEL);
-        const primaryModel: string = String(isResume ? src.model || requestedPrimaryModel : requestedPrimaryModel);
+        const requestedPrimaryModel: string = DEFAULT_PRIMARY_TEXT_MODEL;
+        const primaryModel: string = DEFAULT_PRIMARY_TEXT_MODEL;
         const requestedLevel: string = String(src.requestedLevel || src.thinkingLevel || 'HIGH');
         const threadRole: string = String(src.threadRole || 'worker');
-        const roleFallbackModels = Array.isArray(src.roleFallbackModels) && src.roleFallbackModels.length
-            ? src.roleFallbackModels
-            : Array.isArray(src.fallbackModels) && src.fallbackModels.length
-                ? src.fallbackModels
-                : buildRoleFallbackModels(primaryModel, threadRole);
+        const roleFallbackModels: string[] = [];
         const hydratedInitial = src.ropeRootHash && !Array.isArray(src.contents) ? hydrateCheckpointLoopContents(src) : null;
         const initialContents = hydratedInitial && hydratedInitial.messages.length
             ? hydratedInitial.messages
@@ -254,12 +259,13 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
         const wsCtx = (await localEdge?.getWorkspaceContextAsync?.(wsId)) || localEdge?.getWorkspaceContext?.(wsId) || null;
         const wsMcpRegistry = await deps.getMcpRegistryForWorkspaceAsync(wsId);
         const wsCooldownTracker = deps.getCooldownTrackerForWorkspace(wsId);
-        const useAdaptiveBanditRouting = Boolean(
-            src.enableAdaptiveRouting === true || process.env.AIKB_ENABLE_ADAPTIVE_ROUTING === '1'
-        );
-        const defaultRoutingMode: 'auto' | 'deterministic' = useAdaptiveBanditRouting ? 'auto' : 'deterministic';
-        const wsPilotRouter = useAdaptiveBanditRouting ? deps.getPilotRouterForWorkspace(wsId) : null;
-        const wsCscrRouter = useAdaptiveBanditRouting ? deps.getCscrRouterForWorkspace(wsId) : null;
+        const isBackgroundQualityMode = Boolean(src.isBackground && src.pinPrimaryModel !== false);
+        const bgTimeouts = resolveBackgroundTimeoutConfig();
+        const effectiveFallbackModels: string[] = [];
+        const resumeInteractionId = String(src.resumeInteractionId || src.interactionId || '').trim().slice(0, 200);
+        const useAdaptiveBanditRouting = false;
+        const wsPilotRouter = null;
+        const wsCscrRouter = null;
         const wsThunkPool = deps.getThunkPoolForWorkspace(wsId);
         const wsPlanCache = deps.getPlanCacheForWorkspace?.(wsId) || null;
         const chargeCompactionQuotaOnce = ({ creditKey, model }: { creditKey: string; model?: string }) => {
@@ -459,9 +465,15 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                 return activeAbortCtrl?.signal;
             },
             citedSources: initialSources.map((s) => ({ ...s })),
-            embedClauses: (clauses: string[]) => deps.embedClausesServer(clauses),
+            embedClauses: (clauses: string[]) => deps.embedClausesServer(clauses, {
+                keys,
+                workspaceId: wsId,
+                abortSignal: activeAbortCtrl?.signal || null,
+            }),
             filterCandidates: (payload: LooseRecord) => deps.filterCandidatesServer({
                 ...payload,
+                keys,
+                workspaceId: wsId,
                 isAborted: () => Boolean(isAborted() || activeAbortCtrl?.signal?.aborted),
             }),
         };
@@ -483,16 +495,20 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
             : null;
         const compactionMode = String(src.compactionMode || (isCodePackForRun ? 'append_only_watermark' : 'recap_hybrid'));
         let pausedResult: PausedResultLike | null = null;
-        const invokeWithClientFallback = async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, fn }: {
+        const invokeWithClientFallback = async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, canRetry, fn }: {
             step: LoopStepArg;
             hasMoreModels: boolean;
             primaryTimeoutCount: number;
             effectiveLevel: string;
+            canRetry?: () => boolean;
             fn: (client: GeminiClientLike, thinkingLevelEnum: unknown, sig: AbortSignal, bumpTimer: () => void) => Promise<unknown>;
         }) => {
             const effectiveThinkingLevel = (THINKING_LEVEL_MAP as Record<string, ThinkingLevel>)[effectiveLevel] || ThinkingLevel.HIGH;
-            let firstChunkTimeoutMs;
-            if (!hasMoreModels) {
+            let firstChunkTimeoutMs: number;
+            if (isBackgroundQualityMode) {
+                firstChunkTimeoutMs = bgTimeouts.firstChunkMs;
+            }
+            else if (!hasMoreModels) {
                 firstChunkTimeoutMs = effectiveLevel === 'XHIGH' ? 70000 : effectiveLevel === 'HIGH' ? 55000 : 38000;
             }
             else if (!step.isFallbackModel) {
@@ -502,64 +518,82 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
             else {
                 firstChunkTimeoutMs = effectiveLevel === 'HIGH' ? 35000 : effectiveLevel === 'LOW' ? 18000 : 25000;
             }
-            const idleChunkTimeoutMs = 20000;
-            const ctrl = new AbortController();
-            activeAbortCtrl = ctrl;
-            registerController(ctrl);
-            let timedOut = false;
-            let attemptTimer = setTimeout(() => {
-                timedOut = true;
-                ctrl.abort(new Error(`Gemini request timed out after ${Math.round(firstChunkTimeoutMs / 1000)}s`));
-            }, firstChunkTimeoutMs);
-            const bumpTimer = () => {
-                clearTimeout(attemptTimer);
-                attemptTimer = setTimeout(() => {
-                    timedOut = true;
-                    ctrl.abort(new Error(`Gemini stream stalled after ${Math.round(idleChunkTimeoutMs / 1000)}s`));
-                }, idleChunkTimeoutMs);
-            };
+            const idleChunkTimeoutMs = isBackgroundQualityMode ? bgTimeouts.idleChunkMs : 20000;
+            const maxPrimaryRetries = isBackgroundQualityMode && !step.isFallbackModel ? bgTimeouts.maxPrimaryRetries : 0;
             const primaryAi = await deps.getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey });
             if (!primaryAi) {
-                clearTimeout(attemptTimer);
                 throw new Error('Failed to construct Gemini client');
             }
-            try {
+            for (let retryIdx = 0; retryIdx <= maxPrimaryRetries; retryIdx++) {
+                const ctrl = new AbortController();
+                activeAbortCtrl = ctrl;
+                registerController(ctrl);
+                let timedOut = false;
+                let attemptTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+                    timedOut = true;
+                    ctrl.abort(new Error(`Gemini request timed out after ${Math.round(firstChunkTimeoutMs / 1000)}s`));
+                }, firstChunkTimeoutMs);
+                const clearAttemptTimer = () => {
+                    if (attemptTimer) {
+                        clearTimeout(attemptTimer);
+                        attemptTimer = null;
+                    }
+                };
+                const bumpTimer = () => {
+                    clearAttemptTimer();
+                    attemptTimer = setTimeout(() => {
+                        timedOut = true;
+                        ctrl.abort(new Error(`Gemini stream stalled after ${Math.round(idleChunkTimeoutMs / 1000)}s`));
+                    }, idleChunkTimeoutMs);
+                };
                 try {
-                    return await raceWithAbort(fn(primaryAi, effectiveThinkingLevel, ctrl.signal, bumpTimer), ctrl.signal, `Gemini (${step.model}) aborted or timed out`);
-                }
-                catch (primaryErr) {
-                    const { code: primaryCode } = unwrapGeminiError(primaryErr);
-                    const canFallbackVertex = !isAborted() &&
-                        !timedOut &&
-                        isVertexExpressKey(String(step.apiKey || '')) &&
-                        [400, 401, 403, 404].includes(primaryCode);
-                    if (!canFallbackVertex)
-                        throw primaryErr;
-                    const vertexAi = await deps.getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey, useVertex: true });
-                    if (!vertexAi)
-                        throw primaryErr;
                     try {
-                        return await raceWithAbort(fn(vertexAi, effectiveThinkingLevel, ctrl.signal, bumpTimer), ctrl.signal, `Gemini (${step.model}) Vertex aborted or timed out`);
+                        return await raceWithAbort(fn(primaryAi, effectiveThinkingLevel, ctrl.signal, bumpTimer), ctrl.signal, `Gemini (${step.model}) aborted or timed out`);
                     }
-                    catch (vertexErr) {
-                        throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+                    catch (primaryErr) {
+                        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+                        const canFallbackVertex = !isAborted() &&
+                            !timedOut &&
+                            isVertexExpressKey(String(step.apiKey || '')) &&
+                            [400, 401, 403, 404].includes(primaryCode);
+                        if (!canFallbackVertex)
+                            throw primaryErr;
+                        const vertexAi = await deps.getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey, useVertex: true });
+                        if (!vertexAi)
+                            throw primaryErr;
+                        try {
+                            return await raceWithAbort(fn(vertexAi, effectiveThinkingLevel, ctrl.signal, bumpTimer), ctrl.signal, `Gemini (${step.model}) Vertex aborted or timed out`);
+                        }
+                        catch (vertexErr) {
+                            throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+                        }
                     }
                 }
-            }
-            catch (err) {
-                if (timedOut) {
-                    throw Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), {
-                        name: 'TimeoutError',
-                        status: 504,
-                    });
+                catch (err) {
+                    clearAttemptTimer();
+                    const finalErr = timedOut
+                        ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), {
+                            name: 'TimeoutError',
+                            status: 504,
+                        })
+                        : err;
+                    const retryAllowed = retryIdx < maxPrimaryRetries &&
+                        !isAborted() &&
+                        (typeof canRetry === 'function' ? canRetry() : true) &&
+                        isRetryableTransientError(finalErr);
+                    if (!retryAllowed) {
+                        throw finalErr;
+                    }
+                    const backoffMs = Math.min(15_000, 2000 * Math.pow(2, retryIdx));
+                    await sleepWithAbort(backoffMs, isAborted);
                 }
-                throw err;
+                finally {
+                    clearAttemptTimer();
+                    activeAbortCtrl = null;
+                    registerController(null);
+                }
             }
-            finally {
-                clearTimeout(attemptTimer);
-                activeAbortCtrl = null;
-                registerController(null);
-            }
+            throw new Error(`Gemini (${step.model}) exhausted background retry attempts.`);
         };
         const inferLegoTier = (mName: unknown) => {
             const low = String(mName || '').toLowerCase();
@@ -692,6 +726,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                 let lastErr: unknown = null;
                 const out = (await summarizeExpressLoopHistory({
                     prompt,
+                    models: [DEFAULT_PRIMARY_TEXT_MODEL],
                     keys,
                     isAborted,
                     onError: (err) => { lastErr = err; },
@@ -705,7 +740,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
             toolCtx.runUltracodeJudge = async ({ prompt }: { prompt?: string } = {}) => {
                 if (!prompt)
                     return '';
-                const out = (await summarizeExpressLoopHistory({ prompt, keys, isAborted })) as string | { text?: unknown; summary?: unknown } | null;
+                const out = (await summarizeExpressLoopHistory({ prompt, models: [DEFAULT_PRIMARY_TEXT_MODEL], keys, isAborted })) as string | { text?: unknown; summary?: unknown } | null;
                 return typeof out === 'string' ? out : String(out?.text || out?.summary || '');
             };
             toolCtx.runUltracodeCandidate = async ({ spec, candidateSession, baseCommit, pdrPrompt }: {
@@ -774,8 +809,8 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                 let candFinalText = '';
                 await runManagedToolLoop({
                     keys,
-                    primaryModel,
-                    fallbackModels: roleFallbackModels.filter((m: string) => m !== primaryModel),
+                    primaryModel: DEFAULT_PRIMARY_TEXT_MODEL,
+                    fallbackModels: [],
                     requestedLevel,
                     workerOffset,
                     cooldownTracker: wsCooldownTracker,
@@ -789,9 +824,11 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                     contextIndex: null,
                     enableFocusTools: false,
                     taskQuery: taskPrompt,
-                    routingMode: defaultRoutingMode,
-                    banditRouter: wsPilotRouter,
-                    cscrRouter: wsCscrRouter,
+                    routingMode: 'deterministic',
+                    latencyMode: (isBackgroundQualityMode ? 'background_quality' : 'default') as 'background_quality' | 'default',
+                    pinPrimaryModel: true,
+                    banditRouter: null,
+                    cscrRouter: null,
                     enableStepRoleRouting: false,
                     threadRole: 'side',
                     quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
@@ -808,7 +845,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                         includeSandbox: false,
                     }),
                     onQuotaCharge: chargeCompactionQuotaOnce,
-                    summarizeHistory: ({ prompt, models }: { prompt?: string; models?: string[] }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
+                    summarizeHistory: ({ prompt }: { prompt?: string; models?: string[] }) => summarizeExpressLoopHistory({ prompt, models: [DEFAULT_PRIMARY_TEXT_MODEL], keys, isAborted }),
                     isAborted,
                     sleepFn: sleepWithAbort,
                     generateRound: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, toolDeclarations: decls }: GenerateRoundArg) => invokeWithClientFallback({
@@ -1179,11 +1216,278 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                 };
             }
         }
+        if (
+            src.isBackground &&
+            ((isResume && Boolean(resumeInteractionId)) || (!toolsEnabled && !src.pendingCall))
+        ) {
+            const orderedKeys = deps.getOrderedKeyEntries(keys);
+            const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, primaryModel);
+            let lastErr: unknown = null;
+            let usedInteractionId = resumeInteractionId;
+            let usedClient = false;
+            for (const { idx, apiKey } of orderedKeys) {
+                if (isAborted()) {
+                    return {
+                        completed: false,
+                        cancelled: true,
+                        pausedForApproval: false,
+                        pausedForTakeover: false,
+                        approval: null,
+                        lastErr: new Error('Background interaction cancelled by user.'),
+                        compactionSummary: latestCompactionSummary,
+                        contextIndex: latestContextIndex,
+                        meta: {
+                            model: primaryModel,
+                            fallbackFrom: '',
+                            thinkingLevel: effectiveLevelKey,
+                            requestedThinkingLevel: requestedLevel,
+                            ...(usedInteractionId ? { interactionId: usedInteractionId } : {}),
+                        },
+                    };
+                }
+                const interClient = (await deps.getServerAiClient({ slotIndex: idx, apiKey })) as GeminiClientLike | null;
+                if (!interClient?.interactions || typeof interClient.interactions.create !== 'function' || typeof interClient.interactions.get !== 'function') {
+                    continue;
+                }
+                usedClient = true;
+                callbacks.onMeta?.({
+                    model: primaryModel,
+                    fallbackFrom: '',
+                    thinkingLevel: effectiveLevelKey,
+                    requestedThinkingLevel: requestedLevel,
+                    ...(usedInteractionId ? { interactionId: usedInteractionId } : {}),
+                });
+                const maxAttempts = usedInteractionId ? 1 : bgTimeouts.maxPrimaryRetries + 1;
+                for (let attempt = 0; attempt < maxAttempts; attempt++) {
+                    if (isAborted()) {
+                        return {
+                            completed: false,
+                            cancelled: true,
+                            pausedForApproval: false,
+                            pausedForTakeover: false,
+                            approval: null,
+                            lastErr: new Error('Background interaction cancelled by user.'),
+                            compactionSummary: latestCompactionSummary,
+                            contextIndex: latestContextIndex,
+                            meta: {
+                                model: primaryModel,
+                                fallbackFrom: '',
+                                thinkingLevel: effectiveLevelKey,
+                                requestedThinkingLevel: requestedLevel,
+                                ...(usedInteractionId ? { interactionId: usedInteractionId } : {}),
+                            },
+                        };
+                    }
+                    let persistedId = usedInteractionId;
+                    try {
+                        const interRes = await runBackgroundGeminiInteraction({
+                            client: interClient,
+                            model: primaryModel,
+                            input: initialContents,
+                            systemInstruction,
+                            thinkingLevel: effectiveLevelKey,
+                            resumeInteractionId: usedInteractionId,
+                            isAborted,
+                            maxWaitMs: bgTimeouts.interactionMaxWaitMs,
+                            onInteractionId: async (id, status) => {
+                                persistedId = id;
+                                usedInteractionId = id;
+                                lastMeta = { ...lastMeta, model: primaryModel, fallbackFrom: '', thinkingLevel: effectiveLevelKey, interactionId: id };
+                                callbacks.onMeta?.({
+                                    model: primaryModel,
+                                    fallbackFrom: '',
+                                    thinkingLevel: effectiveLevelKey,
+                                    requestedThinkingLevel: requestedLevel,
+                                    interactionId: id,
+                                });
+                                callbacks.onRoundCheckpoint?.({
+                                    round: 0,
+                                    maxRounds: 1,
+                                    model: primaryModel,
+                                    thinkingLevel: effectiveLevelKey,
+                                    interactionId: id,
+                                    interactionStatus: status,
+                                    mode: 'interactions_background',
+                                    kind: 'chat',
+                                    threadId: String(toolCtx.threadId || ''),
+                                    checkpointedAt: new Date().toISOString(),
+                                });
+                            },
+                            onChunk: callbacks.onChunk,
+                        });
+                        if (interRes.completed) {
+                            wsCooldownTracker.clearKeyDisabled(idx);
+                            wsCooldownTracker.setPreferredKeyIndex(idx);
+                            return {
+                                completed: true,
+                                cancelled: false,
+                                pausedForApproval: false,
+                                pausedForTakeover: false,
+                                approval: null,
+                                lastErr: null,
+                                compactionSummary: latestCompactionSummary,
+                                contextIndex: latestContextIndex,
+                                meta: {
+                                    model: primaryModel,
+                                    fallbackFrom: '',
+                                    thinkingLevel: effectiveLevelKey,
+                                    requestedThinkingLevel: requestedLevel,
+                                    interactionId: interRes.interactionId,
+                                    ...(interRes.usage ? { usage: interRes.usage } : {}),
+                                    memoryTainted: turnTaintedReasons.length > 0,
+                                    taintReason: Array.from(new Set(turnTaintedReasons)).join('; ').slice(0, 180),
+                                },
+                            };
+                        }
+                        if (interRes.cancelled) {
+                            return {
+                                completed: false,
+                                cancelled: true,
+                                pausedForApproval: false,
+                                pausedForTakeover: false,
+                                approval: null,
+                                lastErr: interRes.error || new Error('Background interaction cancelled by user.'),
+                                compactionSummary: latestCompactionSummary,
+                                contextIndex: latestContextIndex,
+                                meta: {
+                                    model: primaryModel,
+                                    fallbackFrom: '',
+                                    thinkingLevel: effectiveLevelKey,
+                                    requestedThinkingLevel: requestedLevel,
+                                    interactionId: interRes.interactionId,
+                                },
+                            };
+                        }
+                        lastErr = interRes.error || new Error(`Gemini background interaction failed for ${primaryModel}`);
+                        if (persistedId) {
+                            return {
+                                completed: false,
+                                cancelled: false,
+                                pausedForApproval: false,
+                                pausedForTakeover: false,
+                                approval: null,
+                                lastErr,
+                                compactionSummary: latestCompactionSummary,
+                                contextIndex: latestContextIndex,
+                                meta: {
+                                    model: primaryModel,
+                                    fallbackFrom: '',
+                                    thinkingLevel: effectiveLevelKey,
+                                    requestedThinkingLevel: requestedLevel,
+                                    interactionId: persistedId,
+                                },
+                            };
+                        }
+                        if (isKeyAuthOrDisabledError(lastErr)) {
+                            wsCooldownTracker.markKeyDisabled(idx);
+                            break;
+                        }
+                        if (!isRetryableTransientError(lastErr) && !shouldRotateGeminiKey(lastErr)) {
+                            return {
+                                completed: false,
+                                cancelled: false,
+                                pausedForApproval: false,
+                                pausedForTakeover: false,
+                                approval: null,
+                                lastErr,
+                                compactionSummary: latestCompactionSummary,
+                                contextIndex: latestContextIndex,
+                                meta: {
+                                    model: primaryModel,
+                                    fallbackFrom: '',
+                                    thinkingLevel: effectiveLevelKey,
+                                    requestedThinkingLevel: requestedLevel,
+                                },
+                            };
+                        }
+                        if (attempt + 1 >= maxAttempts) {
+                            if (shouldRotateGeminiKey(lastErr)) {
+                                wsCooldownTracker.markPairCooldown(primaryModel, idx);
+                            }
+                            break;
+                        }
+                        const backoffMs = Math.min(15_000, 2000 * Math.pow(2, attempt));
+                        await sleepWithAbort(backoffMs, isAborted);
+                    }
+                    catch (err) {
+                        lastErr = err;
+                        if (persistedId) {
+                            return {
+                                completed: false,
+                                cancelled: isAborted(),
+                                pausedForApproval: false,
+                                pausedForTakeover: false,
+                                approval: null,
+                                lastErr,
+                                compactionSummary: latestCompactionSummary,
+                                contextIndex: latestContextIndex,
+                                meta: {
+                                    model: primaryModel,
+                                    fallbackFrom: '',
+                                    thinkingLevel: effectiveLevelKey,
+                                    requestedThinkingLevel: requestedLevel,
+                                    interactionId: persistedId,
+                                },
+                            };
+                        }
+                        if (isKeyAuthOrDisabledError(err)) {
+                            wsCooldownTracker.markKeyDisabled(idx);
+                            break;
+                        }
+                        if (!isRetryableTransientError(err) && !shouldRotateGeminiKey(err)) {
+                            return {
+                                completed: false,
+                                cancelled: isAborted(),
+                                pausedForApproval: false,
+                                pausedForTakeover: false,
+                                approval: null,
+                                lastErr,
+                                compactionSummary: latestCompactionSummary,
+                                contextIndex: latestContextIndex,
+                                meta: {
+                                    model: primaryModel,
+                                    fallbackFrom: '',
+                                    thinkingLevel: effectiveLevelKey,
+                                    requestedThinkingLevel: requestedLevel,
+                                },
+                            };
+                        }
+                        if (attempt + 1 >= maxAttempts) {
+                            if (shouldRotateGeminiKey(err)) {
+                                wsCooldownTracker.markPairCooldown(primaryModel, idx);
+                            }
+                            break;
+                        }
+                        const backoffMs = Math.min(15_000, 2000 * Math.pow(2, attempt));
+                        await sleepWithAbort(backoffMs, isAborted);
+                    }
+                }
+            }
+            if (usedClient && lastErr) {
+                return {
+                    completed: false,
+                    cancelled: isAborted(),
+                    pausedForApproval: false,
+                    pausedForTakeover: false,
+                    approval: null,
+                    lastErr,
+                    compactionSummary: latestCompactionSummary,
+                    contextIndex: latestContextIndex,
+                    meta: {
+                        model: primaryModel,
+                        fallbackFrom: '',
+                        thinkingLevel: effectiveLevelKey,
+                        requestedThinkingLevel: requestedLevel,
+                        ...(usedInteractionId ? { interactionId: usedInteractionId } : {}),
+                    },
+                };
+            }
+        }
         if (!toolsEnabled && !src.pendingCall) {
             const loopRes = await runManagedToolLoop({
                 keys,
                 primaryModel,
-                fallbackModels: roleFallbackModels,
+                fallbackModels: [],
                 requestedLevel,
                 workerOffset,
                 cooldownTracker: wsCooldownTracker,
@@ -1197,10 +1501,12 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                 contextIndex: latestContextIndex,
                 enableFocusTools: false,
                 taskQuery: userIntentText,
-                routingMode: defaultRoutingMode,
-                banditRouter: wsPilotRouter,
-                cscrRouter: wsCscrRouter,
-                enableStepRoleRouting: useAdaptiveBanditRouting,
+                routingMode: 'deterministic',
+                latencyMode: (isBackgroundQualityMode ? 'background_quality' : 'default') as 'background_quality' | 'default',
+                pinPrimaryModel: true,
+                banditRouter: null,
+                cscrRouter: null,
+                enableStepRoleRouting: false,
                 threadRole,
                 quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
                 quotaToday: deps.readQuotaTodaySnapshot(),
@@ -1219,39 +1525,44 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                 thunkPool: wsThunkPool,
                 onQuotaCharge: chargeCompactionQuotaOnce,
                 saveArtifact: toolCtx.runId ? (art: LooseRecord) => serverRunStore.saveArtifact({ ...art, runId: toolCtx.runId }) : null,
-                summarizeHistory: ({ prompt, models }: { prompt?: string; models?: string[] }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
+                summarizeHistory: ({ prompt }: { prompt?: string; models?: string[] }) => summarizeExpressLoopHistory({ prompt, models: [DEFAULT_PRIMARY_TEXT_MODEL], keys, isAborted }),
                 isAborted,
                 sleepFn: sleepWithAbort,
                 generateRound: async () => ({ functionCalls: [], text: '' }),
-                streamFinalAnswer: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, onChunk }: StreamFinalArg) => invokeWithClientFallback({
-                    step,
-                    hasMoreModels,
-                    primaryTimeoutCount,
-                    effectiveLevel,
-                    fn: async (client: GeminiClientLike, thinkingLevelEnum: unknown, sig: AbortSignal, bumpTimer: () => void) => {
-                        const stream = await client.models.generateContentStream({
-                            model: step.model,
-                            contents: activeContents,
-                            config: {
-                                systemInstruction: sysInst,
-                                thinkingConfig: { thinkingLevel: thinkingLevelEnum },
-                                abortSignal: sig,
-                            },
-                        });
-                        let full = '';
-                        for await (const chunk of iterateStreamWithAbort(stream, sig)) {
-                            if (isAborted())
-                                break;
-                            bumpTimer();
-                            const text = typeof chunk?.text === 'string' ? chunk.text : '';
-                            if (text) {
-                                full += text;
-                                onChunk?.(text);
+                streamFinalAnswer: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, onChunk }: StreamFinalArg) => {
+                    let emittedAnyChunk = false;
+                    return invokeWithClientFallback({
+                        step,
+                        hasMoreModels,
+                        primaryTimeoutCount,
+                        effectiveLevel,
+                        canRetry: () => !emittedAnyChunk,
+                        fn: async (client: GeminiClientLike, thinkingLevelEnum: unknown, sig: AbortSignal, bumpTimer: () => void) => {
+                            const stream = await client.models.generateContentStream({
+                                model: step.model,
+                                contents: activeContents,
+                                config: {
+                                    systemInstruction: sysInst,
+                                    thinkingConfig: { thinkingLevel: thinkingLevelEnum },
+                                    abortSignal: sig,
+                                },
+                            });
+                            let full = '';
+                            for await (const chunk of iterateStreamWithAbort(stream, sig)) {
+                                if (isAborted())
+                                    break;
+                                bumpTimer();
+                                const text = typeof chunk?.text === 'string' ? chunk.text : '';
+                                if (text) {
+                                    emittedAnyChunk = true;
+                                    full += text;
+                                    onChunk?.(text);
+                                }
                             }
-                        }
-                        return full;
-                    },
-                }),
+                            return full;
+                        },
+                    });
+                },
                 executeCallBatch: async () => ({ paused: false, responseParts: [] }),
                 onMeta: (m: LooseRecord & { model?: string; fallbackFrom?: string; thinkingLevel?: string; requestedThinkingLevel?: string }) => {
                     lastMeta = { ...lastMeta, ...m };
@@ -1280,6 +1591,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
             });
             return {
                 completed: loopRes.completed,
+                cancelled: isAborted(),
                 pausedForApproval: false,
                 pausedForTakeover: false,
                 approval: null,
@@ -1337,7 +1649,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
         const baseLoopParams = {
             keys,
             primaryModel,
-            fallbackModels: roleFallbackModels,
+            fallbackModels: effectiveFallbackModels,
             requestedLevel,
             workerOffset,
             cooldownTracker: wsCooldownTracker,
@@ -1354,10 +1666,12 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
             dtocState: latestDtocState,
             contextIndex: latestContextIndex,
             taskQuery: userIntentText,
-            routingMode: defaultRoutingMode,
-            banditRouter: wsPilotRouter,
-            cscrRouter: wsCscrRouter,
-            enableStepRoleRouting: useAdaptiveBanditRouting,
+            routingMode: 'deterministic' as const,
+            latencyMode: (isBackgroundQualityMode ? 'background_quality' : 'default') as 'background_quality' | 'default',
+            pinPrimaryModel: true,
+            banditRouter: null,
+            cscrRouter: null,
+            enableStepRoleRouting: false,
             threadRole,
             quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
             quotaToday: deps.readQuotaTodaySnapshot(),
@@ -1405,12 +1719,12 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
             observationMaskMinChars: src.observationMaskMinChars ?? 480,
             currentWorktreeEpoch: Number.isFinite(Number(src.worktreeEpoch)) ? Number(src.worktreeEpoch) : null,
             escalationAdapter: null,
-            codingTurnRouter: isCodeDomainPack(activePack) && src.enableTurnRouting !== false
+            codingTurnRouter: !isBackgroundQualityMode && isCodeDomainPack(activePack) && src.enableTurnRouting !== false
                 ? (() => {
                     const router = createCodingTurnRouter({
-                        primaryModel,
-                        fastModel: typeof src.fastModel === 'string' ? src.fastModel : undefined,
-                        frontierModel: typeof src.frontierModel === 'string' ? src.frontierModel : undefined,
+                        primaryModel: DEFAULT_PRIMARY_TEXT_MODEL,
+                        fastModel: DEFAULT_PRIMARY_TEXT_MODEL,
+                        frontierModel: DEFAULT_PRIMARY_TEXT_MODEL,
                         taskText: userIntentText,
                         planMode: Boolean(planModeActive),
                         allowCrossProviderToolTurns: false,
@@ -1537,11 +1851,13 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                 taskQuery: tq,
                 topicScope: ts,
                 keys: kList,
+                model: DEFAULT_PRIMARY_TEXT_MODEL,
+                fallbackModels: [],
                 cooldownTracker: tr,
                 workerOffset: wOff,
                 callGeminiJson: async ({ step, model, thinkingLevel, prompt, responseSchema }: { step: LoopStepArg; model: string; thinkingLevel: string; prompt: string; responseSchema: unknown }) => invokeWithClientFallback({
                     step,
-                    hasMoreModels: true,
+                    hasMoreModels: false,
                     primaryTimeoutCount: 0,
                     effectiveLevel: thinkingLevel,
                     fn: async (client: GeminiClientLike, thinkingLevelEnum: unknown, sig: AbortSignal, bumpTimer: () => void) => {
@@ -1567,7 +1883,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                     name: 'agentic_plan_cache',
                     args: { templateId: hitInfo?.templateId || '', stepCount: hitInfo?.stepCount || 0 },
                     status: 'done',
-                    summary: `APC cache hit (${hitInfo?.stepCount || 0} steps bound via ${hitInfo?.binderModel || 'gemini-3.5-flash-lite'})`,
+                    summary: `APC cache hit (${hitInfo?.stepCount || 0} steps bound via ${hitInfo?.binderModel || DEFAULT_PRIMARY_TEXT_MODEL})`,
                     layerLabel: 'APC · Test-Time Plan Cache',
                     durationMs: 1,
                     addedCiteKeys: [],
@@ -1578,7 +1894,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                         kind: 'apc_plan_hit',
                         toolName: String(hitInfo?.templateId || 'apc'),
                         status: 'done',
-                        summary: `APC cache hit: ${hitInfo?.stepCount || 0} steps bound by ${hitInfo?.binderModel || 'gemini-3.5-flash-lite'} (saved ${hitInfo?.roundsSaved || 1} Plan-Act rounds)`,
+                        summary: `APC cache hit: ${hitInfo?.stepCount || 0} steps bound by ${hitInfo?.binderModel || DEFAULT_PRIMARY_TEXT_MODEL} (saved ${hitInfo?.roundsSaved || 1} Plan-Act rounds)`,
                     });
                 }
             },
@@ -1619,7 +1935,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                     return { blocked: false };
                 }
                 : null,
-            summarizeHistory: ({ prompt, models }: { prompt?: string; models?: string[] }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
+            summarizeHistory: ({ prompt }: { prompt?: string; models?: string[] }) => summarizeExpressLoopHistory({ prompt, models: [DEFAULT_PRIMARY_TEXT_MODEL], keys, isAborted }),
             isAborted,
             sleepFn: sleepWithAbort,
             generateRound: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, toolDeclarations: decls }: GenerateRoundArg) => {

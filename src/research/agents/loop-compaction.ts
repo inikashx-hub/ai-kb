@@ -1079,16 +1079,31 @@ export function createGroundedProgressTracker() {
 
 function compactContentParts(parts: any[] = []) {
   if (!Array.isArray(parts)) return [];
-  return parts.map(p => {
-    if (!p || typeof p !== 'object') return {};
+  const compacted: Array<Record<string, any>> = [];
+  for (const p of parts) {
+    if (!p || typeof p !== 'object') continue;
     const out: Record<string, any> = {};
-    if (typeof p.text === 'string') out.text = p.text.slice(0, 24000);
+    if (typeof p.text === 'string' && p.text.length > 0) out.text = p.text.slice(0, 24000);
+    if (
+      p.inlineData &&
+      typeof p.inlineData === 'object' &&
+      typeof p.inlineData.mimeType === 'string' &&
+      typeof p.inlineData.data === 'string' &&
+      p.inlineData.mimeType.trim() &&
+      p.inlineData.data.length > 0
+    ) {
+      out.inlineData = {
+        mimeType: p.inlineData.mimeType.trim().slice(0, 96),
+        data: p.inlineData.data,
+      };
+    }
     if (p.functionCall) out.functionCall = { ...p.functionCall };
     if (p.functionResponse) out.functionResponse = { ...p.functionResponse };
     if (p.thoughtSignature) out.thoughtSignature = p.thoughtSignature;
     if (p.thought !== undefined) out.thought = p.thought;
-    return out;
-  });
+    if (Object.keys(out).length > 0) compacted.push(out);
+  }
+  return compacted;
 }
 
 function isFocusKnowledgeAnchorTurn(turn: any): boolean {

@@ -218,17 +218,18 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
     }
 
     const topK = Math.max(1, Math.min(8, Number(body.topK) || 5));
-    const useVectors = Boolean(body.useVectors);
-    const filterEnabled = body.filterEnabled !== false && useVectors && Boolean(query);
+    const wantsVectors = body.useVectors !== false && Boolean(query);
     const includeRadar = Boolean(body.includeRadar);
     const subject = String(body.subject || '').trim().slice(0, 60);
     const intent = String(body.intent || '').trim().slice(0, 40);
     const outcomeFilter = String(body.outcomeFilter || '').trim().slice(0, 40);
 
-    let effectiveSearchKeys: string[] | null = null;
-    if (useVectors || filterEnabled) {
-      effectiveSearchKeys = (await ctx.resolveEffectiveGeminiKeysForWorkspace(tenant.workspaceId)).keys;
+    let effectiveSearchKeys: string[] = [];
+    if (wantsVectors) {
+      effectiveSearchKeys = (await ctx.resolveEffectiveGeminiKeysForWorkspace(tenant.workspaceId)).keys || [];
     }
+    const useVectors = wantsVectors && effectiveSearchKeys.length > 0;
+    const filterEnabled = body.filterEnabled !== false && useVectors && Boolean(query);
 
     const ac = new AbortController();
     let clientClosed = false;
@@ -247,12 +248,17 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
         ...(intent ? { defaultIntent: intent } : {}),
         filterEnabled,
         abortSignal: ac.signal,
-        citedSources: [] as any[],
+        citedSources: [] as Array<Record<string, unknown>>,
         embedClauses: useVectors
-          ? (clauses: string[]) => ctx.embedClausesServer(clauses, { keys: effectiveSearchKeys, workspaceId: tenant.workspaceId })
+          ? (clauses: string[]) =>
+              ctx.embedClausesServer(clauses, {
+                keys: effectiveSearchKeys,
+                workspaceId: tenant.workspaceId,
+                abortSignal: ac.signal,
+              })
           : null,
         filterCandidates: filterEnabled
-          ? (payload: any) =>
+          ? (payload: Record<string, unknown>) =>
               ctx.filterCandidatesServer({
                 ...payload,
                 keys: effectiveSearchKeys,

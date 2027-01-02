@@ -3321,7 +3321,8 @@ test('P1-1: single-key 503 overload skips duplicate primary step, cools primary 
     primaryOverloadCooldownTtlMs: 45_000,
   });
 
-  const singleSeq = buildTextModelAttemptSequence({ keys: ['K_SINGLE'] });
+  const explicitFallbacks = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+  const singleSeq = buildTextModelAttemptSequence({ keys: ['K_SINGLE'], primaryModel: 'gemini-4-hydrogen', fallbackModels: explicitFallbacks });
   assert.equal(singleSeq[0].model, 'gemini-4-hydrogen');
   assert.equal(singleSeq[1].model, 'gemini-4-hydrogen');
   assert.equal(singleSeq[2].model, 'gemini-3.8-flash');
@@ -3333,7 +3334,7 @@ test('P1-1: single-key 503 overload skips duplicate primary step, cools primary 
   assert.equal(singleSeq[nextAfter503].model, 'gemini-3.8-flash');
 
   // Multi-key pool still rotates across distinct keys before fallback
-  const multiSeq = buildTextModelAttemptSequence({ keys: ['K1', 'K2'] });
+  const multiSeq = buildTextModelAttemptSequence({ keys: ['K1', 'K2'], primaryModel: 'gemini-4-hydrogen', fallbackModels: explicitFallbacks });
   assert.equal(findNextCascadeIndex(multiSeq, 0, err503), 1);
 
   // Single-key overload cooldown skips primary on next turn for 45s, then expires
@@ -3341,6 +3342,8 @@ test('P1-1: single-key 503 overload skips duplicate primary step, cools primary 
   assert.equal(tracker.getSkippedModels().has('gemini-4-hydrogen'), true);
   const nextTurnSeq = buildTextModelAttemptSequence({
     keys: ['K_SINGLE'],
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: explicitFallbacks,
     skippedModels: tracker.getSkippedModels(),
   });
   assert.equal(nextTurnSeq[0].model, 'gemini-3.8-flash');
@@ -3352,6 +3355,8 @@ test('P1-1: single-key 503 overload skips duplicate primary step, cools primary 
   // Even if every model including primary is in skippedModels, primary attempts remain as safety fallback
   const safetySeq = buildTextModelAttemptSequence({
     keys: ['K_SINGLE'],
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: explicitFallbacks,
     skippedModels: new Set([
       'gemini-4-hydrogen',
       'gemini-3.8-flash',

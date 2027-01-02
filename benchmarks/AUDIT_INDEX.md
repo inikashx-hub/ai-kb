@@ -26,4 +26,4 @@
 | **20** | **Leaf Data Structures & Graph Search Utilities** | **`COMPLETE`** *(retest 18/18 det., 0 bugs; PPR standalone 0/6 vs lex 3/6, -12.3% tok; 12/12 live OK; SHA-256 preserved)* | **`SIMPLIFY_DEFERRED`** *(18/18 G1 bugs incl. 2 P0 fixed; 22/22 tests pass; `P20-G2-01` open P2; ratchet 0 new drift)* | **`PENDING_DOGFOOD`** *(netDelta +101 `wc -l` LOC)* | `benchmarks/PHASE20_GATE{1,2,3}_AUDIT.md` |
 
 ## Pre-Existing Unrelated Failures
-Tracked in `benchmarks/PREEXISTING_FAILURES.md` (`PRE-01`–`PRE-05` resolved; `PRE-06`–`PRE-07` open `tests/server-mcp.test.mjs` strict-contract test mismatches, `PRE-08`–`PRE-09` open orphaned Phase 12 search `.test.ts` suites).
+Track in `benchmarks/PREEXISTING_FAILURES.md` (`PRE-01`–`PRE-05`, `PRE-08`–`PRE-09` resolved; `PRE-06`–`PRE-07` open `tests/server-mcp.test.mjs` strict-contract test mismatches).

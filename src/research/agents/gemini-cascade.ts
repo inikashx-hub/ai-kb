@@ -562,6 +562,59 @@ export function findNextCascadeIndex(
 }
 
 /**
+ * Shared failure transition for server cascade callers:
+ * - Delegates cooldown bookkeeping to `tracker.recordFailure(...)` (preserving primary/fallback/404/403/429 semantics).
+ * - On the first model-wide overload (`503`/`504`/timeout) of the primary model, puts the primary model on
+ *   cooldown and jumps directly to the next fallback model instead of stalling on remaining keys of the same model.
+ * - Falls back to `findNextCascadeIndex` for key-specific errors (`429`/`401`/`403`), `404`, fallback models,
+ *   or when no alternate model remains.
+ */
+export function advanceCascadeOnFailure({
+  attempts,
+  currentPos,
+  err,
+  tracker,
+  requestDisabledKeys,
+  primaryOverloadCooldownTtlMs = 45_000,
+}: {
+  attempts: CascadeAttemptStep[];
+  currentPos: number;
+  err: unknown;
+  tracker: Pick<
+    ReturnType<typeof createCooldownTracker>,
+    'recordFailure' | 'markFallbackOverloaded' | 'setPreferredKeyIndex'
+  >;
+  requestDisabledKeys: Set<number>;
+  primaryOverloadCooldownTtlMs?: number;
+}): number {
+  const step = attempts[currentPos];
+  if (!step) return -1;
+  tracker.recordFailure(step, err, attempts.slice(currentPos + 1), requestDisabledKeys);
+
+  let nextPos = -1;
+  if (!step.isFallbackModel && isModelWideOverloadError(err)) {
+    const nextFallbackIdx = attempts.findIndex(
+      (a, idx) =>
+        idx > currentPos &&
+        a.model !== step.model &&
+        !requestDisabledKeys.has(a.idx)
+    );
+    if (nextFallbackIdx !== -1) {
+      tracker.markFallbackOverloaded(step.model, primaryOverloadCooldownTtlMs);
+      nextPos = nextFallbackIdx;
+    }
+  }
+  if (nextPos === -1) {
+    nextPos = findNextCascadeIndex(attempts, currentPos, err, requestDisabledKeys);
+  }
+  if (nextPos !== -1) {
+    tracker.setPreferredKeyIndex(attempts[nextPos].idx);
+  }
+  return nextPos;
+}
+
+
+/**
  * Stateful cooldown tracker designed to persist via SQLite `runtime_kv_state`
  * across Cloudflare Durable Object alarms/wake-ups and Express restarts.
  */
@@ -894,7 +947,8 @@ export function createCooldownTracker({
 
 export interface PlanProactiveCascadeOptions extends BuildTextModelAttemptSequenceOptions {
   routingMode?: 'auto' | 'deterministic' | 'adaptive';
-  latencyMode?: 'default' | 'interactive';
+  latencyMode?: 'default' | 'interactive' | 'background_quality';
+  pinPrimaryModel?: boolean;
   banditRouter?: ReturnType<typeof import('./cascade-routers.js').createPilotBanditRouter> | null;
   cscrRouter?: ReturnType<typeof createCscrRouter> | null;
   enableStepRoleRouting?: boolean;
@@ -943,6 +997,7 @@ export function selectDeterministicModelCascade({
   stepRole = null,
   hasErrorSignal = false,
   latencyMode = 'default',
+  pinPrimaryModel = false,
 }: {
   primaryModel?: string;
   fallbackModels?: string[];
@@ -953,7 +1008,8 @@ export function selectDeterministicModelCascade({
   quotaPressure?: number;
   stepRole?: string | null;
   hasErrorSignal?: boolean;
-  latencyMode?: 'default' | 'interactive';
+  latencyMode?: 'default' | 'interactive' | 'background_quality';
+  pinPrimaryModel?: boolean;
 }) {
   const skipped = new Set<string>(
     Array.from(toIterableSet(skippedModels as Set<unknown> | Iterable<unknown> | null | undefined)).map((m) => String(m))
@@ -976,24 +1032,32 @@ export function selectDeterministicModelCascade({
           ? 'tool_output_parsing'
           : 'planning');
 
+  const keepPrimaryPinned = Boolean(pinPrimaryModel || latencyMode === 'background_quality');
   const highQuotaPressure = quotaPressure >= 0.85;
   const primaryIsAlreadyLite = /flash-lite/i.test(primaryModel);
   const interactiveFastFirst = latencyMode === 'interactive' && !isFinalSynthesis && !hasErrorSignal;
   const preferLite =
+    !keepPrimaryPinned &&
     !primaryIsAlreadyLite &&
     liteCandidate !== primaryModel &&
     !hasErrorSignal &&
     (highQuotaPressure || interactiveFastFirst || (!isFinalSynthesis && normalizedRole === 'tool_output_parsing'));
 
-  const selectedModel = preferLite ? liteCandidate : (pool.includes(primaryModel) ? primaryModel : pool[0]);
+  const selectedModel = keepPrimaryPinned
+    ? (primaryModel || pool[0])
+    : preferLite
+      ? liteCandidate
+      : (pool.includes(primaryModel) ? primaryModel : pool[0]);
   const orderedModels = [selectedModel, ...pool.filter((m) => m !== selectedModel)];
-  const decisionReason = preferLite
-    ? (highQuotaPressure
-        ? 'deterministic_quota_conserve'
-        : interactiveFastFirst
-          ? 'deterministic_interactive_fast_first'
-          : 'deterministic_tool_parse_lite')
-    : `deterministic_${normalizedRole}`;
+  const decisionReason = keepPrimaryPinned
+    ? 'pinned_primary_background_quality'
+    : preferLite
+      ? (highQuotaPressure
+          ? 'deterministic_quota_conserve'
+          : interactiveFastFirst
+            ? 'deterministic_interactive_fast_first'
+            : 'deterministic_tool_parse_lite')
+      : `deterministic_${normalizedRole}`;
 
   return {
     selectedModel,
@@ -1020,6 +1084,7 @@ export function planProactiveModelCascade({
   disabledKeys,
   routingMode,
   latencyMode = 'default',
+  pinPrimaryModel = false,
   banditRouter = null,
   cscrRouter = null,
   enableStepRoleRouting = false,
@@ -1054,8 +1119,10 @@ export function planProactiveModelCascade({
   let cscrDecision: ReturnType<ReturnType<typeof createCscrRouter>['routeStep']> | null = null;
 
   const effectiveRoutingMode =
-    routingMode ??
-    (banditRouter || cscrRouter || enableStepRoleRouting ? 'auto' : 'deterministic');
+    pinPrimaryModel || latencyMode === 'background_quality'
+      ? 'deterministic'
+      : routingMode ??
+        (banditRouter || cscrRouter || enableStepRoleRouting ? 'auto' : 'deterministic');
 
   if (effectiveRoutingMode === 'deterministic' || (effectiveRoutingMode === 'auto' && latencyMode === 'interactive' && !banditRouter && !cscrRouter && !enableStepRoleRouting)) {
     const quotaSnap =
@@ -1070,6 +1137,7 @@ export function planProactiveModelCascade({
       hasToolResults,
       quotaPressure: quotaSnap.pressure,
       latencyMode,
+      pinPrimaryModel,
     });
     selectedPrimary = det.selectedModel;
     orderedFallbacks = det.orderedModels.slice(1);

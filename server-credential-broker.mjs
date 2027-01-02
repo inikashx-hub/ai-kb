@@ -151,7 +151,7 @@ export function createBrokeredAiClient(brokerClient, slotIndex = 0, apiVersion =
           useVertex: Boolean(useVertex),
           model: req?.model,
           contents: req?.contents,
-          config: req?.config,
+          config: req?.config ? { ...req.config, abortSignal: undefined } : undefined,
         }),
     },
     decisions: {
@@ -175,6 +175,20 @@ export function createBrokeredAiClient(brokerClient, slotIndex = 0, apiVersion =
           req: safeReq,
         });
       },
+      get: async id =>
+        brokerClient.rpc('gemini.interactionsGet', {
+          slotIndex,
+          apiVersion,
+          useVertex: Boolean(useVertex),
+          id: String(id || '').trim(),
+        }),
+      cancel: async id =>
+        brokerClient.rpc('gemini.interactionsCancel', {
+          slotIndex,
+          apiVersion,
+          useVertex: Boolean(useVertex),
+          id: String(id || '').trim(),
+        }),
     },
   };
 }

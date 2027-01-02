@@ -110,7 +110,7 @@ export async function callBrowserGeminiGenerate(opts: {
 }): Promise<{ text: string; model: string; thinkingLevel: string }> {
   const keys = Array.isArray(opts.keys) && opts.keys.length ? opts.keys : loadBrowserKeyPool();
   const entries = getOrderedBrowserKeyEntries(keys);
-  const model = opts.primaryModel || "gemini-3.5-flash-lite";
+  const model = opts.primaryModel || "gemini-helium";
   const level = opts.requestedLevel || "HIGH";
   const timeoutMs = Number.isFinite(Number(opts.timeoutMs)) && Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 20000;
   if (!entries.length) {
@@ -175,7 +175,7 @@ export async function streamBrowserGeminiChat(opts: {
     contents: opts.contents,
     systemInstruction: opts.systemInstruction,
     requestedLevel: opts.requestedLevel,
-    primaryModel: opts.primaryModel || opts.fallbackModels?.[0] || "gemini-3.5-flash-lite",
+    primaryModel: "gemini-helium",
   });
   opts.onMeta?.({ model: res.model, thinkingLevel: res.thinkingLevel });
   if (res.text) opts.onChunk?.(res.text);

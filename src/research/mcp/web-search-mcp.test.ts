@@ -334,6 +334,10 @@ test('web-search-mcp Step 2-8: temporal routing, parallel clause fan-out, hybrid
     canonicalizeWebSearchUrl('https://example.com/post/?utm_source=x&id=7#top'),
     'https://example.com/post?id=7'
   );
+  assert.equal(
+    canonicalizeWebSearchUrl('https://www.rbi.org.in/policy/?utm_source=x#top'),
+    canonicalizeWebSearchUrl('https://rbi.org.in/policy')
+  );
 
   // Parallel fan-out expands multi-clause queries in deep/balanced, stays 1 in fast
   const fastPlan = planParallelWebSearchQueries({ query: 'compare MCP vs NLWeb and check 2026 benchmarks', mode: 'fast' });

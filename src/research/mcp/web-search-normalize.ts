@@ -2194,6 +2194,7 @@ export function canonicalizeWebSearchUrl(rawUrl = ""): string {
   if (!s || /[\u0000-\u001f\u007f]/.test(s) || !URL.canParse(s)) return "";
   const parsed = new URL(s);
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+  parsed.hostname = parsed.hostname.replace(/^www\./i, "");
   parsed.hash = "";
   for (const key of Array.from(parsed.searchParams.keys())) {
     if (/^(?:utm_|fbclid$|gclid$|mc_cid$|mc_eid$|ref$)/i.test(key)) {

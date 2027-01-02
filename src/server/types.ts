@@ -69,7 +69,17 @@ export interface ServerRuntimeContext {
   getLiveAiClient: (apiKey: string) => any;
   getGeminiApiKeys: () => string[];
   getOrderedKeyEntries: (keys: string[], offset?: number, cooldownTracker?: any) => KeyEntry[];
-  embedClausesServer: (clauses: string[], opts?: { keys?: string[] | null; workspaceId?: string }) => Promise<number[][]>;
+  embedClausesServer: (
+    clauses: string[],
+    opts?: {
+      keys?: string[] | null;
+      workspaceId?: string;
+      timeoutMs?: number;
+      abortSignal?: AbortSignal | null;
+      role?: 'query' | 'document';
+      onError?: (err: unknown) => void;
+    }
+  ) => Promise<number[][]>;
   filterCandidatesServer: (opts?: any) => Promise<any>;
   runGenerateContentCascade: (opts: any) => Promise<any>;
   getCooldownTrackerForWorkspace: (workspaceId?: string) => any;

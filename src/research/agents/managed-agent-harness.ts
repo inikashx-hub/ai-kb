@@ -215,6 +215,8 @@ export async function runManagedToolLoop({
   runSteps = [],
   taskQuery: rawTaskQuery = '',
   routingMode,
+  latencyMode = 'default',
+  pinPrimaryModel = false,
   banditRouter: rawBanditRouter = null,
   cscrRouter: rawCscrRouter = null,
   enableStepRoleRouting = false,
@@ -1050,6 +1052,8 @@ export async function runManagedToolLoop({
       enableStepRoleRouting: enableStepRoleRouting === true,
       hasCscrRouter,
       routingMode: effectiveRoutingMode,
+      latencyMode,
+      pinPrimaryModel,
     });
 
   let attempts = buildTextModelAttemptSequence({
@@ -1586,7 +1590,6 @@ export async function runManagedToolLoop({
           : {};
         activeLlmPhase = false;
         accumulateUsageMetadata(escalationState.usage, (gen?.usageMetadata as Record<string, unknown> | null | undefined) ?? null);
-        pinnedAttemptPos = -1;
         recordRouterOutcome({
           step: effectiveRoundStep,
           ok: true,
@@ -1614,6 +1617,9 @@ export async function runManagedToolLoop({
 
         const calls = Array.isArray(gen?.functionCalls) ? gen.functionCalls : [];
         const answerText = String(gen?.text || '');
+        if (calls.length > 0 && r < clampedMaxRounds - 1) {
+          pinnedAttemptPos = -1;
+        }
 
         if (calls.length > 0 && r < clampedMaxRounds - 1) {
           const repeatVerdict = repeatDetector.checkAndRecord(calls);

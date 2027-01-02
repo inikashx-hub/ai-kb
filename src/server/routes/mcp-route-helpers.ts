@@ -170,6 +170,8 @@ export function createSamplingHostFn(workspaceId: string, ctx: ServerRuntimeCont
       workspaceId,
       contents: isolated.contents,
       systemInstruction: isolated.systemInstruction,
+      primaryModel: 'gemini-helium',
+      fallbackModels: [],
       requestedLevel: 'LOW',
       res,
     });

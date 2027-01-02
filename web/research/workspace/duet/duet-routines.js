@@ -1280,9 +1280,9 @@ export function summarizeQuotaUsage(rawEvents = [], policyInput = {}, nowMs = Da
         updatedAt: new Date(nowMs).toISOString(),
     };
 }
-const THINKING_RANK = { LOW: 1, MEDIUM: 2, HIGH: 3, XHIGH: 4 };
+const THINKING_RANK = { MINIMAL: 0, LOW: 1, MEDIUM: 2, HIGH: 3, XHIGH: 4 };
 export function resolveQuotaAdaptiveThinking(requestedLevel = 'HIGH', quotaSummary = null, { isAutonomous = false } = {}) {
-    const cleanReq = ['LOW', 'MEDIUM', 'HIGH', 'XHIGH'].includes(String(requestedLevel || '').toUpperCase())
+    const cleanReq = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'].includes(String(requestedLevel || '').toUpperCase())
         ? String(requestedLevel).toUpperCase()
         : 'HIGH';
     if (!quotaSummary || typeof quotaSummary !== 'object') {

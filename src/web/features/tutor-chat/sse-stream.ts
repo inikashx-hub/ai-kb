@@ -99,6 +99,7 @@ import {
 } from "../tutor-coding.js";
 import { tcBridge } from "./bridge.js";
 import { mergeSleepFollowupDrafts, mergeSleepInferences } from "./ambient-gemini.js";
+import { extractSseDataLines } from "./sse-error.js";
 
 export function applyToolApprovalToThread(
   thread: any,
@@ -169,13 +170,17 @@ export async function consumeChatSseStream(
   thread: any,
   modelNode: any,
   opts: { initialText?: string } = {}
-): Promise<{ paused: boolean }> {
-  if (!resp.body) return { paused: false };
+): Promise<{ paused: boolean; completed: boolean; receivedError: boolean; streamTruncated: boolean }> {
+  if (!resp.body) {
+    return { paused: false, completed: false, receivedError: false, streamTruncated: true };
+  }
   const reader = resp.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
   let fullText = String(opts.initialText || modelNode.text || "");
   let paused = false;
+  let completed = false;
+  let receivedError = false;
   let lastRenderAt = 0;
 
   const scheduleRender = (force = false) => {
@@ -185,18 +190,9 @@ export async function consumeChatSseStream(
     if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
   };
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    const lines = buf.split("\n");
-    buf = lines.pop() || "";
-    for (const line of lines) {
-      if (!line.startsWith("data:")) continue;
-      const jsonStr = line.slice(5).trim();
-      if (!jsonStr || jsonStr === "[DONE]") continue;
-      try {
-        const evt = JSON.parse(jsonStr);
+  const processDataLine = (jsonStr: string) => {
+    try {
+      const evt = JSON.parse(jsonStr);
         if (evt.meta?.model) modelNode.model = evt.meta.model;
         if (evt.contextBudget) {
           appState.tutorLastServerContextBudget = evt.contextBudget;
@@ -317,16 +313,48 @@ export async function consumeChatSseStream(
         if (Array.isArray(evt.inferences) && evt.inferences.length) {
           mergeSleepInferences(evt.inferences);
         }
-        if (evt.done && evt.paused) {
-          paused = true;
+        if (evt.done) {
+          completed = true;
+          if (evt.paused) paused = true;
         }
         if (evt.error) {
-          fullText += `\n\nError: ${evt.error}`;
+          receivedError = true;
+          fullText += fullText ? `\n\nError: ${evt.error}` : `Error: ${evt.error}`;
           modelNode.text = fullText;
         }
-      } catch {}
+    } catch (parseErr) {
+      console.warn("[sse-stream] Skipping malformed SSE frame:", parseErr instanceof Error ? parseErr.message : String(parseErr));
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        buf += decoder.decode();
+        const flushed = extractSseDataLines(buf, true);
+        buf = flushed.remainder;
+        for (const jsonStr of flushed.dataLines) {
+          processDataLine(jsonStr);
+        }
+        break;
+      }
+      buf += decoder.decode(value, { stream: true });
+      const drained = extractSseDataLines(buf, false);
+      buf = drained.remainder;
+      for (const jsonStr of drained.dataLines) {
+        processDataLine(jsonStr);
+      }
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch (releaseErr) {
+      console.warn("[sse-stream] reader.releaseLock failed:", releaseErr instanceof Error ? releaseErr.message : String(releaseErr));
     }
   }
-  return { paused };
+
+  const streamTruncated = !completed && !receivedError && !paused;
+  return { paused, completed, receivedError, streamTruncated };
 }
 

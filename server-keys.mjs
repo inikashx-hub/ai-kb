@@ -13,6 +13,7 @@ export {
   shouldRotateGeminiKey,
   buildTextModelAttemptSequence,
   findNextCascadeIndex,
+  advanceCascadeOnFailure,
   createCooldownTracker,
   planProactiveModelCascade,
   computeQuotaPressureSnapshot,

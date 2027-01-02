@@ -15,6 +15,22 @@ function clamp(v, min, max, fallback = min) {
         return fallback;
     return Math.max(min, Math.min(max, n));
 }
+const NON_TEXT_GENERATION_MODEL_RE = /(?:^|[-_])(embed|embedding|tts|transcribe|live|audio|speech|image|banana|imagen|video|veo|omni|music|lyria|decision|genie)(?:$|[-_0-9])/i;
+const FLASH_LITE_MODEL_RE = /flash-lite/i;
+/**
+ * Return true for non-text-generation models (embeddings, TTS, audio/live,
+ * image, video, music, decision) whose quotas are separate from text RPM/RPD.
+ */
+export function isNonTextGenerationModel(model) {
+    return NON_TEXT_GENERATION_MODEL_RE.test(String(model || '').trim());
+}
+/**
+ * Return true for Flash-Lite models whose high filter/compaction/fallback
+ * volume should not lock out frontier or standard Flash text models.
+ */
+export function isFlashLiteModel(model) {
+    return FLASH_LITE_MODEL_RE.test(String(model || '').trim());
+}
 /**
  * Combine workspace rolling quotaSummary and tracker/quota_today.json counts
  * into a single normalized [0, 1] quota pressure snapshot.
@@ -48,6 +64,8 @@ export function computeQuotaPressureSnapshot({ quotaSummary = null, quotaToday =
         let frontierCalls = 0;
         let totalCalls = 0;
         for (const [m, rawCnt] of Object.entries(counts)) {
+            if (isNonTextGenerationModel(m) || isFlashLiteModel(m))
+                continue;
             const cnt = Math.max(0, Number(rawCnt) || 0);
             totalCalls += cnt;
             if (/helium|hydrogen|pro|ultra|frontier/i.test(m)) {
@@ -72,7 +90,7 @@ export function computeQuotaPressureSnapshot({ quotaSummary = null, quotaToday =
             }
         }
         for (const m of exhaustedModels) {
-            if (/helium|hydrogen|neon|pro|ultra|frontier/i.test(m)) {
+            if (!isNonTextGenerationModel(m) && /helium|hydrogen|neon|pro|ultra|frontier/i.test(m)) {
                 todayPressure = Math.max(todayPressure, 0.92);
                 break;
             }

@@ -1,10 +1,8 @@
 import { ThinkingLevel } from '@google/genai';
 import {
   DEFAULT_PRIMARY_TEXT_MODEL,
-  findNextCascadeIndex,
+  advanceCascadeOnFailure,
   isKeyAuthOrDisabledError,
-  isModelUnavailableError,
-  isModelWideOverloadError,
   isVertexExpressKey,
   planProactiveModelCascade,
   resolveThinkingLevelForModel,
@@ -13,12 +11,10 @@ import {
 } from '../../../server-keys.mjs';
 import { executeServerKbTool } from '../../../server-kb-tools.mjs';
 import {
-  buildRoleFallbackModels,
   extractGeminiFunctionCalls,
   getKbToolDeclarations,
   makeThreadUid,
   normalizeRoleThinkingLevel,
-  normalizeRoutableModelId,
 } from '../../../web/lib/project-core.mjs';
 import { formatMcpToolResultAsCitation } from '../../../web/lib/mcp-core.mjs';
 import { extractStudyArtifactMetaFromToolResult } from '../../../web/lib/mcp-protocol-core.mjs';
@@ -48,7 +44,6 @@ import {
 } from '../../../web/lib/run-state-core.mjs';
 import {
   DEFAULT_COMPACTION_TIMEOUT_MS,
-  FREE_COMPACTION_MODELS,
   assembleTokenBudgetedMessages,
 } from '../../../web/lib/agent-loop-core.mjs';
 import {
@@ -63,8 +58,11 @@ import { DEFAULT_PERSONAL_WORKSPACE_ID, sanitizeTenantId } from '../../../web/li
 import { ROOT_REAL, getKbToolLayerHint } from '../config/env.js';
 import {
   THINKING_LEVEL_MAP,
+  isRetryableTransientError,
   iterateStreamWithAbort,
   raceWithAbort,
+  resolveBackgroundTimeoutConfig,
+  runBackgroundGeminiInteraction,
   sleepWithAbort,
 } from './ai-runtime.js';
 import {
@@ -118,7 +116,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     const wsCtx = extra?.wsCtx || localEdge?.getWorkspaceContext?.(workspaceId) || null;
     const wsMcpRegistry = extra?.wsMcpRegistry || deps.getMcpRegistryForWorkspace(workspaceId);
     const threadRole = resolveRoutineTargetRole(body.threadRole, { defaultRole: 'worker', allowSide: true });
-    const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
+    const requestedPrimaryModel = DEFAULT_PRIMARY_TEXT_MODEL;
     const rawRequestedLevel = normalizeRoleThinkingLevel(body.thinkingLevel, 'HIGH', true);
     const isAutonomous = Boolean(body.isAutonomous || extra?.isAutonomous || extra?.routineId);
     const adaptive = resolveQuotaAdaptiveThinking(
@@ -127,9 +125,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       { isAutonomous }
     );
     const requestedLevel = adaptive.effectiveRequestedLevel;
-    const roleFallbackModels = Array.isArray(body.fallbackModels)
-      ? body.fallbackModels.map((m: any) => normalizeRoutableModelId(m, '')).filter(Boolean)
-      : buildRoleFallbackModels(requestedPrimaryModel, threadRole);
+    const roleFallbackModels: string[] = [];
     const allowedConnectors = normalizeAllowedConnectors(body.allowedConnectors ?? extra?.allowedConnectors);
     const rawEnabledMcp = threadRole !== 'side' ? wsMcpRegistry.listEnabledForRole(threadRole) : [];
     const enabledMcpConnectors = filterAllowedMcpConnectors(rawEnabledMcp, allowedConnectors);
@@ -142,6 +138,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     const workspaceTokens =
       extra?.workspaceTokens && typeof extra.workspaceTokens === 'object' ? extra.workspaceTokens : {};
     const isBackground = Boolean(extra?.isBackground || body.isBackground || body.background);
+    const pinPrimaryModel = true;
+    const allowFallback = false;
+    const resumeInteractionId = String(body.resumeInteractionId || extra?.resumeInteractionId || '').trim().slice(0, 200);
     const sandboxMode =
       isAutonomous || isBackground
         ? 'cloud_vm'
@@ -417,6 +416,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       quotaThrottledReason: adaptive.reason || '',
       isAutonomous,
       isBackground,
+      pinPrimaryModel,
+      allowFallback,
+      resumeInteractionId,
       isTemporary: Boolean(body.temporary),
       sandboxMode,
       sandboxAutoRun,
@@ -496,7 +498,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
 
   async function summarizeExpressLoopHistory({
     prompt,
-    models = FREE_COMPACTION_MODELS,
+    models: _models = [DEFAULT_PRIMARY_TEXT_MODEL],
     keys = [] as string[],
     isAborted = () => false,
     onError,
@@ -509,6 +511,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
   } = {}) {
     const ordered = deps.getOrderedKeyEntries(keys);
     if (!ordered.length || !prompt) return null;
+    const models = [DEFAULT_PRIMARY_TEXT_MODEL];
     for (const modelName of models) {
       for (const { idx, apiKey } of ordered) {
         if (isAborted()) return null;
@@ -1024,16 +1027,18 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       body.workspaceId || extra?.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID,
       DEFAULT_PERSONAL_WORKSPACE_ID
     );
-    const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
+    const requestedPrimaryModel = DEFAULT_PRIMARY_TEXT_MODEL;
     const requestedLevel = normalizeRoleThinkingLevel(body.thinkingLevel, 'HIGH', true);
-    const roleFallbackModels = Array.isArray(body.fallbackModels)
-      ? body.fallbackModels.map((m: any) => normalizeRoutableModelId(m, '')).filter(Boolean)
-      : buildRoleFallbackModels(requestedPrimaryModel, 'coordinator');
+    const roleFallbackModels: string[] = [];
     const preferArtifact = Boolean(body.preferArtifact);
     const visualArtifacts = Boolean(body.visualArtifacts || extra?.visualArtifacts);
     const enableTools = Boolean(body.enableTools);
     const filterEnabled = body.filterEnabled !== false;
     const initialSources = Array.isArray(body.sources) ? body.sources : [];
+    const isBackground = Boolean(extra?.isBackground || body.isBackground || body.background);
+    const pinPrimaryModel = true;
+    const allowFallback = false;
+    const resumeInteractionId = String(body.resumeInteractionId || extra?.resumeInteractionId || '').trim().slice(0, 200);
     const activePack = deps.resolveActiveDomainPack(body.domainPackId || extra?.domainPackId || '', workspaceId);
     const systemInstruction = buildSynthesizeSystemInstruction({
       activePack,
@@ -1054,6 +1059,10 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       filterEnabled,
       initialSources,
       systemInstruction,
+      isBackground,
+      pinPrimaryModel,
+      allowFallback,
+      resumeInteractionId,
     };
   }
 
@@ -1074,20 +1083,21 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     const {
       workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID,
       promptText,
-      requestedPrimaryModel,
       requestedLevel,
-      roleFallbackModels,
       enableTools = false,
       filterEnabled = true,
       initialSources = [],
       systemInstruction,
+      isBackground = false,
+      resumeInteractionId = '',
     } = params;
+    const requestedPrimaryModel = DEFAULT_PRIMARY_TEXT_MODEL;
 
     const cleanWs = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
     const wsCtx = localEdge?.getWorkspaceContext?.(cleanWs) || null;
     const wsCooldownTracker = deps.getCooldownTrackerForWorkspace(cleanWs);
-    const wsPilotRouter = deps.getPilotRouterForWorkspace(cleanWs);
-    const wsCscrRouter = deps.getCscrRouterForWorkspace(cleanWs);
+    const isBackgroundQualityMode = Boolean(isBackground);
+    const bgTimeouts = resolveBackgroundTimeoutConfig();
     try {
       (wsCtx?.recordQuotaUsage || localEdge?.recordQuotaUsage)?.({
         kind: 'interactive',
@@ -1098,18 +1108,238 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       console.warn('[chat-loop] interactive run telemetry failed:', err instanceof Error ? err.message : String(err));
     }
 
+    // Native durable Gemini background interaction for non-tool Helium (or resuming an existing interactionId)
+    if (isBackground && !enableTools) {
+      const orderedKeys = deps.getOrderedKeyEntries(keys);
+      const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, requestedPrimaryModel) as keyof typeof THINKING_LEVEL_MAP;
+      let lastErr: any = null;
+      let usedInteractionId = String(resumeInteractionId || '');
+      let usedClient = false;
+      for (const { idx, apiKey } of orderedKeys) {
+        if (isAborted()) {
+          return {
+            completed: false,
+            cancelled: true,
+            lastErr: new Error('Background interaction cancelled by user.'),
+            meta: {
+              model: requestedPrimaryModel,
+              fallbackFrom: '',
+              thinkingLevel: effectiveLevelKey,
+              requestedThinkingLevel: requestedLevel,
+              ...(usedInteractionId ? { interactionId: usedInteractionId } : {}),
+            },
+          };
+        }
+        const ai = await deps.getServerAiClient({ slotIndex: idx, apiKey });
+        if (!ai?.interactions || typeof ai.interactions.create !== 'function' || typeof ai.interactions.get !== 'function') {
+          continue;
+        }
+        usedClient = true;
+        callbacks.onMeta?.({
+          model: requestedPrimaryModel,
+          fallbackFrom: '',
+          thinkingLevel: effectiveLevelKey,
+          requestedThinkingLevel: requestedLevel,
+          ...(usedInteractionId ? { interactionId: usedInteractionId } : {}),
+        });
+        const maxAttempts = usedInteractionId ? 1 : bgTimeouts.maxPrimaryRetries + 1;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          if (isAborted()) {
+            return {
+              completed: false,
+              cancelled: true,
+              lastErr: new Error('Background interaction cancelled by user.'),
+              meta: {
+                model: requestedPrimaryModel,
+                fallbackFrom: '',
+                thinkingLevel: effectiveLevelKey,
+                requestedThinkingLevel: requestedLevel,
+                ...(usedInteractionId ? { interactionId: usedInteractionId } : {}),
+              },
+            };
+          }
+          let persistedId = usedInteractionId;
+          try {
+            const interRes = await runBackgroundGeminiInteraction({
+              client: ai,
+              model: requestedPrimaryModel,
+              input: [{ role: 'user', parts: [{ text: promptText }] }],
+              systemInstruction,
+              thinkingLevel: effectiveLevelKey,
+              resumeInteractionId: usedInteractionId,
+              isAborted,
+              maxWaitMs: bgTimeouts.interactionMaxWaitMs,
+              onInteractionId: async (id, status) => {
+                persistedId = id;
+                usedInteractionId = id;
+                callbacks.onMeta?.({
+                  model: requestedPrimaryModel,
+                  fallbackFrom: '',
+                  thinkingLevel: effectiveLevelKey,
+                  requestedThinkingLevel: requestedLevel,
+                  interactionId: id,
+                });
+                callbacks.onRoundCheckpoint?.({
+                  round: 0,
+                  maxRounds: 1,
+                  model: requestedPrimaryModel,
+                  thinkingLevel: effectiveLevelKey,
+                  interactionId: id,
+                  interactionStatus: status,
+                  mode: 'interactions_background',
+                  kind: 'synthesize',
+                  checkpointedAt: new Date().toISOString(),
+                });
+              },
+              onChunk: callbacks.onChunk,
+            });
+            if (interRes.completed) {
+              wsCooldownTracker.clearKeyDisabled(idx);
+              wsCooldownTracker.setPreferredKeyIndex(idx);
+              return {
+                completed: true,
+                cancelled: false,
+                lastErr: null,
+                meta: {
+                  model: requestedPrimaryModel,
+                  fallbackFrom: '',
+                  thinkingLevel: effectiveLevelKey,
+                  requestedThinkingLevel: requestedLevel,
+                  interactionId: interRes.interactionId,
+                  ...(interRes.usage ? { usage: interRes.usage } : {}),
+                },
+              };
+            }
+            if (interRes.cancelled) {
+              return {
+                completed: false,
+                cancelled: true,
+                lastErr: interRes.error || new Error('Background interaction cancelled by user.'),
+                meta: {
+                  model: requestedPrimaryModel,
+                  fallbackFrom: '',
+                  thinkingLevel: effectiveLevelKey,
+                  requestedThinkingLevel: requestedLevel,
+                  interactionId: interRes.interactionId,
+                },
+              };
+            }
+            lastErr = interRes.error || new Error(`Gemini background interaction failed for ${requestedPrimaryModel}`);
+            if (persistedId) {
+              return {
+                completed: false,
+                cancelled: false,
+                lastErr,
+                meta: {
+                  model: requestedPrimaryModel,
+                  fallbackFrom: '',
+                  thinkingLevel: effectiveLevelKey,
+                  requestedThinkingLevel: requestedLevel,
+                  interactionId: persistedId,
+                },
+              };
+            }
+            if (isKeyAuthOrDisabledError(lastErr)) {
+              wsCooldownTracker.markKeyDisabled(idx);
+              break;
+            }
+            if (!isRetryableTransientError(lastErr) && !shouldRotateGeminiKey(lastErr)) {
+              return {
+                completed: false,
+                cancelled: false,
+                lastErr,
+                meta: {
+                  model: requestedPrimaryModel,
+                  fallbackFrom: '',
+                  thinkingLevel: effectiveLevelKey,
+                  requestedThinkingLevel: requestedLevel,
+                },
+              };
+            }
+            if (attempt + 1 >= maxAttempts) {
+              if (shouldRotateGeminiKey(lastErr)) {
+                wsCooldownTracker.markPairCooldown(requestedPrimaryModel, idx);
+              }
+              break;
+            }
+            const backoffMs = Math.min(15_000, 2000 * Math.pow(2, attempt));
+            await sleepWithAbort(backoffMs, isAborted);
+          } catch (err: any) {
+            lastErr = err;
+            if (persistedId) {
+              return {
+                completed: false,
+                cancelled: isAborted(),
+                lastErr,
+                meta: {
+                  model: requestedPrimaryModel,
+                  fallbackFrom: '',
+                  thinkingLevel: effectiveLevelKey,
+                  requestedThinkingLevel: requestedLevel,
+                  interactionId: persistedId,
+                },
+              };
+            }
+            if (isKeyAuthOrDisabledError(err)) {
+              wsCooldownTracker.markKeyDisabled(idx);
+              break;
+            }
+            if (!isRetryableTransientError(err) && !shouldRotateGeminiKey(err)) {
+              return {
+                completed: false,
+                cancelled: isAborted(),
+                lastErr,
+                meta: {
+                  model: requestedPrimaryModel,
+                  fallbackFrom: '',
+                  thinkingLevel: effectiveLevelKey,
+                  requestedThinkingLevel: requestedLevel,
+                },
+              };
+            }
+            if (attempt + 1 >= maxAttempts) {
+              if (shouldRotateGeminiKey(err)) {
+                wsCooldownTracker.markPairCooldown(requestedPrimaryModel, idx);
+              }
+              break;
+            }
+            const backoffMs = Math.min(15_000, 2000 * Math.pow(2, attempt));
+            await sleepWithAbort(backoffMs, isAborted);
+          }
+        }
+      }
+      if (usedClient && lastErr) {
+        return {
+          completed: false,
+          cancelled: isAborted(),
+          lastErr,
+          meta: {
+            model: requestedPrimaryModel,
+            fallbackFrom: '',
+            thinkingLevel: effectiveLevelKey,
+            requestedThinkingLevel: requestedLevel,
+            ...(usedInteractionId ? { interactionId: usedInteractionId } : {}),
+          },
+        };
+      }
+    }
+
+    const effectiveFallbackModels: string[] = [];
+
     const synthPlan = planProactiveModelCascade({
       keys,
       workerOffset: 0,
       preferredKeyIndex: wsCooldownTracker.getPreferredKeyIndex(),
       primaryModel: requestedPrimaryModel,
-      fallbackModels: roleFallbackModels,
+      fallbackModels: effectiveFallbackModels,
       skippedModels: wsCooldownTracker.getSkippedModels(),
       cooldownPairs: wsCooldownTracker.getCooldownPairs(),
       disabledKeys: wsCooldownTracker.getDisabledKeySet(keys),
-      banditRouter: wsPilotRouter,
-      cscrRouter: wsCscrRouter,
-      enableStepRoleRouting: true,
+      banditRouter: null,
+      cscrRouter: null,
+      enableStepRoleRouting: false,
+      pinPrimaryModel: true,
+      latencyMode: isBackgroundQualityMode ? 'background_quality' : 'default',
       taskQuery: String(promptText || '').slice(0, 1000),
       isFinalSynthesis: true,
       promptChars: String(promptText || '').length + String(systemInstruction || '').length,
@@ -1119,7 +1349,6 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     } as any);
     const attempts = synthPlan.attempts;
     const requestDisabledKeys = new Set<number>();
-    let primaryTimeoutCount = 0;
     let lastErr: any = null;
     let completed = false;
     let usedModel = requestedPrimaryModel;
@@ -1141,27 +1370,39 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         .some((a: any) => a.model !== step.model && !requestDisabledKeys.has(a.idx));
       const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model) as keyof typeof THINKING_LEVEL_MAP;
       const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.HIGH;
-      const firstChunkTimeoutMs = !hasMoreModels
-        ? effectiveLevelKey === 'XHIGH'
-          ? 70000
-          : 50000
-        : !step.isFallbackModel
-          ? primaryTimeoutCount > 0
-            ? 22000
-            : 48000
-          : 30000;
-      const idleChunkTimeoutMs = 20000;
+      const firstChunkTimeoutMs = isBackgroundQualityMode
+        ? bgTimeouts.firstChunkMs
+        : !hasMoreModels
+          ? effectiveLevelKey === 'XHIGH'
+            ? 70000
+            : 50000
+          : !step.isFallbackModel
+            ? 48000
+            : 30000;
+      const idleChunkTimeoutMs = isBackgroundQualityMode ? bgTimeouts.idleChunkMs : 20000;
 
-      const attemptController = new AbortController();
-      registerController(attemptController);
+      let attemptController = new AbortController();
       let timedOut = false;
-      let attemptTimer = setTimeout(() => {
-        timedOut = true;
-        attemptController.abort(new Error(`Gemini synthesis timed out after ${Math.round(firstChunkTimeoutMs / 1000)}s`));
-      }, firstChunkTimeoutMs);
+      let attemptTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearAttemptTimer = () => {
+        if (attemptTimer) {
+          clearTimeout(attemptTimer);
+          attemptTimer = null;
+        }
+      };
+      const resetAttemptSignal = () => {
+        clearAttemptTimer();
+        timedOut = false;
+        attemptController = new AbortController();
+        registerController(attemptController);
+        attemptTimer = setTimeout(() => {
+          timedOut = true;
+          attemptController.abort(new Error(`Gemini synthesis timed out after ${Math.round(firstChunkTimeoutMs / 1000)}s`));
+        }, firstChunkTimeoutMs);
+      };
 
       const bumpStreamTimer = () => {
-        clearTimeout(attemptTimer);
+        clearAttemptTimer();
         attemptTimer = setTimeout(() => {
           timedOut = true;
           attemptController.abort(new Error(`Gemini synthesis stalled after ${Math.round(idleChunkTimeoutMs / 1000)}s`));
@@ -1204,15 +1445,23 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         const toolDecls = getKbToolDeclarations();
         const toolCtx = {
           rootDir: ROOT_REAL,
+          workspaceId: String(params.workspaceId || 'default'),
           topicScope: '',
           defaultIntent: 'synth_verify',
           filterEnabled: filterEnabled !== false,
           abortSignal: attemptController.signal,
           citedSources: initialSources.map((s: any) => ({ ...s })),
-          embedClauses: (clauses: string[]) => deps.embedClausesServer(clauses),
+          embedClauses: (clauses: string[]) =>
+            deps.embedClausesServer(clauses, {
+              keys,
+              workspaceId: String(params.workspaceId || 'default'),
+              abortSignal: attemptController.signal,
+            }),
           filterCandidates: (payload: any) =>
             deps.filterCandidatesServer({
               ...payload,
+              keys,
+              workspaceId: String(params.workspaceId || 'default'),
               isAborted: () => Boolean(isAborted() || attemptController.signal.aborted),
             }),
         };
@@ -1317,53 +1566,55 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       };
 
       const synthAttemptStartedMs = Date.now();
+      const maxPrimaryRetries = isBackgroundQualityMode ? bgTimeouts.maxPrimaryRetries : 0;
       try {
-        try {
-          await runStreamWithClient(ai);
-        } catch (primaryErr) {
-          const { code: primaryCode } = unwrapGeminiError(primaryErr);
-          const canFallbackVertex =
-            !isAborted() &&
-            !sentAnyChunk &&
-            !timedOut &&
-            isVertexExpressKey(step.apiKey) &&
-            [400, 401, 403, 404].includes(primaryCode);
-          if (!canFallbackVertex) throw primaryErr;
-          const vertexAi = await deps.getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey, useVertex: true });
-          if (!vertexAi) throw primaryErr;
+        for (let retryIdx = 0; retryIdx <= maxPrimaryRetries; retryIdx++) {
+          resetAttemptSignal();
           try {
-            await runStreamWithClient(vertexAi);
-          } catch (vertexErr) {
-            throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+            try {
+              await runStreamWithClient(ai);
+            } catch (primaryErr) {
+              const { code: primaryCode } = unwrapGeminiError(primaryErr);
+              const canFallbackVertex =
+                !isAborted() &&
+                !sentAnyChunk &&
+                !timedOut &&
+                isVertexExpressKey(step.apiKey) &&
+                [400, 401, 403, 404].includes(primaryCode);
+              if (!canFallbackVertex) throw primaryErr;
+              const vertexAi = await deps.getServerAiClient({ slotIndex: step.idx, apiKey: step.apiKey, useVertex: true });
+              if (!vertexAi) throw primaryErr;
+              try {
+                await runStreamWithClient(vertexAi);
+              } catch (vertexErr) {
+                throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+              }
+            }
+            break;
+          } catch (retryErr: any) {
+            clearAttemptTimer();
+            const effErr = timedOut
+              ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), {
+                  name: 'TimeoutError',
+                  status: 504,
+                })
+              : retryErr;
+            if (isAborted() || sentAnyChunk || retryIdx >= maxPrimaryRetries || !isRetryableTransientError(effErr)) {
+              throw effErr;
+            }
+            const backoffMs = Math.min(15_000, 2000 * Math.pow(2, retryIdx));
+            await sleepWithAbort(backoffMs, isAborted);
           }
         }
-        clearTimeout(attemptTimer);
+        clearAttemptTimer();
         wsCooldownTracker.clearKeyDisabled(step.idx);
         wsCooldownTracker.setPreferredKeyIndex(step.idx);
-        const synthLatencyMs = Date.now() - synthAttemptStartedMs;
-        wsPilotRouter.recordOutcome({
-          model: step.model,
-          keyIdx: step.idx,
-          ok: true,
-          latencyMs: synthLatencyMs,
-          isFinalSynthesis: true,
-          taskQuery: String(promptText || '').slice(0, 1000),
-          quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
-          quotaToday: deps.readQuotaTodaySnapshot(),
-        });
-        wsCscrRouter.recordContrastiveOutcome({
-          model: step.model,
-          zPrompt: synthPlan?.cscrDecision?.zPrompt || null,
-          stepRole: synthPlan?.stepRole || 'aggregation_synthesis',
-          ok: true,
-          latencyMs: synthLatencyMs,
-        });
         usedModel = step.model;
         usedThinkingLevel = effectiveLevelKey;
         completed = true;
         break;
       } catch (err: any) {
-        clearTimeout(attemptTimer);
+        clearAttemptTimer();
         const finalErr = timedOut
           ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), {
               name: 'TimeoutError',
@@ -1371,64 +1622,26 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             })
           : err;
         lastErr = finalErr;
-        wsPilotRouter.recordOutcome({
-          model: step.model,
-          keyIdx: step.idx,
-          ok: false,
-          err: finalErr,
-          status: finalErr?.status,
-          isFinalSynthesis: true,
-          taskQuery: String(promptText || '').slice(0, 1000),
-          quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
-          quotaToday: deps.readQuotaTodaySnapshot(),
-        });
-        wsCscrRouter.recordContrastiveOutcome({
-          model: step.model,
-          zPrompt: synthPlan?.cscrDecision?.zPrompt || null,
-          stepRole: synthPlan?.stepRole || 'aggregation_synthesis',
-          ok: false,
-          latencyMs: Date.now() - synthAttemptStartedMs,
-        });
         if (isAborted() || sentAnyChunk) break;
-        if (!step.isFallbackModel && timedOut) primaryTimeoutCount += 1;
 
-        if (isModelUnavailableError(finalErr)) {
-          const hasNonVertexSameModel = attempts
-            .slice(pos + 1)
-            .some(
-              (a: any) =>
-                a.model === step.model && !isVertexExpressKey(a.apiKey) && !requestDisabledKeys.has(a.idx)
-            );
-          if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) {
-            wsCooldownTracker.markModelUnavailable(step.model);
-          }
-        } else if (isKeyAuthOrDisabledError(finalErr)) {
-          wsCooldownTracker.markKeyDisabled(step.idx);
-          requestDisabledKeys.add(step.idx);
-        } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
-          wsCooldownTracker.markFallbackOverloaded(step.model);
-        } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
-          wsCooldownTracker.markPairCooldown(step.model, step.idx);
-        }
-
-        let nextPos = -1;
-        if (!step.isFallbackModel && timedOut && primaryTimeoutCount >= 2 && hasMoreModels) {
-          nextPos = attempts.findIndex(
-            (a: any, idx: number) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx)
-          );
-        }
-        if (nextPos === -1) nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
+        const nextPos = advanceCascadeOnFailure({
+          attempts,
+          currentPos: pos,
+          err: finalErr,
+          tracker: wsCooldownTracker,
+          requestDisabledKeys,
+        });
         if (nextPos === -1) break;
-        wsCooldownTracker.setPreferredKeyIndex(attempts[nextPos].idx);
         pos = nextPos - 1;
       } finally {
-        clearTimeout(attemptTimer);
+        clearAttemptTimer();
         registerController(null);
       }
     }
 
     return {
       completed,
+      cancelled: isAborted(),
       lastErr,
       meta: {
         model: usedModel,

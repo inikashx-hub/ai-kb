@@ -1345,14 +1345,14 @@ export function summarizeQuotaUsage(rawEvents: any[] = [], policyInput: any = {}
   };
 }
 
-const THINKING_RANK: Record<string, number> = { LOW: 1, MEDIUM: 2, HIGH: 3, XHIGH: 4 };
+const THINKING_RANK: Record<string, number> = { MINIMAL: 0, LOW: 1, MEDIUM: 2, HIGH: 3, XHIGH: 4 };
 
 export function resolveQuotaAdaptiveThinking(
   requestedLevel = 'HIGH',
   quotaSummary: any = null,
   { isAutonomous = false }: { isAutonomous?: boolean } = {}
 ) {
-  const cleanReq = ['LOW', 'MEDIUM', 'HIGH', 'XHIGH'].includes(String(requestedLevel || '').toUpperCase())
+  const cleanReq = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'].includes(String(requestedLevel || '').toUpperCase())
     ? String(requestedLevel).toUpperCase()
     : 'HIGH';
   if (!quotaSummary || typeof quotaSummary !== 'object') {

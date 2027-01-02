@@ -355,7 +355,7 @@ export async function executeHarnessFocusCalls({ focusCalls, roundNum, protected
         activeRopeRoot: nextRopeRoot,
     };
 }
-export async function resolveHarnessDynamicRoute({ roundNum = 0, isFinalSynthesis = false, activeContents = [], toolCount = 0, toolDeclarations = [], traceSteps = [], resolveRoutingContext, estimatePromptChars, taskQuery, qbatFeatures, quotaSummary, quotaToday, threadRole, keyList, workerOffset, preferredKeyIndex, primaryModel, fallbackModels, skippedModels, cooldownPairs, disabledKeys, banditRouter, cscrRouter, enableStepRoleRouting, hasCscrRouter, routingMode, }) {
+export async function resolveHarnessDynamicRoute({ roundNum = 0, isFinalSynthesis = false, activeContents = [], toolCount = 0, toolDeclarations = [], traceSteps = [], resolveRoutingContext, estimatePromptChars, taskQuery, qbatFeatures, quotaSummary, quotaToday, threadRole, keyList, workerOffset, preferredKeyIndex, primaryModel, fallbackModels, skippedModels, cooldownPairs, disabledKeys, banditRouter, cscrRouter, enableStepRoleRouting, hasCscrRouter, routingMode, latencyMode = 'default', pinPrimaryModel = false, }) {
     let dynExtra = null;
     if (typeof resolveRoutingContext === 'function') {
         try {
@@ -412,6 +412,8 @@ export async function resolveHarnessDynamicRoute({ roundNum = 0, isFinalSynthesi
         cooldownPairs,
         disabledKeys,
         routingMode: effectiveRoutingMode,
+        latencyMode,
+        pinPrimaryModel,
         banditRouter: isDeterministic ? null : banditRouter,
         cscrRouter: isDeterministic ? null : cscrRouter,
         enableStepRoleRouting: isDeterministic ? false : (enableStepRoleRouting === true || hasCscrRouter),

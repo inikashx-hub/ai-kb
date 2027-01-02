@@ -1,5 +1,10 @@
 // Lean coding loop adapter extracted from chat-loop-managed-loop.ts.
-import { resolveThinkingLevelForModel } from '../../../server-keys.mjs';
+import {
+    DEFAULT_PRIMARY_TEXT_MODEL,
+    isKeyAuthOrDisabledError,
+    resolveThinkingLevelForModel,
+    shouldRotateGeminiKey,
+} from '../../../server-keys.mjs';
 import { makeThreadUid } from '../../../web/lib/project-core.mjs';
 import { createRepeatCallDetector } from '../../../web/lib/agent-loop-core.mjs';
 import { runCodingAgentLoop } from './coding-agent-loop.js';
@@ -113,10 +118,10 @@ export function createRunLeanCodingLoopAdapter({
   callbacks,
   isAborted,
   src,
-  requestedPrimaryModel,
-  primaryModel,
+  requestedPrimaryModel: _requestedPrimaryModel,
+  primaryModel: _primaryModel,
   requestedLevel,
-  roleFallbackModels,
+  roleFallbackModels: _roleFallbackModels,
   initialContents,
   systemInstruction: _systemInstruction,
   workerOffset,
@@ -133,11 +138,19 @@ export function createRunLeanCodingLoopAdapter({
   loopVars,
 }: LeanCodingLoopAdapterParams) {
         const runLeanCodingLoopAdapter = async () => {
-            const orderedEntries = deps.getOrderedKeyEntries(keys, workerOffset, wsCooldownTracker);
-            const primaryKeyEntry = orderedEntries[0];
-            if (!primaryKeyEntry) {
+            const orderedEntries = deps.getOrderedKeyEntries(keys, workerOffset, wsCooldownTracker) as LeanKeyEntry[];
+            if (!orderedEntries.length) {
                 throw new Error('No Gemini API keys configured');
             }
+            const trackerAny = wsCooldownTracker as {
+                clearKeyDisabled?: (idx: number) => void;
+                markKeyDisabled?: (idx: number) => void;
+                markPairCooldown?: (model: string, idx: number) => void;
+                setPreferredKeyIndex?: (idx: number) => void;
+                markSuccess?: (idx: number) => void;
+            } | null;
+            const requestDisabledKeys = new Set<number>();
+            const heliumModel = DEFAULT_PRIMARY_TEXT_MODEL;
             const rawGeminiHistory: GeminiContent[] = initialContents.map((m) => ({ ...m }));
             const leanMessages = rawGeminiHistory.map(m => ({
                 role: (m?.role === 'model' ? 'assistant' : 'user') as 'assistant' | 'user',
@@ -146,7 +159,7 @@ export function createRunLeanCodingLoopAdapter({
                     : '',
             }));
             const leanAbortCtrl = new AbortController();
-            let leanModelUsed = primaryModel;
+            let leanModelUsed = heliumModel;
             let leanSharedBudgetExhausted = false;
             let leanRoundCalls: LeanToolCall[] = [];
             let leanRoundResponseParts: GeminiPart[] = [];
@@ -162,14 +175,14 @@ export function createRunLeanCodingLoopAdapter({
                 taskText: userIntentText,
                 signal: leanAbortCtrl.signal,
                 routing: {
-                    enabled: src.enableTurnRouting !== false,
-                    primaryModel,
-                    ...(typeof src.fastModel === 'string' ? { fastModel: src.fastModel } : {}),
-                    ...(typeof src.frontierModel === 'string' ? { frontierModel: src.frontierModel } : {}),
+                    enabled: false,
+                    primaryModel: heliumModel,
+                    fastModel: heliumModel,
+                    frontierModel: heliumModel,
                     allowCrossProviderToolTurns: false,
                 },
                 provider: {
-                    generate: async ({ systemInstruction: sysInst, tools: decls, round, routing, }) => {
+                    generate: async ({ systemInstruction: sysInst, tools: decls }) => {
                         if (isAborted()) {
                             leanAbortCtrl.abort(new Error('Aborted'));
                             return { text: '', toolCalls: [], model: leanModelUsed };
@@ -188,42 +201,74 @@ export function createRunLeanCodingLoopAdapter({
                             loopVars.latestCacheMetrics = compacted.cacheMetrics;
                         if (compacted.compactionSummary)
                             loopVars.latestCompactionSummary = compacted.compactionSummary;
-                        const targetModel = routing?.model || primaryModel;
-                        leanModelUsed = targetModel;
-                        const step = {
-                            idx: primaryKeyEntry.idx,
-                            apiKey: primaryKeyEntry.apiKey,
-                            model: targetModel,
-                            provider: routing?.provider || 'gemini',
-                            isFallbackModel: targetModel !== primaryModel,
-                        };
-                        const gen = (await baseLoopParams.generateRound({
-                            step,
-                            hasMoreModels: roleFallbackModels.length > 0,
-                            primaryTimeoutCount: 0,
-                            effectiveLevel: resolveThinkingLevelForModel(requestedLevel, targetModel),
-                            contents: compacted.contents,
-                            systemInstruction: sysInst,
-                            toolDeclarations: decls,
-                        })) as {
+                        leanModelUsed = heliumModel;
+                        const effectiveEntries = orderedEntries.filter(e => !requestDisabledKeys.has(e.idx));
+                        const keyPool = effectiveEntries.length > 0 ? effectiveEntries : orderedEntries;
+                        interface LeanGenResult {
                             content?: GeminiContent;
                             text?: string;
                             functionCalls?: LeanToolCall[];
                             usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number };
-                        } | null;
-                        const rawCalls = Array.isArray(gen?.functionCalls)
-                            ? gen.functionCalls
+                        }
+                        let genResult: LeanGenResult | null = null;
+                        let lastErr: unknown = null;
+                        for (let k = 0; k < keyPool.length; k++) {
+                            if (isAborted()) break;
+                            const keyEntry = keyPool[k];
+                            const step = {
+                                idx: keyEntry.idx,
+                                apiKey: keyEntry.apiKey,
+                                model: heliumModel,
+                                provider: 'gemini',
+                                isFallbackModel: false,
+                            };
+                            try {
+                                genResult = (await baseLoopParams.generateRound({
+                                    step,
+                                    hasMoreModels: false,
+                                    primaryTimeoutCount: 0,
+                                    effectiveLevel: resolveThinkingLevelForModel(requestedLevel, heliumModel),
+                                    contents: compacted.contents,
+                                    systemInstruction: sysInst,
+                                    toolDeclarations: decls,
+                                })) as LeanGenResult | null;
+                                trackerAny?.clearKeyDisabled?.(keyEntry.idx);
+                                trackerAny?.markSuccess?.(keyEntry.idx);
+                                trackerAny?.setPreferredKeyIndex?.(keyEntry.idx);
+                                lastErr = null;
+                                break;
+                            } catch (err) {
+                                lastErr = err;
+                                if (isAborted()) throw err;
+                                if (isKeyAuthOrDisabledError(err)) {
+                                    requestDisabledKeys.add(keyEntry.idx);
+                                    trackerAny?.markKeyDisabled?.(keyEntry.idx);
+                                    continue;
+                                }
+                                if (shouldRotateGeminiKey(err)) {
+                                    trackerAny?.markPairCooldown?.(heliumModel, keyEntry.idx);
+                                    continue;
+                                }
+                                throw err;
+                            }
+                        }
+                        const resolvedGen = genResult as LeanGenResult | null;
+                        if (lastErr || !resolvedGen) {
+                            throw lastErr || new Error('No Gemini API keys available for Gemini Helium');
+                        }
+                        const rawCalls = Array.isArray(resolvedGen.functionCalls)
+                            ? resolvedGen.functionCalls
                             : [];
                         leanRoundCalls = rawCalls;
                         leanRoundResponseParts = [];
-                        if (gen?.content) {
-                            rawGeminiHistory.push(gen.content);
+                        if (resolvedGen.content) {
+                            rawGeminiHistory.push(resolvedGen.content);
                         }
-                        else if (gen?.text || rawCalls.length > 0) {
+                        else if (resolvedGen.text || rawCalls.length > 0) {
                             rawGeminiHistory.push({
                                 role: 'model',
                                 parts: [
-                                    ...(gen?.text ? [{ text: String(gen.text) }] : []),
+                                    ...(resolvedGen.text ? [{ text: String(resolvedGen.text) }] : []),
                                     ...rawCalls.map(fc => ({
                                         functionCall: {
                                             ...(fc.id ? { id: fc.id } : {}),
@@ -234,38 +279,29 @@ export function createRunLeanCodingLoopAdapter({
                                 ],
                             });
                         }
-                        if (rawCalls.length === 0 && gen?.text) {
-                            callbacks.onChunk?.(String(gen.text));
-                        }
-                        if (routing) {
-                            baseLoopParams.onCodingTurnRouted?.({
-                                round,
-                                fromModel: loopVars.lastMeta.model,
-                                toModel: targetModel,
-                                tier: routing.tier,
-                                reason: routing.reason,
-                            });
+                        if (rawCalls.length === 0 && resolvedGen.text) {
+                            callbacks.onChunk?.(String(resolvedGen.text));
                         }
                         loopVars.lastMeta = {
                             ...loopVars.lastMeta,
-                            model: targetModel,
-                            fallbackFrom: targetModel !== requestedPrimaryModel ? requestedPrimaryModel : '',
-                            thinkingLevel: resolveThinkingLevelForModel(requestedLevel, targetModel),
+                            model: heliumModel,
+                            fallbackFrom: '',
+                            thinkingLevel: resolveThinkingLevelForModel(requestedLevel, heliumModel),
                         };
                         callbacks.onMeta?.(loopVars.lastMeta);
                         return {
-                            text: String(gen?.text || ''),
+                            text: String(resolvedGen.text || ''),
                             toolCalls: rawCalls.map(fc => ({
                                 id: String(fc.id || makeThreadUid('tc')),
                                 name: String(fc.name || ''),
                                 args: fc.args && typeof fc.args === 'object' ? fc.args : {},
                             })),
-                            model: targetModel,
-                            usage: gen?.usageMetadata
+                            model: heliumModel,
+                            usage: resolvedGen.usageMetadata
                                 ? {
-                                    promptTokens: Number(gen.usageMetadata.promptTokenCount || 0),
-                                    completionTokens: Number(gen.usageMetadata.candidatesTokenCount || 0),
-                                    totalTokens: Number(gen.usageMetadata.totalTokenCount || 0),
+                                    promptTokens: Number(resolvedGen.usageMetadata.promptTokenCount || 0),
+                                    completionTokens: Number(resolvedGen.usageMetadata.candidatesTokenCount || 0),
+                                    totalTokens: Number(resolvedGen.usageMetadata.totalTokenCount || 0),
                                 }
                                 : undefined,
                         };

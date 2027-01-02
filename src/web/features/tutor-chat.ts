@@ -112,6 +112,7 @@ import {
   executeBrowserKbTool,
 } from "./tutor-chat/ambient-gemini.js";
 import { applyToolApprovalToThread, consumeChatSseStream } from "./tutor-chat/sse-stream.js";
+import { formatBackgroundJobStatusText, formatStreamFailureMessage } from "./tutor-chat/sse-error.js";
 import {
   refreshHooksView,
   refreshSkillsAndPluginsView,
@@ -455,12 +456,48 @@ export async function executeThreadTurn(
       projectMemory: loadProjectMemory(),
       pinnedIds: Array.from(loadPinnedSourceIds()),
       codingSessionId: isCodePackReq ? (appState.codingActiveSessionId || "") : "",
-      primaryModel: routeCfg.model || "gemini-helium",
+      primaryModel: "gemini-helium",
+      fallbackModels: [],
+      pinPrimaryModel: true,
+      allowFallback: false,
       thinkingLevel: routeCfg.thinkingLevel || (domEl("tutorDepthSelect") as HTMLSelectElement | null)?.value || "HIGH",
       domainPackId: pack?.id || "",
       ...(localStudyState.mistakes.length > 0 ? { studyState: localStudyState } : {}),
       messages: conversationMessages,
     };
+
+    if (bgChecked) {
+      const jobResp = await fetch(resolveSiteUrl("api/project/jobs"), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: searchProviderKeyHeaders(edgeAuthHeaders({ "Content-Type": "application/json" })),
+        body: JSON.stringify({ ...body, kind: "chat" }),
+        signal: ctrl.signal,
+      });
+      const jobData = await jobResp.json().catch(() => ({}));
+      if (jobResp.ok && jobData?.jobId) {
+        const jobId = String(jobData.jobId);
+        const jobStatus = String(jobData.status || "queued");
+        thread.bgJobId = jobId;
+        thread.bgJobStatus = jobStatus;
+        thread.bgJobEndpoint = "express";
+        thread.isStreaming = true;
+        (modelNode as Record<string, unknown>).bgJobId = jobId;
+        modelNode.isStreaming = true;
+        modelNode.isError = false;
+        modelNode.text = formatBackgroundJobStatusText({ status: jobStatus });
+        replaceThreadInCache(thread);
+        renderTutorAll();
+        void pollBackgroundJob(thread.id, modelNode.id, jobId, "", { loop: true });
+        return;
+      }
+      modelNode.text = jobData?.error || `Failed to start background job (HTTP ${jobResp.status}).`;
+      modelNode.isError = true;
+      ingestModelOutputs(thread, modelNode, { finalizeStatus: true });
+      replaceThreadInCache(thread);
+      renderTutorAll();
+      return;
+    }
 
     const resp = await fetch(resolveSiteUrl("api/project/chat"), {
       method: "POST",
@@ -480,7 +517,7 @@ export async function executeThreadTurn(
             parts: Array.isArray(m.parts) ? m.parts : [{ text: m.text }],
           })),
           systemInstruction: loadProjectInstructions(),
-          primaryModel: "gemini-3.5-flash-lite",
+          primaryModel: "gemini-helium",
         });
         modelNode.text = gen.text;
         (modelNode as Record<string, unknown>).model = gen.model;
@@ -494,7 +531,18 @@ export async function executeThreadTurn(
       return;
     }
 
-    const { paused } = await consumeChatSseStream(resp, thread, modelNode, { initialText: "" });
+    const { paused, streamTruncated } = await consumeChatSseStream(resp, thread, modelNode, { initialText: "" });
+    if (streamTruncated) {
+      const toolEvents = (modelNode as Record<string, unknown>).toolEvents;
+      const toolEventCount = Array.isArray(toolEvents) ? toolEvents.length : 0;
+      const hasPartialText = Boolean(String(modelNode.text || "").trim());
+      const notice = formatStreamFailureMessage(null, {
+        toolEventCount,
+        hasPartialText,
+        isTruncated: true,
+      });
+      modelNode.text = hasPartialText ? `${modelNode.text}${notice}` : notice;
+    }
     if (!paused) {
       ingestModelOutputs(thread, modelNode, { finalizeStatus: true });
     } else {
@@ -506,7 +554,11 @@ export async function executeThreadTurn(
     renderTutorAll();
   } catch (err: any) {
     if (err?.name !== "AbortError") {
-      modelNode.text = modelNode.text || `Request failed: ${err?.message || "network error"}`;
+      const toolEvents = (modelNode as Record<string, unknown>).toolEvents;
+      const toolEventCount = Array.isArray(toolEvents) ? toolEvents.length : 0;
+      const hasPartialText = Boolean(String(modelNode.text || "").trim());
+      const notice = formatStreamFailureMessage(err, { toolEventCount, hasPartialText });
+      modelNode.text = hasPartialText ? `${modelNode.text}${notice}` : notice;
     }
     ingestModelOutputs(thread, modelNode, { finalizeStatus: true });
     replaceThreadInCache(thread);

@@ -78,6 +78,8 @@ export interface RunManagedToolLoopOptions {
     runSteps?: unknown;
     taskQuery?: unknown;
     routingMode?: 'auto' | 'deterministic' | 'adaptive';
+    latencyMode?: 'default' | 'interactive' | 'background_quality';
+    pinPrimaryModel?: boolean;
     banditRouter?: unknown;
     cscrRouter?: unknown;
     enableStepRoleRouting?: unknown;

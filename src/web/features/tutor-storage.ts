@@ -354,7 +354,7 @@ export function getRunningThreadIdSet(threads?: any[]): Set<string> {
     const activeNodes = getActiveThreadNodes(th);
     if (
       th.isStreaming ||
-      (th.bgJobId && th.bgJobStatus === "running") ||
+      (th.bgJobId && (th.bgJobStatus === "running" || th.bgJobStatus === "queued")) ||
       activeNodes.some((n: any) => n?.isStreaming || n?.pendingJobId || n?.bgJobId)
     ) {
       running.add(String(th.id));
@@ -604,8 +604,14 @@ export function renderTutorRoutingPopover(): void {
     const resolved = resolveRoleExecutionRoute(routing, role);
     const modelSel = domEl(`tutorRouteModel_${role}`) as HTMLSelectElement | null;
     const depthSel = domEl(`tutorRouteDepth_${role}`) as HTMLSelectElement | null;
-    const modelValue = role === "filter" && !resolved.enabled ? "off" : resolved.primaryModel;
-    if (modelSel && modelValue) modelSel.value = modelValue;
+    const modelValue = role === "filter" ? (!resolved.enabled ? "off" : resolved.primaryModel) : "gemini-helium";
+    if (modelSel && modelValue) {
+      modelSel.value = modelValue;
+      if (role !== "filter") {
+        modelSel.disabled = true;
+        modelSel.title = "Locked to Gemini Helium across API keys without fallback";
+      }
+    }
     if (depthSel && resolved.thinkingLevel) depthSel.value = resolved.thinkingLevel;
   }
   const relayInput = domEl("tutorEdgeRelayInput") as HTMLInputElement | null;

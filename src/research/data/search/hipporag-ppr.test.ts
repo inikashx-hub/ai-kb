@@ -459,3 +459,39 @@ test("runHybridSearchPipeline admits and top-ranks bm===0 multi-hop PPR target i
   assert.equal(noiseCand, undefined, "Expected unrelated chapter ch-noise-1 in same shard not to be falsely admitted by PPR");
 });
 
+test("runHippoRagPpr avoids 1-hop dead-end echo bias so bridge passages outrank dead-end distractors (P20-G2-01)", () => {
+  const graph = buildBipartiteEntityPassageGraph({
+    existingGraph: {
+      entity_to_passages: {
+        "successive discount": ["p-disc-formula", "p-distract-disc"],
+        "shifted base": ["p-disc-formula", "p-base-example"],
+        promo: ["p-distract-disc"],
+        markup: ["p-base-example"],
+      },
+      passage_to_entities: {
+        "p-disc-formula": ["successive discount", "shifted base"],
+        "p-base-example": ["shifted base", "markup"],
+        "p-distract-disc": ["successive discount", "promo"],
+      },
+      entity_to_entities: {},
+    },
+    includeDefaultChains: false,
+  });
+
+  const ppr = runHippoRagPpr({
+    graph,
+    seedEntities: [{ term: "successive discount", weight: 1.0, source: "seed" }],
+    mode: "multi_hop",
+    maxIterations: 40,
+  });
+
+  const ids = ppr.rankedPassages.map(p => p.rawId);
+  assert.ok(ids.includes("p-disc-formula"));
+  assert.ok(ids.includes("p-base-example"));
+  assert.ok(
+    (ppr.passageScores["p-disc-formula"] || 0) > (ppr.passageScores["p-distract-disc"] || 0),
+    `Expected bridge source p-disc-formula (${ppr.passageScores["p-disc-formula"]}) > dead-end distractor p-distract-disc (${ppr.passageScores["p-distract-disc"]})`
+  );
+});
+
+

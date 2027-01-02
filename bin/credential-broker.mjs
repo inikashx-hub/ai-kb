@@ -422,6 +422,30 @@ async function main() {
         return scrubDeep(resp);
       }
 
+      case 'gemini.interactionsGet': {
+        const client = getAiClientForSlot(params.slotIndex, params.apiVersion, Boolean(params.useVertex));
+        if (!client) throw new Error('Invalid Gemini key slot index in credential broker.');
+        if (typeof client?.interactions?.get !== 'function') {
+          throw new Error('Interactions API get unavailable on Gemini SDK client in credential broker.');
+        }
+        const id = String(params.id || '').trim();
+        if (!id || id.length > 256) throw new Error('Invalid interaction id in credential broker.');
+        const resp = await client.interactions.get(id);
+        return scrubDeep(resp);
+      }
+
+      case 'gemini.interactionsCancel': {
+        const client = getAiClientForSlot(params.slotIndex, params.apiVersion, Boolean(params.useVertex));
+        if (!client) throw new Error('Invalid Gemini key slot index in credential broker.');
+        if (typeof client?.interactions?.cancel !== 'function') {
+          throw new Error('Interactions API cancel unavailable on Gemini SDK client in credential broker.');
+        }
+        const id = String(params.id || '').trim();
+        if (!id || id.length > 256) throw new Error('Invalid interaction id in credential broker.');
+        const resp = await client.interactions.cancel(id);
+        return scrubDeep(resp);
+      }
+
       case 'workspace.syncTokens': {
         const packId = String(params?.packId || 'default').trim() || 'default';
         const tokensMap = params?.tokensMap && typeof params.tokensMap === 'object' ? params.tokensMap : {};

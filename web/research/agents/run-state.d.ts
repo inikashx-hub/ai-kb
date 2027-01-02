@@ -24,6 +24,43 @@ export declare const DEFAULT_RUN_SLICE_ROUNDS = 4;
 export declare const DEFAULT_WORKER_ALARM_DELAY_MS = 50;
 export declare const DEFAULT_MAX_CONCURRENT_RUNS = 8;
 export declare const DEFAULT_STALE_HEARTBEAT_MS = 90000;
+export declare const DEFAULT_MAX_COOLDOWN_RETRIES = 6;
+export declare const DEFAULT_COOLDOWN_BASE_MS = 15000;
+export declare const DEFAULT_COOLDOWN_MAX_MS = 300000;
+export interface JobCooldownMeta {
+    retryCount: number;
+    maxRetries: number;
+    nextRetryAtMs: number;
+    nextRetryAt: string;
+    lastError: string;
+}
+export declare function readJobCooldownMeta(checkpoint: unknown): JobCooldownMeta | null;
+export declare function extractRetryAfterMs(errOrMsg: unknown): number;
+export declare function isRetryableJobError(errOrMsg: unknown): boolean;
+export declare function computeCooldownDelayMs(retryAttempt: number, errOrMsg?: unknown, opts?: {
+    baseMs?: number;
+    maxMs?: number;
+    jitterFn?: () => number;
+}): number;
+export declare function planJobCooldownRetry(input: {
+    err?: unknown;
+    errMsg?: string;
+    retryCount?: number;
+    maxRetries?: number;
+    nowMs?: number;
+    cancelled?: boolean;
+    baseMs?: number;
+    maxMs?: number;
+    jitterFn?: () => number;
+}): {
+    shouldRetry: boolean;
+    nextRetryCount: number;
+    maxRetries: number;
+    delayMs: number;
+    nextRetryAtMs: number;
+    nextRetryAt: string;
+    reason: string;
+};
 export declare function normalizeSandboxMode(raw?: string): 'cloud_vm' | 'browser_tier0';
 export declare function normalizeRunState(raw?: string): string;
 export declare function isTerminalRunState(state?: string): boolean;
@@ -84,12 +121,14 @@ export declare function isRunStaleHeartbeat(run?: RunHeartbeatTarget | null | un
  * Select waiting runs to admit into active execution slots in FIFO order,
  * prioritizing crash-recovered `paused_resumable` runs ahead of fresh `queued` runs.
  */
-export declare function selectRunnableQueueCandidates<T extends RunQueueCandidate = RunQueueCandidate>(runs?: T[], { maxConcurrent }?: {
+export declare function selectRunnableQueueCandidates<T extends RunQueueCandidate = RunQueueCandidate>(runs?: T[], { maxConcurrent, nowMs }?: {
     maxConcurrent?: number | string | null;
+    nowMs?: number;
 }): {
     activeCount: number;
     availableSlots: number;
     selected: T[];
+    nextCooldownWakeAtMs: number;
 };
 /**
  * Determine whether another execution slice should be scheduled or budget is exhausted.
