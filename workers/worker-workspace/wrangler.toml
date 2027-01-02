@@ -6,7 +6,7 @@ compatibility_date = "2026-12-01"
 PAGES_ORIGIN = "https://inikashx-hub.github.io/ai-kb"
 B2_VAULT_URL = "https://ai-kb-b2.inikashx.workers.dev"
 WORKSPACE_ID = "default-workspace"
-ALLOWED_ORIGINS = "https://ai-kb.inikashx.workers.dev,https://inikashx-hub.github.io,https://ais-dev-wwbkparw2bi6cyylrz7eys-136972192150.asia-southeast1.run.app,https://ais-pre-wwbkparw2bi6cyylrz7eys-136972192150.asia-southeast1.run.app"
+ALLOWED_ORIGINS = "https://ai-kb.inikashx.workers.dev,https://inikashx-hub.github.io,https://ais-dev-xw37xgq2p2rqdkkelbzegy-213009941043.asia-northeast1.run.app,https://ais-pre-xw37xgq2p2rqdkkelbzegy-213009941043.asia-northeast1.run.app"
 
 # Private Service Binding to Worker 2 (recommended over public HTTPS for zero-latency B2+KV calls)
 [[services]]
@@ -30,10 +30,12 @@ crons = ["30 0 * * *"]
 # - WORKSPACE_AUTH_SECRET (Bearer token used by your browser client to unlock workspace sync/jobs)
 # - VAULT_SECRET          (Must match Worker 2's VAULT_SECRET)
 # - GEMINI_API_KEY        (plus optional GEMINI_API_KEY_1..8 or GEMINI_API_KEYS)
+# - TAVILY_API_KEY        (Optional: enables server-side Tavily live web search)
+# - EXA_API_KEY           (Optional: enables server-side Exa live web search)
 # - TURNSTILE_SECRET_KEY  (Optional: enables Cloudflare Turnstile check on /api/edge/auth/login & /bootstrap)
 #
-# Optional Cloudflare Rate Limiting binding (free tier) to replace per-isolate fallback:
-# [[ratelimits]]
-# name = "AUTH_RATE_LIMITER"
-# namespace_id = "1001"
-# simple = { limit = 15, period = 60 }
+# Cloudflare Rate Limiting binding (free tier) shared across isolates (replaces in-memory fallback)
+[[ratelimits]]
+name = "AUTH_RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 15, period = 60 }

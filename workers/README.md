@@ -55,3 +55,7 @@ npx wrangler secret put GEMINI_API_KEY
 
 Optional extra Gemini keys for higher parallel worker throughput:
 - `GEMINI_API_KEY_1` .. `GEMINI_API_KEY_8` or comma/newline-separated `GEMINI_API_KEYS`.
+
+Optional live web search secrets (reported on `/api/edge/health` & `/api/project/health` and used by `/api/edge/web/search` and `web_search_realtime`):
+- `TAVILY_API_KEY`
+- `EXA_API_KEY`

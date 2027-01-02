@@ -152,6 +152,12 @@ function cacheControlFor(key, scope) {
       ? "private, max-age=3600"
       : "public, max-age=604800, immutable";
   }
+  if (
+    scope === "public_bundle" &&
+    (low.endsWith(".bin") || low.startsWith("_ai_bundles/vecs/"))
+  ) {
+    return "public, max-age=86400, stale-while-revalidate=604800";
+  }
   return scope === "private_workspace" ? "private, max-age=60" : "public, max-age=3600";
 }
 
@@ -167,6 +173,12 @@ function kvTtlFor(key, scope) {
   ) {
     return 604800; // 7 days
   }
+  if (
+    scope === "public_bundle" &&
+    (low.endsWith(".bin") || low.startsWith("_ai_bundles/vecs/"))
+  ) {
+    return 86400; // 1 day
+  }
   return 3600; // 1 hour
 }
 
@@ -175,7 +187,8 @@ function shouldCacheInKv(key) {
   if (
     low.startsWith("workspace/vm-snapshots/") ||
     low.startsWith("workspace/browser-profiles/") ||
-    /^tenants\/[^/]+\/(vm-snapshots|browser-profiles)\//.test(low)
+    /^tenants\/[^/]+\/(vm-snapshots|browser-profiles)\//.test(low) ||
+    /^(?:workspace|tenants\/[^/]+)\/(token_vault\.enc\.json|schedule_digest\.json|tracks\.json)$/.test(low)
   ) {
     return false;
   }

@@ -87,6 +87,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         degradedChannel: any;
         qbat: any;
         mvcc: any;
+        usedVectors: boolean;
         siftMaxStats: any;
         finalFilter: {
             used: boolean;

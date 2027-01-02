@@ -47,6 +47,7 @@ import { loadBrowserKeyPool } from "./keys.js";
 import { switchMode } from "./navigation.js";
 import { openBrowserTakeoverModal } from "./takeover-nodes.js";
 import { callBrowserGeminiGenerate } from "./tutor-chat.js";
+import { isSseContentType } from "./tutor-chat/sse-error.js";
 import { mountSandboxedSrcdocIframe, renderArtifactQuizRunner, renderSandboxArtifactRunner } from "./tutor-coding.js";
 import {
   edgeAuthHeaders,
@@ -365,6 +366,7 @@ async function runMakePrompt(promptObj: { prompt: string; title?: string; format
 
   try {
     let responseText = "";
+    let usedServer = false;
     if (serverOk) {
       const enableTools = (domEl("makeCreateToolsCheck") as HTMLInputElement | null)?.checked !== false;
       const background = Boolean((domEl("makeCreateBgCheck") as HTMLInputElement | null)?.checked);
@@ -385,7 +387,8 @@ async function runMakePrompt(promptObj: { prompt: string; title?: string; format
           isBackground: background,
         }),
       });
-      if (resp.ok && resp.body) {
+      if (resp.ok && resp.body && isSseContentType(resp.headers.get("content-type"))) {
+        usedServer = true;
         const reader = resp.body.getReader();
         const dec = new TextDecoder();
         let buf = "";
@@ -404,17 +407,20 @@ async function runMakePrompt(promptObj: { prompt: string; title?: string; format
           }
         }
       }
-    } else if (keys.length) {
-      const res = await callBrowserGeminiGenerate({
-        keys,
-        primaryModel: "gemini-helium",
-        contents: [{ role: "user", parts: [{ text: promptObj.prompt }] }],
-      });
-      responseText = res.text;
-    } else {
-      setMakeNotice("Add a Gemini API key in Keys tab or enable server AI to generate deliverables with AI.", "err");
-      if (statusBar) statusBar.classList.add("hidden");
-      return;
+    }
+    if (!usedServer) {
+      if (keys.length) {
+        const res = await callBrowserGeminiGenerate({
+          keys,
+          primaryModel: "gemini-helium",
+          contents: [{ role: "user", parts: [{ text: promptObj.prompt }] }],
+        });
+        responseText = res.text;
+      } else {
+        setMakeNotice("Add a Gemini API key in Keys tab or enable server AI to generate deliverables with AI.", "err");
+        if (statusBar) statusBar.classList.add("hidden");
+        return;
+      }
     }
 
     const parsed = parseArtifactsFromResponse(responseText);

@@ -99,6 +99,8 @@ import {
   normalizeCapabilityVarMap,
 } from "../../../web/lib/capability-isolation-core.mjs";
 import { logSwallowed } from './error-log.mjs';
+import { executeEdgeWebSearch, formatEdgeWebSearchText } from './web-search.mjs';
+import { scrubSecretsFromText } from '../../../web/lib/security-core.mjs';
 
 export function createWorkerJobExecution({
   DEFAULT_PAGES_ORIGIN,
@@ -240,6 +242,24 @@ export function createWorkerJobExecution({
           });
           return {
             content: [{ type: "text", text: `Scheduled autonomous agent follow-up "${reason}" in ${delayMinutes} min (id: ${fu?.id || "ok"}).` }],
+          };
+        }
+        if (rawToolName === "web_search_realtime") {
+          const searchRes = await executeEdgeWebSearch(this.env, args, {
+            signal: execOpts?.signal || null,
+            tavilyApiKeyOverride: execOpts?.tavilyApiKey || "",
+            exaApiKeyOverride: execOpts?.exaApiKey || "",
+          });
+          const knownSecrets = this.collectKnownWorkerSecrets([execOpts?.tavilyApiKey, execOpts?.exaApiKey]);
+          if (!searchRes.ok) {
+            return {
+              isError: true,
+              content: [{ type: "text", text: scrubSecretsFromText(searchRes.error || "Web search failed.", knownSecrets) }],
+            };
+          }
+          const formatted = scrubSecretsFromText(formatEdgeWebSearchText(searchRes), knownSecrets);
+          return {
+            content: [{ type: "text", text: formatted }],
           };
         }
         return { isError: true, content: [{ type: "text", text: `Unknown built-in Edge tool: ${rawToolName}` }] };

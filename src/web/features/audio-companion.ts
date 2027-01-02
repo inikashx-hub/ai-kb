@@ -29,6 +29,8 @@ import { parseSseLines } from "../../research/workspace/browser-stream.js";
 import { loadBrowserKeyPool } from "./keys.js";
 import { switchMode } from "./navigation.js";
 import { edgeAuthHeaders } from "./tutor-storage.js";
+import { callBrowserGeminiGenerate } from "./tutor-chat/ambient-gemini.js";
+import { isSseContentType, shouldFallbackToBrowserKeys } from "./tutor-chat/sse-error.js";
 
 let scenarioIdx = 0;
 let mediaRecorder: MediaRecorder | null = null;
@@ -255,8 +257,38 @@ async function auditOrScoreRecording(endpoint: string): Promise<void> {
         initiationFocus: (domEl("initiationToggle") as HTMLInputElement | null)?.checked !== false,
       }),
     });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
+    const respCt = resp.headers.get("content-type");
+    const data = String(respCt || "").toLowerCase().includes("application/json")
+      ? await resp.json().catch(() => ({}))
+      : {};
+    if (!resp.ok || !String(respCt || "").toLowerCase().includes("application/json")) {
+      const browserKeys = loadBrowserKeyPool();
+      if (endpoint === "api/audio/audit" && browserKeys.length > 0 && shouldFallbackToBrowserKeys(resp.status, respCt, data)) {
+        const res = await callBrowserGeminiGenerate({
+          keys: browserKeys,
+          primaryModel: "gemini-helium",
+          systemInstruction:
+            "You are a concise interview coach. Critique the spoken answer for clarity, structure, filler words, and opening delay. Keep it actionable in 4-6 bullet points.",
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: recordedBlob.type || "audio/webm",
+                    data: audioB64,
+                  },
+                },
+                {
+                  text: `Scenario: ${sc?.title || "Interview Drill"}\nPrompt: ${sc?.prompt || ""}\nOnset delay: ${onsetDelaySec}s\nDuration: ${durationSec}s\nGive crisp feedback on this recorded answer.`,
+                },
+              ],
+            },
+          ],
+        });
+        fbBox.innerHTML = escapeHtml(res.text || "No feedback returned.").replace(/\n/g, "<br>");
+        return;
+      }
       fbBox.textContent = data?.error || `Audio request failed (${resp.status})`;
       return;
     }
@@ -288,8 +320,28 @@ async function sendLite4gTextTurn(): Promise<void> {
       headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ scenarioPrompt: sc?.prompt || "Introduce yourself", history: lite4gHistory }),
     });
-    if (!resp.ok || !resp.body) {
-      const errData = await resp.json().catch(() => ({}));
+    const respCt = resp.headers.get("content-type");
+    if (!resp.ok || !resp.body || !isSseContentType(respCt)) {
+      const errData = String(respCt || "").toLowerCase().includes("application/json")
+        ? await resp.json().catch(() => ({}))
+        : {};
+      const browserKeys = loadBrowserKeyPool();
+      if (browserKeys.length > 0 && shouldFallbackToBrowserKeys(resp.status, respCt, errData)) {
+        const res = await callBrowserGeminiGenerate({
+          keys: browserKeys,
+          primaryModel: "gemini-helium",
+          systemInstruction: `You are a brisk interview panelist conducting a 4G Lite text drill. Prompt: ${sc?.prompt || "Introduce yourself"}. Ask one sharp follow-up and give one line of coaching.`,
+          contents: lite4gHistory,
+        });
+        if (res.text) {
+          fbBox.textContent = res.text;
+          lite4gHistory.push({ role: "model", parts: [{ text: res.text }] });
+          speakLocal(res.text);
+        } else {
+          fbBox.textContent = "No reply returned from Gemini.";
+        }
+        return;
+      }
       fbBox.textContent = errData?.error || `4G Lite failed (${resp.status})`;
       return;
     }

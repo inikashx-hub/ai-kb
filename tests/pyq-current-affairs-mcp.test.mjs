@@ -1742,3 +1742,200 @@ test("live official RSS fixes: decodes numeric entities, blocks title-date doubl
   assert.equal(rbiParsed.hits.length, 1);
   assert.equal(rbiParsed.hits[0].publishedAt, "2026-12-29");
 });
+
+test("headline extraction, multi-headline weight planning, Bing News RSS unwrap, and SEBI order noise filter", async () => {
+  const {
+    extractProvidedHeadlines,
+    buildPyqCurrentAffairsPlan,
+    normalizeSerpSearchHits,
+    isPyqDailyCaNoisyHit,
+    filterAndDiversifyPyqDailyCaHits,
+    annotateHitsWithPyqBlueprint,
+    formatPyqCurrentAffairsDocument,
+    shouldAutoDeliverDailyCaDocument,
+    BANKING_AUTHORITY_FEEDS,
+  } = await import("../web/lib/web-search-mcp-core.mjs");
+
+  assert.equal(BANKING_AUTHORITY_FEEDS.rbi_press_releases, "https://m.rbi.org.in/pressreleases_rss.xml");
+
+  const longHeadlinePrompt = [
+    "Search and retrieve exam relevant current affairs based on PYQ weights and sub-weights from these headlines:",
+    "1. Reserve Bank of India releases revised Priority Sector Lending master directions raising renewable energy loan limit to Rs 35 crore for commercial banks and regional rural banks",
+    "2. SEBI amends Mutual Fund Total Expense Ratio framework and disclosure rules for asset management companies effective April 2027 across equity and debt schemes",
+    "3. Union Cabinet approves PM Surya Ghar Muft Bijli Yojana phase two expansion with central subsidy outlay of Rs 75021 crore targeting rooftop solar adoption",
+    "4. ISRO successfully launches PSLV-C62 mission deploying earth observation satellite from Sriharikota Satish Dhawan Space Centre into sun-synchronous polar orbit",
+    "5. WIPO releases Global Innovation Index 2026 ranking India among top 40 economies worldwide with Switzerland retaining first position in innovation performance",
+  ].join("\n");
+  assert.ok(longHeadlinePrompt.length > 600, "Fixture must exceed old 600-char limit");
+  assert.equal(shouldAutoDeliverDailyCaDocument(longHeadlinePrompt), true);
+
+  const extracted = extractProvidedHeadlines(longHeadlinePrompt, 12);
+  assert.equal(extracted.length, 5);
+  assert.match(extracted[4], /WIPO.*Global Innovation Index 2026/i);
+
+  const plan = buildPyqCurrentAffairsPlan(longHeadlinePrompt, { enableKbHybrid: true, nowIsoDate: "2026-12-24" });
+  assert.equal(plan.providedHeadlines?.length, 5);
+  assert.equal(plan.expandedSubQueries.length, 5);
+  assert.ok(plan.expandedSubQueries.some(q => /WIPO.*Global Innovation Index/i.test(q)), "5th headline must not be truncated");
+  assert.ok(plan.matchedChapters.some(m => m.chapter.id === "ch01"));
+  assert.ok(plan.matchedChapters.some(m => m.chapter.id === "ch02"));
+  assert.ok(plan.matchedChapters.some(m => m.chapter.id === "ch08" || m.chapter.id === "ch10"));
+
+  // Inline semicolon-separated headlines
+  const semi = extractProvidedHeadlines("Headlines: RBI hikes repo rate 25 bps; ISRO launches PSLV C62; WIPO Global Innovation Index 2026", 12);
+  assert.equal(semi.length, 3);
+
+  // Bing News RSS unwraps valid apiclick redirect URLs and blocks unsafe schemes
+  const bingXml = `<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel>
+    <item>
+      <title>RBI revises PSL renewable energy limit to Rs 35 crore</title>
+      <description>Reserve Bank of India updates Priority Sector Lending master directions.</description>
+      <link>https://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;aid=&amp;tid=123&amp;url=https%3A%2F%2Fwww.livemint.com%2Findustry%2Fbanking%2Frbi-psl-35-crore.html&amp;c=1</link>
+      <pubDate>Thu, 24 Dec 2026 08:30:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Bad redirect item</title>
+      <description>Should not unwrap javascript scheme.</description>
+      <link>https://www.bing.com/news/apiclick.aspx?url=javascript%3Aalert(1)</link>
+      <pubDate>Thu, 24 Dec 2026 08:30:00 GMT</pubDate>
+    </item>
+  </channel></rss>`;
+  const bingParsed = normalizeSerpSearchHits("bing_news_rss", bingXml, { limit: 6, query: "RBI PSL renewable energy" });
+  assert.equal(bingParsed.hits.length, 1);
+  assert.equal(bingParsed.hits[0].url, "https://www.livemint.com/industry/banking/rbi-psl-35-crore.html");
+  assert.equal(bingParsed.hits[0].provider, "bing_news_rss");
+
+  // SEBI individual appeal/enforcement orders are blocked while broad amendments pass
+  assert.equal(
+    isPyqDailyCaNoisyHit({
+      url: "https://www.sebi.gov.in/enforcement/orders/dec-2026/order-in-appeal-7215_999.html",
+      domain: "sebi.gov.in",
+      title: "Appeal No. 7215 of 2026 filed by Dhiraj Pal",
+      snippet: "Order passed by adjudicating officer in individual recovery proceeding.",
+    }),
+    true
+  );
+  assert.equal(
+    isPyqDailyCaNoisyHit({
+      url: "https://www.sebi.gov.in/legal/regulations/dec-2026/mutual-fund-amendment_1001.html",
+      domain: "sebi.gov.in",
+      title: "SEBI (Mutual Funds) Amendment Regulations 2026",
+      snippet: "SEBI amends TER limit guidelines for asset management companies.",
+    }),
+    false
+  );
+
+  // Prefetched passage boosts fact sub-weight & Pass 0 preserves every matched headline
+  const hitsPool = [
+    {
+      citeKey: "W1",
+      url: "https://www.livemint.com/rbi-psl",
+      domain: "livemint.com",
+      title: "RBI releases revised Priority Sector Lending master directions",
+      snippet: "RBI updates renewable energy loan limits.",
+      publishedAt: "2026-12-24",
+      score: 0.72,
+    },
+    {
+      citeKey: "W2",
+      url: "https://www.wipo.int/gii-2026",
+      domain: "wipo.int",
+      title: "WIPO releases Global Innovation Index 2026",
+      snippet: "India ranked 39th while Switzerland tops GII 2026.",
+      publishedAt: "2026-12-24",
+      score: 0.68,
+    },
+  ];
+  const prefMap = new Map([
+    [
+      "https://www.livemint.com/rbi-psl",
+      {
+        title: "RBI releases revised Priority Sector Lending master directions",
+        passageText: "Under the Banking Regulation Act, 1949, RBI raised the Priority Sector Lending limit for renewable energy from Rs 30 crore to Rs 35 crore effective April 1, 2027, excluding discoms above threshold.",
+      },
+    ],
+  ]);
+  const diversified = filterAndDiversifyPyqDailyCaHits(hitsPool, plan, {
+    maxHits: 10,
+    prefetchedPassagesByUrl: prefMap,
+  });
+  assert.equal(diversified.length, 2);
+  const annotated = annotateHitsWithPyqBlueprint(diversified, plan, prefMap);
+  const rbiAnn = annotated.find(h => h.url === "https://www.livemint.com/rbi-psl");
+  assert.ok(rbiAnn.pyqFactSubWeight > 1, `Expected prefetched passage to boost sub-weight, got ${rbiAnn.pyqFactSubWeight}`);
+  const doc = formatPyqCurrentAffairsDocument(plan, annotated);
+  assert.match(doc.markdown, /## Headline Coverage & Exam Weight \(2\/5 Matched\)/);
+  assert.match(doc.markdown, /GAP/);
+});
+
+test("createRealtimeWebSearchExecutor handles pasted headlines via Bing News RSS and cools down Gemini 429 fast", async () => {
+  let geminiCalls = 0;
+  const fetchedUrls = [];
+  const exec = createRealtimeWebSearchExecutor({
+    rootDir: process.cwd(),
+    env: {},
+    enableKbHybrid: false,
+    enableAutoIndexBanking: false,
+    enableAmbiguityFilter: false,
+    enableResidualSearch: false,
+    enableSpeculativePrefetch: false,
+    enablePublicFallback: true,
+    getGeminiApiKeys: () => ["fake-key"],
+    getServerAiClient: async () => ({
+      interactions: {
+        create: async () => {
+          geminiCalls += 1;
+          const err = new Error("429 You exceeded your current quota");
+          err.status = 429;
+          throw err;
+        },
+      },
+    }),
+    fetchImpl: async url => {
+      const u = String(url);
+      fetchedUrls.push(u);
+      if (u.includes("bing.com/news/search")) {
+        const q = new URL(u).searchParams.get("q") || "";
+        const itemTitle = /WIPO/i.test(q)
+          ? "WIPO Global Innovation Index 2026: India ranked 39th"
+          : /ISRO/i.test(q)
+            ? "ISRO PSLV-C62 launches earth observation satellite"
+            : "RBI revises Priority Sector Lending limit to Rs 35 crore";
+        const itemUrl = /WIPO/i.test(q)
+          ? "https://www.thehindu.com/news/wipo-gii-2026.ece"
+          : /ISRO/i.test(q)
+            ? "https://www.isro.gov.in/pslv-c62-launch.html"
+            : "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=991";
+        const xml = `<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><item>
+          <title>${itemTitle}</title>
+          <description>${itemTitle} with Rs 35 crore and 39th rank.</description>
+          <link>https://www.bing.com/news/apiclick.aspx?url=${encodeURIComponent(itemUrl)}</link>
+          <pubDate>Thu, 24 Dec 2026 09:00:00 GMT</pubDate>
+        </item></channel></rss>`;
+        return new Response(xml, { status: 200, headers: { "Content-Type": "application/rss+xml" } });
+      }
+      if (u.includes("wikipedia.org") || u.includes("arxiv.org") || u.includes("openalex.org")) {
+        throw new Error(`Unexpected academic/wiki fallback hit for headline mode: ${u}`);
+      }
+      return new Response("<rss><channel></channel></rss>", { status: 200 });
+    },
+  });
+
+  const query = [
+    "Retrieve exam relevant current affairs with weights and sub-weights for these headlines:",
+    "1. RBI revises Priority Sector Lending limit to Rs 35 crore",
+    "2. ISRO PSLV-C62 launches earth observation satellite",
+    "3. WIPO Global Innovation Index 2026 India ranked 39th",
+  ].join("\n");
+
+  const res = await exec.executeTool("web_search_realtime", { query, mode: "deep", scope: "web" });
+  assert.ok(!res.isError, res.content?.[0]?.text);
+  assert.equal(geminiCalls, 1, "Only sub-query 0 should probe Gemini before cooling down");
+  assert.equal(res.structuredContent.pyqCurrentAffairs.headlineMatches.length, 3);
+  const matchedCount = res.structuredContent.pyqCurrentAffairs.headlineMatches.filter(m => m.matched).length;
+  assert.equal(matchedCount, 3);
+  assert.ok(fetchedUrls.some(u => u.includes("bing.com/news/search")));
+  assert.equal(fetchedUrls.some(u => u.includes("wikipedia.org") || u.includes("arxiv.org")), false);
+  assert.match(res.content[0].text, /Headline Coverage \(3\/3 matched/);
+});
+

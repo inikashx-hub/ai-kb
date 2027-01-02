@@ -378,7 +378,12 @@ export function createMcpAndRoutineRouteHandler({
         }
       }
       try {
-        const result = await this.executeWorkerMcpTool(row, toolName, cleanArgs);
+        const hdrTavily = String(request.headers.get("x-tavily-api-key") || "").replace(/[\r\n]/g, "").trim().slice(0, 256);
+        const hdrExa = String(request.headers.get("x-exa-api-key") || "").replace(/[\r\n]/g, "").trim().slice(0, 256);
+        const result = await this.executeWorkerMcpTool(row, toolName, cleanArgs, {
+          ...(hdrTavily ? { tavilyApiKey: hdrTavily } : {}),
+          ...(hdrExa ? { exaApiKey: hdrExa } : {}),
+        });
         if (racKey && activeRacState) {
           const qualified = `mcp__${row.id}__${toolName}`;
           const racAccess = classifyMcpToolAccess(toolMeta);

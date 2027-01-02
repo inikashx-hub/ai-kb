@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import {
   DEFAULT_PRIMARY_TEXT_MODEL,
@@ -112,4 +114,20 @@ test('assembleTokenBudgetedMessages replaces rigid 16-message truncation and sup
   assert.ok(summaryIdx >= 1);
   const afterSummary = budgeted.contents[summaryIdx + 1];
   assert.equal(Boolean(afterSummary?.parts?.some(p => p.functionResponse)), false);
+});
+
+test('all role routing model dropdowns expose gemini-helium in web/template.html and index.html', () => {
+  const expectedRoles = [...ROLE_ROUTING_ROLES, ...SPECIALIST_ROLE_KEYS];
+  for (const relPath of ['web/template.html', 'index.html']) {
+    const html = fs.readFileSync(path.join(process.cwd(), relPath), 'utf8');
+    for (const role of expectedRoles) {
+      const re = new RegExp(`<select[^>]*id="tutorRouteModel_${role}"[^>]*>([\\s\\S]*?)</select>`);
+      const match = html.match(re);
+      assert.ok(match, `Missing #tutorRouteModel_${role} in ${relPath}`);
+      assert.ok(
+        match[1].includes('value="gemini-helium"'),
+        `Missing gemini-helium option in #tutorRouteModel_${role} (${relPath})`
+      );
+    }
+  }
 });

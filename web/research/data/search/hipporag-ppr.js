@@ -395,9 +395,15 @@ export function runHippoRagPpr(opts) {
             const eNbrs = opts.graph.passage_to_entities[p] || [];
             if (eNbrs.length === 0)
                 continue;
-            const push = (spreadFactor * val) / eNbrs.length;
-            for (const en of eNbrs)
+            const basePush = (spreadFactor * val) / eNbrs.length;
+            for (const en of eNbrs) {
+                const isSeed = entPersonal.has(en);
+                const isLeafDeadEnd = !isSeed &&
+                    (opts.graph.entity_to_passages[en]?.length || 0) <= 1 &&
+                    (opts.graph.entity_to_entities[en]?.length || 0) === 0;
+                const push = isLeafDeadEnd ? basePush * 0.15 : basePush;
                 nextEnt.set(en, (nextEnt.get(en) || 0) + push);
+            }
         }
         let delta = 0;
         const allEntKeys = new Set([...entScores.keys(), ...nextEnt.keys()]);

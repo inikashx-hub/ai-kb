@@ -19,7 +19,7 @@ import {
   initAuthWorkspaceModalListeners,
   initBrowserTakeoverModalListeners,
 } from "./features/takeover-nodes.js";
-import { executeThreadTurn, initTutorBindings, renderTutorAll } from "./features/tutor-chat.js";
+import { executeThreadTurn, initTutorBindings, renderTutorAll, resumePendingBackgroundJobs } from "./features/tutor-chat.js";
 import { refreshEdgeAuthStatus } from "./features/tutor-edge.js";
 import { enterMcpTab, loadMcpConnectors } from "./features/tutor-mcp.js";
 import { renderPlaygroundView } from "./features/playground.js";
@@ -189,6 +189,7 @@ export function bootstrapApp(): void {
   }
 
   void checkServerProjectHealth();
+  void resumePendingBackgroundJobs({ forcePollNow: true });
   void refreshEdgeAuthStatus().then(authState => {
     if (authState?.authenticated || authState?.needsBootstrap) {
       if (!authState?.authenticated) {

@@ -129,3 +129,39 @@ export function computeBackgroundPollDelayMs(
   return 1200;
 }
 
+/**
+ * Verify a streaming endpoint actually returned SSE rather than an HTML SPA fallback
+ * (for example when Cloudflare Static Assets serves index.html for an unhandled POST).
+ */
+export function isSseContentType(contentType: string | null | undefined): boolean {
+  return String(contentType || '').toLowerCase().includes('text/event-stream');
+}
+
+/**
+ * Decide whether a failed server AI request should fall back to keys stored in the
+ * browser's Keys tab (e.g. Cloudflare Worker 1 returning MISSING_API_KEY, missing
+ * Express-only routes returning 404/405, or static asset HTML fallback responses).
+ */
+export function shouldFallbackToBrowserKeys(
+  status: number,
+  contentType: string | null | undefined,
+  errorPayload?: { code?: unknown; error?: unknown; message?: unknown } | null
+): boolean {
+  const code = String(errorPayload?.code || '').toUpperCase();
+  if (code === 'MISSING_API_KEY') return true;
+  const errText = `${String(errorPayload?.error || '')} ${String(errorPayload?.message || '')}`.toLowerCase();
+  if (
+    errText.includes('gemini_api_key is not configured') ||
+    errText.includes('no gemini_api_key') ||
+    errText.includes('api key is not configured')
+  ) {
+    return true;
+  }
+  if (status === 404 || status === 405 || status === 501 || status === 503) return true;
+  if (status >= 200 && status < 300 && !isSseContentType(contentType)) {
+    const lowCt = String(contentType || '').toLowerCase();
+    if (lowCt.includes('text/html') || lowCt.includes('text/plain')) return true;
+  }
+  return false;
+}
+

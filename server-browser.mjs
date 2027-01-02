@@ -2515,7 +2515,7 @@ export function createBrowserSessionRuntime({
       url: s.url,
       title: s.title,
       controller: s.controller,
-      privacyMode: s.controller === 'human' || Boolean(s.privacyMode),
+      privacyMode: typeof s.privacyMode === 'boolean' ? s.privacyMode : s.controller === 'human',
       reason: s.reason || '',
       runner: s.runner || 'http-fallback',
       streamAvailable,
@@ -2834,10 +2834,18 @@ export function createBrowserSessionRuntime({
     s.updatedAt = new Date().toISOString();
 
     if (parsed.type === 'privacy') {
-      s.privacyMode = s.controller === 'human' ? Boolean(parsed.privacyMode) : Boolean(parsed.privacyMode);
+      s.privacyMode = Boolean(parsed.privacyMode);
       if (s.cdp && s.cdpSessionId) {
         if (s.privacyMode) await redactPasswordInputsInDom(s.cdp, s.cdpSessionId);
         else await restoreRedactedPasswordInputsInDom(s.cdp, s.cdpSessionId);
+        try {
+          const refreshedShot = await captureCdpViewportPreview(s.cdp, s.cdpSessionId, {
+            redactPasswords: Boolean(s.privacyMode),
+          });
+          if (refreshedShot) s.screenshotDataUrl = refreshedShot;
+        } catch (_err) {
+          logSwallowed('server-browser:L2846', _err);
+        }
       }
       persistSessionRecord(s);
       broadcastToSessionSubscribers(s, {
@@ -2845,7 +2853,12 @@ export function createBrowserSessionRuntime({
         privacyMode: Boolean(s.privacyMode),
         sensitiveFocused: Boolean(s.sensitiveFocused),
       });
-      return { ok: true, privacyMode: Boolean(s.privacyMode) };
+      return {
+        ok: true,
+        privacyMode: Boolean(s.privacyMode),
+        sensitiveFocused: Boolean(s.sensitiveFocused),
+        session: getSessionPublicState(s.sessionId),
+      };
     }
 
     if (s.controller !== 'human') {
@@ -3088,7 +3101,7 @@ export function createBrowserSessionRuntime({
    */
   const performHumanAction = async (
     sessionId,
-    { action = 'click', selector = '', somId = 0, backendNodeId = 0, text = '', isPassword = false } = {}
+    { action = 'click', selector = '', somId = 0, backendNodeId = 0, text = '', isPassword = false, privacyMode } = {}
   ) => {
     const s = getOrHydrateSession(sessionId);
     if (!s) return { ok: false, error: 'Browser takeover session not found.' };
@@ -3096,7 +3109,14 @@ export function createBrowserSessionRuntime({
       return { ok: false, error: 'Session is not currently under human control.' };
     }
     const cleanAction = String(action || 'click').toLowerCase();
-    s.privacyMode = true;
+    const requestedPrivacy =
+      typeof privacyMode === 'boolean'
+        ? privacyMode
+        : typeof s.privacyMode === 'boolean'
+          ? s.privacyMode
+          : true;
+    const effectivePrivacy = Boolean(requestedPrivacy || isPassword || s.sensitiveFocused);
+    s.privacyMode = effectivePrivacy;
     s.lastActivityAt = Date.now();
     s.updatedAt = new Date().toISOString();
 
@@ -3126,7 +3146,9 @@ export function createBrowserSessionRuntime({
       }
       await waitForPageSettled(s.cdp, s.cdpSessionId, { minSettleMs: 60, idleWindowMs: 120, maxWaitMs: 650 });
       s.interactiveElements = await collectAxElementsAndAnnotateSom(s.cdp, s.cdpSessionId, { includeSomOverlays: false });
-      s.screenshotDataUrl = await captureCdpViewportPreview(s.cdp, s.cdpSessionId, { redactPasswords: true });
+      s.screenshotDataUrl = await captureCdpViewportPreview(s.cdp, s.cdpSessionId, {
+        redactPasswords: effectivePrivacy,
+      });
       const meta = await evaluateInSession(
         s.cdp,
         s.cdpSessionId,
@@ -3143,7 +3165,7 @@ export function createBrowserSessionRuntime({
           height: TAKEOVER_VIEWPORT_HEIGHT,
           url: s.url,
           title: s.title,
-          privacyMode: true,
+          privacyMode: effectivePrivacy,
           sensitiveFocused: Boolean(s.sensitiveFocused),
           ts: Date.now(),
         });
@@ -3154,9 +3176,9 @@ export function createBrowserSessionRuntime({
 
     return {
       ok: true,
-      privacyMode: true,
+      privacyMode: effectivePrivacy,
       keystrokesRecorded: false,
-      passwordRedacted: true,
+      passwordRedacted: Boolean(effectivePrivacy || isPassword),
       action: cleanAction,
       session: getSessionPublicState(s.sessionId),
     };

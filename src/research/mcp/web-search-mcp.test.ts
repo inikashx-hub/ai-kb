@@ -2106,7 +2106,7 @@ test('web-search-mcp Step 7: arXiv:2602.14878 schema quality audit and MCP ttlMs
 });
 
 test('web-search-mcp SBI PO Step 1: banking zero-key RSS feeds, AuthGR vs coaching SEO, and FinSage/CHSR-RRF syllabusMeta', () => {
-  assert.match(BANKING_AUTHORITY_FEEDS.rbi_press_releases, /^https:\/\/rbi\.org\.in\//);
+  assert.match(BANKING_AUTHORITY_FEEDS.rbi_press_releases, /^https:\/\/(?:m\.)?rbi\.org\.in\//);
   assert.match(BANKING_AUTHORITY_FEEDS.rbi_notifications, /^https:\/\/m\.rbi\.org\.in\//);
   assert.match(BANKING_AUTHORITY_FEEDS.sebi_rss, /^https:\/\/www\.sebi\.gov\.in\//);
   assert.match(BANKING_AUTHORITY_FEEDS.pib_rss, /^https:\/\/www\.pib\.gov\.in\/RssMain\.aspx\?ModId=6&Lang=1/);

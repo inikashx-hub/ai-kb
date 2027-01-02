@@ -25,6 +25,35 @@ export interface PyqChapterMatch {
     score: number;
     matchedTerms: string[];
 }
+export interface PyqHeadlineItem {
+    index: number;
+    headline: string;
+    chapterId: string;
+    chapterTitle: string;
+    weight: number;
+    tier: PyqWeightTier;
+    templateId?: string;
+    preferredDomains: string[];
+    recommendedFeeds: string[];
+    subQuery: string;
+}
+export interface PyqHeadlineMatch {
+    index: number;
+    headline: string;
+    chapterId: string;
+    chapterTitle: string;
+    weight: number;
+    tier: PyqWeightTier;
+    matched: boolean;
+    overlapScore: number;
+    citeKey?: string;
+    title?: string;
+    url?: string;
+    pyqFactSubWeight?: number;
+    pyqEffectiveWeight?: number;
+    pyqFactSignals?: string[];
+    examFigures?: string[];
+}
 export interface PyqCurrentAffairsPlan {
     isDailyCurrentAffairs: boolean;
     isPyqGrounded: boolean;
@@ -38,8 +67,12 @@ export interface PyqCurrentAffairsPlan {
     patternFiles: string[];
     targetDateIso?: string;
     targetDateHuman?: string;
+    providedHeadlines?: string[];
+    headlineItems?: PyqHeadlineItem[];
     reason: string;
 }
+export declare function extractProvidedHeadlines(query?: string, maxHeadlines?: number): string[];
+export declare function matchHitsToProvidedHeadlines(headlines?: string[], hits?: Array<Record<string, any>>): PyqHeadlineMatch[];
 export declare function detectDailyCurrentAffairsIntent(query?: string, opts?: {
     pyqFocus?: boolean;
     dailyCurrentAffairs?: boolean;
@@ -168,6 +201,10 @@ export declare function filterAndDiversifyPyqDailyCaHits<T extends Record<string
     targetIsoDate?: string;
     maxPerEventCluster?: number;
     maxPerDomain?: number;
+    prefetchedPassagesByUrl?: Map<string, {
+        title?: string;
+        passageText?: string;
+    }> | null;
 }): T[];
 export declare function formatPyqCurrentAffairsSection(plan: PyqCurrentAffairsPlan | null, annotatedHits?: Array<Record<string, any>>, coverage?: PyqDailyCaCoverageReport | null): string;
 export declare function shouldAutoDeliverDailyCaDocument(userText?: string): boolean;

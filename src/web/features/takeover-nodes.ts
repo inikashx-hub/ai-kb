@@ -587,6 +587,48 @@ export function closeAuthWorkspaceModal(): void {
 }
 
 let activeTakeoverSessionId = "";
+let takeoverPrivacyOn = true;
+let takeoverSensitiveFocused = false;
+
+function syncTakeoverPrivacyUi(): void {
+  const privacyBtn = domEl("takeoverPrivacyToggleBtn");
+  const privacyBadge = domEl("takeoverPrivacyBadge");
+  const frameEl = domEl("takeoverPreviewFrame");
+  const bannerEl = domEl("takeoverSensitiveBanner");
+  if (privacyBtn) {
+    privacyBtn.setAttribute("aria-pressed", String(takeoverPrivacyOn));
+    privacyBtn.textContent = takeoverPrivacyOn ? "Privacy Shield On" : "Privacy Shield Off";
+  }
+  if (privacyBadge) {
+    privacyBadge.textContent = takeoverPrivacyOn ? "PRIVACY MODE · ACTIVE" : "PRIVACY MODE · OFF";
+    privacyBadge.classList.toggle("ok", takeoverPrivacyOn);
+    privacyBadge.classList.toggle("warn", !takeoverPrivacyOn);
+  }
+  if (frameEl) {
+    frameEl.classList.toggle("privacy-shield-on", takeoverPrivacyOn);
+    frameEl.classList.toggle("sensitive-focused", Boolean(takeoverPrivacyOn && takeoverSensitiveFocused));
+  }
+  if (bannerEl) {
+    bannerEl.classList.toggle("hidden", !(takeoverPrivacyOn && takeoverSensitiveFocused));
+  }
+}
+
+function applyTakeoverSessionPreview(session: Record<string, unknown> | null): void {
+  if (!session) return;
+  const imgEl = domEl("takeoverPreviewImg") as HTMLImageElement | null;
+  const emptyEl = domEl("takeoverPreviewEmpty");
+  if (typeof session.privacyMode === "boolean") {
+    takeoverPrivacyOn = session.privacyMode;
+  }
+  takeoverSensitiveFocused = Boolean(session.sensitiveFocused);
+  syncTakeoverPrivacyUi();
+  const safeShotUrl = sanitizeSafeUrl(String(session.screenshotDataUrl || ""), { allowDataImage: true });
+  if (imgEl && safeShotUrl) {
+    imgEl.src = safeShotUrl;
+    imgEl.classList.remove("hidden");
+    emptyEl?.classList.add("hidden");
+  }
+}
 
 export async function refreshBrowserTakeoverState(sessionId?: string): Promise<void> {
   const targetId = sessionId || activeTakeoverSessionId;
@@ -596,8 +638,6 @@ export async function refreshBrowserTakeoverState(sessionId?: string): Promise<v
   const targetsEl = domEl("takeoverTargetsList");
   const countEl = domEl("takeoverTargetCount");
   const selEl = domEl("takeoverTargetSelect") as HTMLSelectElement | null;
-  const imgEl = domEl("takeoverPreviewImg") as HTMLImageElement | null;
-  const emptyEl = domEl("takeoverPreviewEmpty");
 
   try {
     const endpoints = getUnifiedEdgeEndpoints();
@@ -618,12 +658,7 @@ export async function refreshBrowserTakeoverState(sessionId?: string): Promise<v
     if (metaEl) metaEl.textContent = `Session ${activeTakeoverSessionId} · Controller: ${session.controller || "human"}`;
     if (urlEl) urlEl.textContent = session.url || "about:blank";
     if (badgeEl) badgeEl.textContent = session.status === "paused" || session.controller === "human" ? "LIVE CONTROL" : "ACTIVE";
-    const safeShotUrl = sanitizeSafeUrl(session.screenshotDataUrl, { allowDataImage: true });
-    if (imgEl && safeShotUrl) {
-      imgEl.src = safeShotUrl;
-      imgEl.classList.remove("hidden");
-      emptyEl?.classList.add("hidden");
-    }
+    applyTakeoverSessionPreview(session);
     const targets = Array.isArray(session.targets) ? session.targets : [];
     if (countEl) countEl.textContent = `${targets.length} target(s)`;
     if (selEl) {
@@ -1120,6 +1155,7 @@ export function initBrowserTakeoverModalListeners(): void {
         somId: Number(sel?.value || 0),
         text,
         isPassword: inp?.type === "password",
+        privacyMode: takeoverPrivacyOn,
       }),
     }).catch(() => null);
     if (inp) inp.value = "";
@@ -1183,28 +1219,50 @@ export function initBrowserTakeoverModalListeners(): void {
       if (totpInp) totpInp.value = "";
     }
   });
-  let takeoverPrivacyOn = true;
-  const privacyBtn = domEl("takeoverPrivacyToggleBtn");
-  const privacyBadge = domEl("takeoverPrivacyBadge");
-  const syncPrivacyUi = () => {
-    if (privacyBtn) {
-      privacyBtn.setAttribute("aria-pressed", String(takeoverPrivacyOn));
-      privacyBtn.textContent = takeoverPrivacyOn ? "Privacy Shield On" : "Privacy Shield Off";
+  const privacyBtn = domEl("takeoverPrivacyToggleBtn") as HTMLButtonElement | null;
+  syncTakeoverPrivacyUi();
+  privacyBtn?.addEventListener("click", async () => {
+    const prevPrivacyOn = takeoverPrivacyOn;
+    const nextPrivacyOn = !prevPrivacyOn;
+    if (!activeTakeoverSessionId) {
+      takeoverPrivacyOn = nextPrivacyOn;
+      syncTakeoverPrivacyUi();
+      return;
     }
-    if (privacyBadge) {
-      privacyBadge.textContent = takeoverPrivacyOn ? "PRIVACY MODE · ACTIVE" : "PRIVACY MODE · OFF";
-      privacyBadge.classList.toggle("ok", takeoverPrivacyOn);
-      privacyBadge.classList.toggle("warn", !takeoverPrivacyOn);
+    if (privacyBtn) privacyBtn.disabled = true;
+    try {
+      const endpoints = getUnifiedEdgeEndpoints();
+      const resp = await edgeRelayAwareFetch(
+        endpoints.browserTakeoverUrl(`${encodeURIComponent(activeTakeoverSessionId)}/privacy`),
+        {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ privacyMode: nextPrivacyOn }),
+        }
+      ).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      if (!resp?.ok || !data?.ok) {
+        takeoverPrivacyOn = prevPrivacyOn;
+        syncTakeoverPrivacyUi();
+        setTakeoverStatus(String(data?.error || "Failed to update Privacy Shield."), "err");
+        return;
+      }
+      takeoverPrivacyOn = typeof data.privacyMode === "boolean" ? data.privacyMode : nextPrivacyOn;
+      takeoverSensitiveFocused = Boolean(data.sensitiveFocused ?? takeoverSensitiveFocused);
+      if (data.session && typeof data.session === "object") {
+        applyTakeoverSessionPreview(data.session as Record<string, unknown>);
+      } else {
+        syncTakeoverPrivacyUi();
+      }
+      setTakeoverStatus(
+        takeoverPrivacyOn
+          ? "Privacy Shield active — password fields redacted & keystrokes unlogged."
+          : "Privacy Shield paused for non-password viewport inspection (keystrokes stay unlogged).",
+        "info"
+      );
+    } finally {
+      if (privacyBtn) privacyBtn.disabled = false;
     }
-    domEl("takeoverPreviewFrame")?.classList.toggle("privacy-shield-on", takeoverPrivacyOn);
-    if (!takeoverPrivacyOn) {
-      domEl("takeoverSensitiveBanner")?.classList.add("hidden");
-    }
-  };
-  syncPrivacyUi();
-  privacyBtn?.addEventListener("click", () => {
-    takeoverPrivacyOn = !takeoverPrivacyOn;
-    syncPrivacyUi();
   });
 
   const maskBtn = domEl("takeoverMaskToggleBtn");

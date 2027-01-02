@@ -22,8 +22,8 @@ export const REALTIME_WEB_SEARCH_TOOLS = [
                 query: {
                     type: "string",
                     minLength: 2,
-                    maxLength: 600,
-                    description: "Required search query (2 to 600 chars) for live web and local KB retrieval.",
+                    maxLength: 4000,
+                    description: "Required search query or pasted headline list (2 to 4000 chars) for live web and local KB retrieval.",
                 },
                 scope: {
                     type: "string",
@@ -329,7 +329,7 @@ export function normalizeDomainList(domains) {
 }
 export function normalizeSearchArgs(rawArgs = {}) {
     const src = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
-    const query = String(src.query || "").trim().slice(0, 600);
+    const query = String(src.query || "").trim().slice(0, 4000);
     if (!query) {
         return { ok: false, error: "query is required." };
     }
@@ -652,7 +652,7 @@ function reconstructOpenAlexAbstract(invIdx) {
         .slice(0, 320);
 }
 export const BANKING_AUTHORITY_FEEDS = Object.freeze({
-    rbi_press_releases: "https://rbi.org.in/pressreleases_rss.xml",
+    rbi_press_releases: "https://m.rbi.org.in/pressreleases_rss.xml",
     rbi_notifications: "https://m.rbi.org.in/notifications_rss.xml",
     sebi_rss: "https://www.sebi.gov.in/sebirss.xml",
     pib_rss: "https://www.pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3&reg=3",
@@ -871,11 +871,25 @@ function parseRssFeedEntries(xml = "", { provider, defaultDomain, query = "", li
     for (const itemXml of items) {
         const rawLink = decodeRssTagText(itemXml, "link").replace(/^http:\/\//i, "https://");
         const rawGuid = decodeRssTagText(itemXml, "guid");
-        const url = /^https?:\/\//i.test(rawLink)
+        let url = /^https?:\/\//i.test(rawLink)
             ? rawLink
             : /^https?:\/\//i.test(rawGuid)
                 ? rawGuid.replace(/^http:\/\//i, "https://")
                 : "";
+        if (provider === "bing_news_rss" && url) {
+            try {
+                const parsedLink = new URL(url);
+                if (/(?:^|\.)bing\.com$/i.test(parsedLink.hostname) && parsedLink.pathname.includes("apiclick")) {
+                    const targetParam = String(parsedLink.searchParams.get("url") || "").trim();
+                    if (/^https?:\/\//i.test(targetParam)) {
+                        url = targetParam;
+                    }
+                }
+            }
+            catch {
+                // Keep original URL for downstream SSRF validation
+            }
+        }
         if (!url || !/^https?:\/\//i.test(url))
             continue;
         const title = decodeRssTagText(itemXml, "title").slice(0, 180) || defaultDomain;
@@ -1241,6 +1255,7 @@ export function normalizeSerpSearchHits(provider, rawJson = {}, { domains = [], 
     else if (provider === "rbi_rss" ||
         provider === "sebi_rss" ||
         provider === "pib_rss" ||
+        provider === "bing_news_rss" ||
         provider === "un_news_rss" ||
         provider === "wto_news_rss") {
         const xml = typeof rawJson === "string" ? rawJson : String(rawJson?.xml || rawJson?.text || "");
@@ -1252,7 +1267,9 @@ export function normalizeSerpSearchHits(provider, rawJson = {}, { domains = [], 
                     ? "news.un.org"
                     : provider === "wto_news_rss"
                         ? "wto.org"
-                        : "pib.gov.in";
+                        : provider === "bing_news_rss"
+                            ? "news.bing.com"
+                            : "pib.gov.in";
         rawList.push(...parseRssFeedEntries(xml, {
             provider,
             defaultDomain,
@@ -1577,6 +1594,7 @@ export function canonicalizeWebSearchUrl(rawUrl = "") {
     const parsed = new URL(s);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
         return "";
+    parsed.hostname = parsed.hostname.replace(/^www\./i, "");
     parsed.hash = "";
     for (const key of Array.from(parsed.searchParams.keys())) {
         if (/^(?:utm_|fbclid$|gclid$|mc_cid$|mc_eid$|ref$)/i.test(key)) {

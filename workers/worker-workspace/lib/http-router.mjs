@@ -64,6 +64,8 @@ export function createWorkspaceHttpRouter({
   fetchWorkerPublicHtml,
   jsonRes,
   callB2Vault,
+  buildTutorSystemInstruction,
+  streamGeminiJob,
 }) {
   const handleSyncAndChatRoutes = createSyncAndChatRouteHandler({
     ARTIFACT_OFFLOAD_THRESHOLD_BYTES,
@@ -109,10 +111,20 @@ export function createWorkspaceHttpRouter({
       const persistedWs = this.getMeta("workspaceId", "");
       if (persistedWs) this.workspaceId = sanitizeTenantId(persistedWs, "default-workspace");
     }
-    await this.loadWorkspaceVaultAsync().catch(() => {});
-    await this.loadCredentialVaultAsync().catch(() => {});
     const url = new URL(request.url);
     const pathname = url.pathname;
+    const skipEagerVaultLoad =
+      pathname.startsWith("/api/edge/auth/") ||
+      pathname === "/api/edge/ws" ||
+      pathname === "/api/edge/ws-ticket" ||
+      pathname === "/api/edge/health" ||
+      pathname === "/api/project/health";
+    if (!skipEagerVaultLoad) {
+      await Promise.all([
+        this.loadWorkspaceVaultAsync().catch(() => {}),
+        this.loadCredentialVaultAsync().catch(() => {}),
+      ]);
+    }
     if (!this.bootReapDone) {
       this.bootReapDone = true;
       await this.reapOrphanedRunsAndDrainQueue({ onBoot: true, launchDrained: true }).catch(() => {});
@@ -724,6 +736,135 @@ export function createWorkspaceHttpRouter({
 
     const syncChatRes = await handleSyncAndChatRoutes.call(this, request, url, pathname);
     if (syncChatRes) return syncChatRes;
+
+    // Foreground SSE chat streaming (/api/edge/chat & /api/project/chat)
+    const isForegroundChat = (pathname === "/api/edge/chat" || pathname === "/api/project/chat") && request.method === "POST";
+    if (isForegroundChat) {
+      if (!collectGeminiKeys(this.env).length) {
+        return jsonRes({ error: "GEMINI_API_KEY is not configured on Worker 1", code: "MISSING_API_KEY" }, 503);
+      }
+      if (typeof streamGeminiJob !== "function") {
+        return jsonRes({ error: "Foreground streaming is not available on this worker." }, 501);
+      }
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== "object") {
+        return jsonRes({ error: "Invalid JSON body" }, 400);
+      }
+      const rawInputMsgs = Array.isArray(body.messages)
+        ? body.messages
+        : (Array.isArray(body.contents) ? body.contents : []);
+      const contents = [];
+      let totalChars = 0;
+      const MAX_CHAT_CHARS = 180_000;
+      for (const m of rawInputMsgs.slice(-40)) {
+        if (!m || typeof m !== "object") continue;
+        const role = m.role === "model" || m.role === "assistant" ? "model" : "user";
+        const parts = [];
+        if (Array.isArray(m.parts)) {
+          for (const p of m.parts.slice(0, 8)) {
+            if (p && typeof p.text === "string" && p.text.trim()) {
+              const clipped = p.text.slice(0, 60_000);
+              if (totalChars + clipped.length <= MAX_CHAT_CHARS) {
+                parts.push({ text: clipped });
+                totalChars += clipped.length;
+              }
+            }
+          }
+        } else if (typeof m.text === "string" && m.text.trim()) {
+          const clipped = m.text.slice(0, 60_000);
+          if (totalChars + clipped.length <= MAX_CHAT_CHARS) {
+            parts.push({ text: clipped });
+            totalChars += clipped.length;
+          }
+        }
+        if (parts.length) contents.push({ role, parts });
+      }
+      if (!contents.length) {
+        return jsonRes({ error: "messages array is required" }, 400);
+      }
+
+      const activePack = this.getActiveDomainPack(request.headers.get("x-domain-pack-id") || body.domainPackId || "");
+      const systemInstruction = typeof buildTutorSystemInstruction === "function"
+        ? buildTutorSystemInstruction({
+          instructions: String(body.instructions || "").slice(0, 12_000),
+          projectMemory: String(body.projectMemory || "").slice(0, 12_000),
+          sources: Array.isArray(body.sources) ? body.sources.slice(0, 24) : [],
+          threadRole: body.role === "side" ? "side" : "worker",
+          preferArtifact: Boolean(body.preferArtifact),
+          toolsEnabled: false,
+          activePack,
+        })
+        : String(body.instructions || "").slice(0, 12_000);
+
+      const primaryModel = String(body.primaryModel || body.model || DEFAULT_PRIMARY_TEXT_MODEL).trim().slice(0, 80) || DEFAULT_PRIMARY_TEXT_MODEL;
+      const fallbackModels = Array.isArray(body.fallbackModels) && body.fallbackModels.length
+        ? body.fallbackModels.map((m) => String(m || "").trim().slice(0, 80)).filter(Boolean).slice(0, 4)
+        : DEFAULT_FALLBACK_TEXT_MODELS;
+      const requestedThinkingLevel = String(body.thinkingLevel || "HIGH").trim().toUpperCase().slice(0, 16) || "HIGH";
+      const workerOffset = Math.abs(Number(this.nextKeyOffset || 0));
+      this.nextKeyOffset = (workerOffset + 1) % 64;
+
+      const redactKeyText = (msg) =>
+        String(msg || "Gemini streaming error")
+          .replace(/([?&]key=)[^&\s]+/gi, "$1[redacted]")
+          .slice(0, 400);
+
+      let streamClosed = false;
+      const stream = new ReadableStream({
+        cancel: () => {
+          streamClosed = true;
+        },
+        start: async (controller) => {
+          const send = (payload) => {
+            if (streamClosed || request.signal?.aborted) return;
+            try {
+              controller.enqueue(enc.encode(`data: ${JSON.stringify(payload)}\n\n`));
+            } catch (enqueueErr) {
+              streamClosed = true;
+              void enqueueErr;
+            }
+          };
+          try {
+            const result = await streamGeminiJob({
+              env: this.env,
+              contents,
+              systemInstruction,
+              primaryModel,
+              fallbackModels,
+              requestedThinkingLevel,
+              workerOffset,
+              signal: request.signal,
+              onMeta: (meta) => send({ meta }),
+              onChunk: (chunk) => send({ chunk }),
+            });
+            send({ done: true, model: result?.model || primaryModel });
+          } catch (err) {
+            if (!request.signal?.aborted) {
+              send({ error: redactKeyText(err?.message || err), done: true });
+            }
+          } finally {
+            if (!streamClosed) {
+              streamClosed = true;
+              try {
+                controller.close();
+              } catch (closeErr) {
+                void closeErr;
+              }
+            }
+          }
+        },
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "Connection": "keep-alive",
+          "X-Accel-Buffering": "no",
+        },
+      });
+    }
 
     // Background jobs contract (/api/project/jobs & /api/edge/jobs)
     const isCreateJob = (pathname === "/api/project/jobs" || pathname === "/api/edge/jobs") && request.method === "POST";

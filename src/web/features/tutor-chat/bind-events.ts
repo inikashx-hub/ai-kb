@@ -18,6 +18,7 @@ import { isStudyArtifactUri } from "../../../research/mcp/mcp-protocol.js";
 import {
   MAX_CHAT_ATTACHMENTS,
   MAX_TOTAL_ATTACHMENTS_BYTES,
+  ROLE_ROUTING_PRESETS,
   appendTurnPairToThread,
   buildChatTurnAttachmentEnvelope,
   buildConversationMessagesFromNodes,
@@ -64,6 +65,7 @@ import {
   saveProjectInstructions,
   saveProjectMemory,
   saveProjectThreads,
+  saveRoleRouting,
 } from "../tutor-storage.js";
 import { renderMorningBriefCard } from "../google-workspace.js";
 import { openAuthWorkspaceModal, openBrowserTakeoverModal } from "../takeover-nodes.js";
@@ -544,7 +546,7 @@ export function initTutorBindings(): void {
       const { activeId } = getTutorThreadsState();
       await tcBridge.executeThreadTurn(activeId, {
         displayUserText: raw,
-        prompt: `Use the real-time web search MCP tool (mcp__realtime-web-search__web_search_realtime — set mode: "deep" when multiple items or comprehensive coverage are requested, and scope: "hybrid" for PYQ/exam current affairs) to search the live web and answer thoroughly with verified citations ([W#] / [S#]):\n\n${slash.arg}`,
+        prompt: `Use the real-time web search MCP tool (mcp__realtime-web-search__web_search_realtime or mcp__edge-study-vault__web_search_realtime — set mode: "deep" when multiple items or comprehensive coverage are requested, and scope: "hybrid" for PYQ/exam current affairs) to search the live web and answer thoroughly with verified citations ([W#] / [S#]):\n\n${slash.arg}`,
         clarificationResolved: true,
         attachments: pendingAtts,
       });
@@ -873,6 +875,35 @@ export function initTutorBindings(): void {
     domEl("tutorRoutingPopover")?.classList.add("hidden");
     domEl("tutorRoutingBtn")?.setAttribute("aria-expanded", "false");
     syncTutorSheetChrome();
+  });
+
+  const routingPopoverEl = domEl("tutorRoutingPopover");
+  routingPopoverEl?.querySelectorAll("select[data-route-role][data-route-field]").forEach((selEl: Element) => {
+    const sel = selEl as HTMLSelectElement;
+    sel.addEventListener("change", () => {
+      const role = String(sel.dataset.routeRole || "").trim();
+      const field = String(sel.dataset.routeField || "").trim();
+      if (!role || (field !== "model" && field !== "thinkingLevel")) return;
+      const current = loadRoleRouting();
+      const prevRoleCfg = current[role] && typeof current[role] === "object" ? current[role] : {};
+      const nextRoleCfg: Record<string, string | boolean> = { ...prevRoleCfg, [field]: sel.value };
+      if (role === "filter" && field === "model") {
+        nextRoleCfg.enabled = sel.value !== "off";
+      }
+      saveRoleRouting({ ...current, [role]: nextRoleCfg });
+      renderTutorRoutingPopover();
+    });
+  });
+  routingPopoverEl?.querySelectorAll("button[data-routing-preset]").forEach((btnEl: Element) => {
+    const btn = btnEl as HTMLButtonElement;
+    btn.addEventListener("click", () => {
+      const presetKey = String(btn.dataset.routingPreset || "") as keyof typeof ROLE_ROUTING_PRESETS;
+      const preset = ROLE_ROUTING_PRESETS[presetKey];
+      if (!preset?.routing) return;
+      const current = loadRoleRouting();
+      saveRoleRouting({ ...current, ...preset.routing });
+      renderTutorRoutingPopover();
+    });
   });
 
   domEl("tutorLibraryBtn")?.addEventListener("click", () => {
@@ -1434,6 +1465,7 @@ export function initTutorBindings(): void {
       }
     });
   }
+  updateComposerToolsSummary();
   let voiceStream: MediaStream | null = null;
   let voiceMuted = false;
   const syncVoiceUi = (active: boolean, statusText?: string) => {

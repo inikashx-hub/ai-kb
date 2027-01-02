@@ -205,7 +205,10 @@ export class PermArtTree<T = unknown> {
     let consolidated = 0;
     const remaining: PermArtEpoch<T>[] = [];
     for (const ep of this.epochs) {
-      if (pruneOldEpochs && ep.epoch < minPinnedEpoch && (this.epochs.length - consolidated > this.maxHistoryEpochs || ep.epoch < minPinnedEpoch)) {
+      const canFold =
+        ep.epoch <= minPinnedEpoch &&
+        (pruneOldEpochs || this.epochs.length - consolidated > this.maxHistoryEpochs);
+      if (canFold) {
         applyOpsToMap(this.baseMap, ep.ops);
         this.baseEpoch = Math.max(this.baseEpoch, ep.epoch);
         consolidated += 1;

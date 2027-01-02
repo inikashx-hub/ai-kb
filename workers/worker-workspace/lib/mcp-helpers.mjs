@@ -209,6 +209,24 @@ export const EDGE_BUILTIN_TOOLS = [
       required: ["prompt"],
     },
   },
+  {
+    name: "web_search_realtime",
+    description: "Search the live web using Tavily and/or Exa (configured via Cloudflare Secrets TAVILY_API_KEY / EXA_API_KEY) and return grounded snippets with [W#] citations.",
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Search query (2-4000 chars)" },
+        mode: { type: "string", enum: ["fast", "balanced", "deep"], description: "Retrieval budget: fast, balanced, or deep (queries both Tavily & Exa when available)" },
+        recencyDays: { type: "integer", description: "Optional freshness window in days (1-3650)" },
+        domains: { type: "array", items: { type: "string" }, description: "Optional domain allowlist" },
+        excludeDomains: { type: "array", items: { type: "string" }, description: "Optional domain blocklist" },
+        limit: { type: "integer", description: "Max results (1-20, default 8)" },
+        preferredProvider: { type: "string", enum: ["tavily", "exa"], description: "Optional preferred provider" },
+      },
+      required: ["query"],
+    },
+  },
 ];
 
 export const EDGE_BUILTIN_RESOURCES = [

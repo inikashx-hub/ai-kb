@@ -4,7 +4,7 @@ export declare const BUILTIN_WEB_SEARCH_ENDPOINT_PATH = "/api/mcp/web-search";
 export declare const WEB_SEARCH_STATUS_RESOURCE_URI = "websearch://status";
 export type WebSearchMode = "fast" | "balanced" | "deep";
 export type WebSearchScope = "web" | "hybrid" | "local";
-export type WebSearchProvider = "gemini_grounding" | "tavily" | "exa" | "tavily_exa" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "rbi_rss" | "sebi_rss" | "pib_rss" | "un_news_rss" | "wto_news_rss" | "sbi_careers" | "ibps_notices" | "budget_releases" | "public_federated" | "direct_fetch" | "kb_hybrid" | "none";
+export type WebSearchProvider = "gemini_grounding" | "tavily" | "exa" | "tavily_exa" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "rbi_rss" | "sebi_rss" | "pib_rss" | "bing_news_rss" | "un_news_rss" | "wto_news_rss" | "sbi_careers" | "ibps_notices" | "budget_releases" | "public_federated" | "direct_fetch" | "kb_hybrid" | "none";
 export type BankingSyllabusStage = "prelims" | "mains" | "descriptive" | "interview";
 export type BankingSyllabusSubject = "general-awareness" | "maths" | "reasoning" | "english" | "descriptive";
 export type BankingAuthorityKind = "central_bank" | "regulator" | "govt_press" | "exam_body" | "psb_official" | "budget_survey" | "secondary";
@@ -622,7 +622,7 @@ export declare function extractGeminiInteractionSearchResult(interaction?: any, 
     searchQueries: string[];
 };
 export declare const BANKING_AUTHORITY_FEEDS: Readonly<{
-    rbi_press_releases: "https://rbi.org.in/pressreleases_rss.xml";
+    rbi_press_releases: "https://m.rbi.org.in/pressreleases_rss.xml";
     rbi_notifications: "https://m.rbi.org.in/notifications_rss.xml";
     sebi_rss: "https://www.sebi.gov.in/sebirss.xml";
     pib_rss: "https://www.pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3&reg=3";
@@ -646,7 +646,7 @@ export declare function extractBankingSyllabusMetadata({ query, title, snippet, 
     publishedAt?: string;
     provider?: WebSearchProvider;
 }): BankingSyllabusMeta | undefined;
-export type PublicFallbackBackend = "searxng" | "rbi_rss" | "sebi_rss" | "pib_rss" | "un_news_rss" | "wto_news_rss" | "sbi_careers" | "ibps_notices" | "budget_releases" | "arxiv" | "wikipedia" | "openalex";
+export type PublicFallbackBackend = "searxng" | "rbi_rss" | "sebi_rss" | "pib_rss" | "bing_news_rss" | "un_news_rss" | "wto_news_rss" | "sbi_careers" | "ibps_notices" | "budget_releases" | "arxiv" | "wikipedia" | "openalex";
 export declare function planPublicFallbackBackends({ query, domains, hasSearxng, }?: {
     query?: string;
     domains?: string[];
@@ -660,7 +660,7 @@ export declare function formatExaDateBounds({ recencyDays, targetDateIso, nowMs,
     startPublishedDate?: string;
     endPublishedDate?: string;
 };
-export declare function normalizeSerpSearchHits(provider: "tavily" | "exa" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "rbi_rss" | "sebi_rss" | "pib_rss" | "un_news_rss" | "wto_news_rss" | "sbi_careers" | "ibps_notices" | "budget_releases", rawJson?: any, { domains, limit, query }?: {
+export declare function normalizeSerpSearchHits(provider: "tavily" | "exa" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "rbi_rss" | "sebi_rss" | "pib_rss" | "bing_news_rss" | "un_news_rss" | "wto_news_rss" | "sbi_careers" | "ibps_notices" | "budget_releases", rawJson?: any, { domains, limit, query }?: {
     domains?: string[];
     limit?: number;
     query?: string;

@@ -511,8 +511,8 @@ const DEFAULT_PAGES_ORIGIN = "https://inikashx-hub.github.io/ai-kb";
 const DEFAULT_ALLOWED_ORIGINS = [
   "https://ai-kb.inikashx.workers.dev",
   "https://inikashx-hub.github.io",
-  "https://ais-dev-wwbkparw2bi6cyylrz7eys-136972192150.asia-southeast1.run.app",
-  "https://ais-pre-wwbkparw2bi6cyylrz7eys-136972192150.asia-southeast1.run.app",
+  "https://ais-dev-xw37xgq2p2rqdkkelbzegy-213009941043.asia-northeast1.run.app",
+  "https://ais-pre-xw37xgq2p2rqdkkelbzegy-213009941043.asia-northeast1.run.app",
   "http://localhost:3000",
   "http://127.0.0.1:3000",
 ];
@@ -949,6 +949,8 @@ const runWorkspaceHttpFetch = createWorkspaceHttpRouter({
   fetchWorkerPublicHtml,
   jsonRes,
   callB2Vault,
+  buildTutorSystemInstruction,
+  streamGeminiJob,
 });
 
 const workerJobExecution = createWorkerJobExecution({
@@ -1100,8 +1102,6 @@ export class WorkspaceDO {
     if (typeof this.ctx.blockConcurrencyWhile === "function") {
       this.ctx.blockConcurrencyWhile(async () => {
         this.ensureSchema();
-        await this.loadWorkspaceVaultAsync().catch(() => {});
-        await this.loadCredentialVaultAsync().catch(() => {});
       });
     } else {
       this.ensureSchema();
@@ -1806,6 +1806,10 @@ export class WorkspaceDO {
 
   collectKnownWorkerSecrets(extraSecrets = []) {
     const set = new Set(collectGeminiKeys(this.env));
+    for (const k of [this.env?.TAVILY_API_KEY, this.env?.EXA_API_KEY]) {
+      const clean = String(k || "").trim();
+      if (clean.length >= 8) set.add(clean);
+    }
     for (const s of Array.isArray(extraSecrets) ? extraSecrets : []) {
       const str = String(s || "").trim();
       if (str.length >= 8) set.add(str);
@@ -3242,6 +3246,9 @@ export default {
         (env.SANDBOX && typeof env.SANDBOX.fetch === "function") ||
         String(env.SANDBOX_URL || "").trim()
       );
+      const geminiConfigured = collectGeminiKeys(env).length > 0;
+      const tavilyConfigured = Boolean(String(env.TAVILY_API_KEY || "").trim());
+      const exaConfigured = Boolean(String(env.EXA_API_KEY || "").trim());
       return jsonRes(
         {
           ok: true,
@@ -3259,7 +3266,12 @@ export default {
           workspaceScopes: WORKSPACE_OAUTH_SCOPES,
           vaultConfigured: Boolean(env.B2_VAULT || env.B2_VAULT_URL || env.__FETCH_VAULT),
           turnstileEnabled: Boolean(String(env.TURNSTILE_SECRET_KEY || "").trim()),
-          geminiConfigured: collectGeminiKeys(env).length > 0,
+          geminiConfigured,
+          serverAiAvailable: geminiConfigured,
+          backgroundJobsAvailable: geminiConfigured,
+          tavilyConfigured,
+          exaConfigured,
+          dualSerpReady: tavilyConfigured && exaConfigured,
           defaultModel: DEFAULT_PRIMARY_TEXT_MODEL,
         },
         200,
@@ -3329,6 +3341,7 @@ export default {
     // Edge API, browser proxy & durable background jobs routes
     const isEdgeApi =
       pathname.startsWith("/api/edge/") ||
+      pathname === "/api/project/chat" ||
       pathname.startsWith("/api/project/jobs") ||
       pathname.startsWith("/api/browser/");
     if (isEdgeApi) {

@@ -1495,7 +1495,7 @@ export function mergeParallelSearchResults(subResults = [], { domains = [], limi
             return scoreDiff;
         return Number(a.index || 999) - Number(b.index || 999);
     });
-    const cleanHits = assignWebCiteKeys(mergedList.slice(0, Math.max(1, Math.min(48, limit))));
+    const cleanHits = assignWebCiteKeys(mergedList.slice(0, Math.max(1, Math.min(120, limit))));
     const cleanByUrl = new Map(mergedList.map(m => [m.url, m]));
     for (const h of cleanHits) {
         const src = cleanByUrl.get(h.url);

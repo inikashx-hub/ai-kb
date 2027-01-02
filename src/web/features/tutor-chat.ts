@@ -112,7 +112,12 @@ import {
   executeBrowserKbTool,
 } from "./tutor-chat/ambient-gemini.js";
 import { applyToolApprovalToThread, consumeChatSseStream } from "./tutor-chat/sse-stream.js";
-import { formatBackgroundJobStatusText, formatStreamFailureMessage } from "./tutor-chat/sse-error.js";
+import {
+  formatBackgroundJobStatusText,
+  formatStreamFailureMessage,
+  isSseContentType,
+  shouldFallbackToBrowserKeys,
+} from "./tutor-chat/sse-error.js";
 import {
   refreshHooksView,
   refreshSkillsAndPluginsView,
@@ -474,6 +479,7 @@ export async function executeThreadTurn(
         body: JSON.stringify({ ...body, kind: "chat" }),
         signal: ctrl.signal,
       });
+      const jobCt = jobResp.headers.get("content-type");
       const jobData = await jobResp.json().catch(() => ({}));
       if (jobResp.ok && jobData?.jobId) {
         const jobId = String(jobData.jobId);
@@ -491,7 +497,28 @@ export async function executeThreadTurn(
         void pollBackgroundJob(thread.id, modelNode.id, jobId, "", { loop: true });
         return;
       }
-      modelNode.text = jobData?.error || `Failed to start background job (HTTP ${jobResp.status}).`;
+      const browserKeys = loadBrowserKeyPool();
+      if (browserKeys.length > 0 && shouldFallbackToBrowserKeys(jobResp.status, jobCt, jobData)) {
+        const gen = await callBrowserGeminiGenerate({
+          keys: browserKeys,
+          contents: conversationMessages.map((m: any) => ({
+            role: m.role,
+            parts: Array.isArray(m.parts) ? m.parts : [{ text: m.text }],
+          })),
+          systemInstruction: loadProjectInstructions(),
+          primaryModel: "gemini-helium",
+        });
+        modelNode.text = `> Server has no GEMINI_API_KEY configured — answered directly in the browser using your Keys tab key.\n\n${gen.text}`;
+        modelNode.isError = false;
+        (modelNode as Record<string, unknown>).model = gen.model;
+        ingestModelOutputs(thread, modelNode, { finalizeStatus: true });
+        replaceThreadInCache(thread);
+        renderTutorAll();
+        return;
+      }
+      modelNode.text =
+        jobData?.error ||
+        `Failed to start background job (HTTP ${jobResp.status}). Add a Gemini API key in the Keys tab or configure GEMINI_API_KEY on the server.`;
       modelNode.isError = true;
       ingestModelOutputs(thread, modelNode, { finalizeStatus: true });
       replaceThreadInCache(thread);
@@ -507,7 +534,8 @@ export async function executeThreadTurn(
       signal: ctrl.signal,
     });
 
-    if (!resp.ok || !resp.body) {
+    const respCt = resp.headers.get("content-type");
+    if (!resp.ok || !resp.body || !isSseContentType(respCt)) {
       const browserKeys = loadBrowserKeyPool();
       if (browserKeys.length > 0) {
         const gen = await callBrowserGeminiGenerate({
@@ -520,10 +548,14 @@ export async function executeThreadTurn(
           primaryModel: "gemini-helium",
         });
         modelNode.text = gen.text;
+        modelNode.isError = false;
         (modelNode as Record<string, unknown>).model = gen.model;
       } else {
-        const errData = await resp.json().catch(() => ({}));
+        const errData = String(respCt || "").toLowerCase().includes("application/json")
+          ? await resp.json().catch(() => ({}))
+          : {};
         modelNode.text = errData?.error || `Server AI unavailable (HTTP ${resp.status}). Add a Gemini API key in Keys tab or configure GEMINI_API_KEY.`;
+        modelNode.isError = true;
       }
       ingestModelOutputs(thread, modelNode, { finalizeStatus: true });
       replaceThreadInCache(thread);

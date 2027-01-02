@@ -231,10 +231,11 @@ export function createWorkerToolLoopCallers(deps) {
         let citeText = rawTextSummary;
         let qFlagged = false;
         let qHandleTag = "";
-        if (connectorRow.transport !== "builtin" && rawTextSummary) {
+        const isUntrustedBuiltinWeb = connectorRow.transport === "builtin" && tool.name === "web_search_realtime";
+        if ((connectorRow.transport !== "builtin" || isUntrustedBuiltinWeb) && rawTextSummary) {
           const qRes = await self.quarantineAndExtractWorkerToolOutput({
             text: rawTextSummary,
-            sourceKind: "mcp",
+            sourceKind: isUntrustedBuiltinWeb ? "web" : "mcp",
             sourceTool: fc.name,
             sourceOrigin: `${connectorRow.name}:${tool.name}`,
             toolCtx,
@@ -256,7 +257,7 @@ export function createWorkerToolLoopCallers(deps) {
           citeKey,
           id: `mcp-${sanitizeMcpId(connectorRow.name)}-${sanitizeMcpId(tool.name)}-${sources.length}`,
           title: `${connectorRow.name}: ${tool.name}`,
-          category: `MCP · ${connectorRow.name}`,
+          category: isUntrustedBuiltinWeb ? "Web Search" : `MCP · ${connectorRow.name}`,
           url: "",
           relPath: "",
           text: citeText,
@@ -285,7 +286,7 @@ export function createWorkerToolLoopCallers(deps) {
             callId,
             label: classifySourceIfcLabel(fc.name, {
               accessLevel: entry.accessLevel || "read",
-              builtIn: connectorRow.transport === "builtin",
+              builtIn: connectorRow.transport === "builtin" && !isUntrustedBuiltinWeb,
             }),
           });
         }

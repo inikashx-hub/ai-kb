@@ -41,6 +41,7 @@ import {
   recordInterventionFeedback,
 } from "../../../research/agents/proactivity.js";
 import { selectAmbientInnerThoughtCue } from "../../../research/agents/sleep-time-compute.js";
+import { buildBrowserGeminiUrl, isVertexExpressKey } from "../../../research/studio/browser-keys.js";
 import { getOrderedBrowserKeyEntries, loadBrowserKeyPool, searchProviderKeyHeaders } from "../keys.js";
 import { handleApprovalResolvedEvent, switchMode } from "../navigation.js";
 import {
@@ -120,29 +121,33 @@ export async function callBrowserGeminiGenerate(opts: {
   for (const entry of entries) {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(new Error(`Gemini timeout after ${timeoutMs}ms`)), timeoutMs);
+    const invoke = async (useVertex: boolean) => {
+      const url = buildBrowserGeminiUrl(model, "generateContent", entry.apiKey, { useVertex });
+      return fetch(url, {
+        method: "POST",
+        signal: ac.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: opts.contents,
+          ...(opts.systemInstruction
+            ? { systemInstruction: { parts: [{ text: opts.systemInstruction }] } }
+            : {}),
+          ...(opts.responseSchema
+            ? {
+                generationConfig: {
+                  responseMimeType: "application/json",
+                  responseSchema: opts.responseSchema,
+                },
+              }
+            : {}),
+        }),
+      });
+    };
     try {
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(entry.apiKey)}`,
-        {
-          method: "POST",
-          signal: ac.signal,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: opts.contents,
-            ...(opts.systemInstruction
-              ? { systemInstruction: { parts: [{ text: opts.systemInstruction }] } }
-              : {}),
-            ...(opts.responseSchema
-              ? {
-                  generationConfig: {
-                    responseMimeType: "application/json",
-                    responseSchema: opts.responseSchema,
-                  },
-                }
-              : {}),
-          }),
-        }
-      );
+      let resp = await invoke(false);
+      if (!resp.ok && isVertexExpressKey(entry.apiKey) && [400, 401, 403, 404].includes(resp.status)) {
+        resp = await invoke(true);
+      }
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data?.error?.message || `Gemini HTTP ${resp.status}`);
       const text =

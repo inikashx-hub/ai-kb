@@ -5,7 +5,9 @@ import {
   extractSseDataLines,
   formatBackgroundJobStatusText,
   formatStreamFailureMessage,
+  isSseContentType,
   isStreamTransportErrorMessage,
+  shouldFallbackToBrowserKeys,
 } from './sse-error.js';
 
 test('isStreamTransportErrorMessage detects browser ReadableStream and network transport errors', () => {
@@ -112,3 +114,37 @@ test('formatBackgroundJobStatusText and computeBackgroundPollDelayMs handle cool
   assert.equal(computeBackgroundPollDelayMs({ status: 'queued', nextRetryAtMs: nowMs + 30_000 }, nowMs), 5000);
   assert.equal(computeBackgroundPollDelayMs({ status: 'queued', nextRetryAtMs: nowMs + 500 }, nowMs), 1500);
 });
+
+test('isSseContentType and shouldFallbackToBrowserKeys detect Cloudflare MISSING_API_KEY and SPA HTML fallbacks', () => {
+  assert.equal(isSseContentType('text/event-stream; charset=utf-8'), true);
+  assert.equal(isSseContentType('TEXT/EVENT-STREAM'), true);
+  assert.equal(isSseContentType('text/html; charset=utf-8'), false);
+  assert.equal(isSseContentType('application/json'), false);
+  assert.equal(isSseContentType(null), false);
+
+  // Worker 1 MISSING_API_KEY response
+  assert.equal(
+    shouldFallbackToBrowserKeys(503, 'application/json', {
+      error: 'GEMINI_API_KEY is not configured on Worker 1',
+      code: 'MISSING_API_KEY',
+    }),
+    true
+  );
+  // Missing-key error text regardless of status
+  assert.equal(
+    shouldFallbackToBrowserKeys(500, 'application/json', {
+      error: 'No GEMINI_API_KEY configured on Worker 1',
+    }),
+    true
+  );
+  // Express-only routes returning 404/405 on Cloudflare
+  assert.equal(shouldFallbackToBrowserKeys(404, 'text/plain', null), true);
+  assert.equal(shouldFallbackToBrowserKeys(405, 'text/html', null), true);
+  // Static Assets returning index.html 200 OK for unhandled POST
+  assert.equal(shouldFallbackToBrowserKeys(200, 'text/html; charset=utf-8', null), true);
+  // Genuine SSE or client validation error must NOT fall back silently
+  assert.equal(shouldFallbackToBrowserKeys(200, 'text/event-stream', null), false);
+  assert.equal(shouldFallbackToBrowserKeys(400, 'application/json', { error: 'messages array is required' }), false);
+  assert.equal(shouldFallbackToBrowserKeys(401, 'application/json', { error: 'Unauthorized workspace access' }), false);
+});
+

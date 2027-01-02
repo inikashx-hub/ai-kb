@@ -434,6 +434,37 @@ export interface PyqChapterMatch {
   matchedTerms: string[];
 }
 
+export interface PyqHeadlineItem {
+  index: number;
+  headline: string;
+  chapterId: string;
+  chapterTitle: string;
+  weight: number;
+  tier: PyqWeightTier;
+  templateId?: string;
+  preferredDomains: string[];
+  recommendedFeeds: string[];
+  subQuery: string;
+}
+
+export interface PyqHeadlineMatch {
+  index: number;
+  headline: string;
+  chapterId: string;
+  chapterTitle: string;
+  weight: number;
+  tier: PyqWeightTier;
+  matched: boolean;
+  overlapScore: number;
+  citeKey?: string;
+  title?: string;
+  url?: string;
+  pyqFactSubWeight?: number;
+  pyqEffectiveWeight?: number;
+  pyqFactSignals?: string[];
+  examFigures?: string[];
+}
+
 export interface PyqCurrentAffairsPlan {
   isDailyCurrentAffairs: boolean;
   isPyqGrounded: boolean;
@@ -447,7 +478,217 @@ export interface PyqCurrentAffairsPlan {
   patternFiles: string[];
   targetDateIso?: string;
   targetDateHuman?: string;
+  providedHeadlines?: string[];
+  headlineItems?: PyqHeadlineItem[];
   reason: string;
+}
+
+const HEADLINE_PREAMBLE_RE =
+  /^(?:please\s+)?(?:use\s+.*?:|(?:here\s+are\s+)?(?:the\s+|these\s+|my\s+|today(?:'s)?\s+)?(?:daily\s+)?(?:current\s+affairs\s+|exam\s+|news\s+)?(?:headlines?|topics?|items?|articles?|stories|points?|list)(?:\s+(?:below|for|from|to\s+(?:search|check|verify|retrieve|cover|analyze|summarise|summarize)))?[^:\n]{0,80}:|(?:retrieve|search|fetch|verify|check|cover|get|find|expand|give\s+me|prepare|build|make)\s+(?:exam[- ]relevant\s+)?(?:content|details|facts|notes|digest|briefing|current\s+affairs|news|info|information)?\s*(?:based\s+on|for|from|about|on)\s+(?:these|the\s+following|my)\s*(?:headlines?|topics?|items?|news|articles?)?\s*:?)\s*$/i;
+
+const HEADLINE_INLINE_LEAD_RE =
+  /^(?:(?:daily\s+current\s+affairs|current\s+affairs|general\s+awareness|exam[- ]relevant\s+(?:content|news|ca)|retrieve|search|fetch|verify|check|cover|get|find|give\s+me|prepare|build)\b[^:\n]{0,120}\b(?:headlines?|topics?|items?|following|below)\s*:?|(?:from|for|using|based\s+on)\s+(?:these|the\s+following|my)\s+(?:headlines?|topics?|items?|news|articles?)\s*:?)\s*/i;
+
+function cleanSingleHeadline(raw = ''): string {
+  return String(raw || '')
+    .replace(/^\s*(?:\d{1,2}[.)\]:\-]\s+|[-*•–—▪▸]\s+|\[\s*[xX ]?\s*\]\s+)/, '')
+    .replace(/^\*\*(.+?)\*\*$/, '$1')
+    .replace(/\s+/g, ' ')
+    .replace(/^["'“”]+|["'“”]+$/g, '')
+    .trim();
+}
+
+export function extractProvidedHeadlines(query = '', maxHeadlines = 12): string[] {
+  const raw = String(query || '').trim();
+  if (!raw) return [];
+  const cap = Math.max(1, Math.min(16, Number(maxHeadlines) || 12));
+
+  // Case 1: Inline numbered list on one line (e.g. "1. RBI ... 2. SEBI ... 3. ISRO ...")
+  const inlineNumberedSplit = raw
+    .replace(HEADLINE_INLINE_LEAD_RE, '')
+    .split(/(?:^|\s+)(?=\d{1,2}[.)]\s+[A-Z\u0900-\u097F])/);
+  const inlineNumbered = inlineNumberedSplit
+    .filter(seg => /^\d{1,2}[.)]\s+/.test(seg.trim()))
+    .map(cleanSingleHeadline)
+    .filter(h => h.length >= 12 && h.length <= 260 && !HEADLINE_PREAMBLE_RE.test(h));
+  if (inlineNumbered.length >= 2) {
+    return Array.from(new Set(inlineNumbered)).slice(0, cap);
+  }
+
+  // Case 2: Multi-line list (numbered, bulleted, or plain headline lines)
+  const rawLines = raw.split(/\r?\n+/).map(l => l.trim()).filter(Boolean);
+  if (rawLines.length >= 2) {
+    const lineCandidates: string[] = [];
+    for (let i = 0; i < rawLines.length; i += 1) {
+      let line = rawLines[i];
+      if (i === 0 && HEADLINE_PREAMBLE_RE.test(line)) continue;
+      if (HEADLINE_PREAMBLE_RE.test(line)) continue;
+      const isMarked = /^\s*(?:\d{1,2}[.)\]:\-]\s+|[-*•–—▪▸]\s+|\[\s*[xX ]?\s*\]\s+)/.test(line);
+      if (i === 0 && !isMarked && HEADLINE_INLINE_LEAD_RE.test(line)) {
+        const stripped = line.replace(HEADLINE_INLINE_LEAD_RE, '').trim();
+        if (stripped.length < 12) continue;
+        line = stripped;
+      }
+      const cleaned = cleanSingleHeadline(line);
+      if (cleaned.length < 12 || cleaned.length > 260) continue;
+      if (HEADLINE_PREAMBLE_RE.test(cleaned)) continue;
+      // Plain unmarked lines must look headline-like (at least 3 words)
+      if (!isMarked && cleaned.split(/\s+/).length < 3) continue;
+      lineCandidates.push(cleaned);
+    }
+    if (lineCandidates.length >= 2) {
+      return Array.from(new Set(lineCandidates)).slice(0, cap);
+    }
+  }
+
+  // Case 3: Semicolon-separated headline list ("RBI ...; SEBI ...; ISRO ...")
+  const strippedLead = raw.replace(HEADLINE_INLINE_LEAD_RE, '').trim();
+  if (strippedLead.includes(';')) {
+    const semiParts = strippedLead
+      .split(/\s*;\s*/)
+      .map(cleanSingleHeadline)
+      .filter(h => h.length >= 16 && h.length <= 260 && h.split(/\s+/).length >= 4 && !HEADLINE_PREAMBLE_RE.test(h));
+    if (semiParts.length >= 2) {
+      return Array.from(new Set(semiParts)).slice(0, cap);
+    }
+  }
+
+  // Case 4: Single explicit headline after a preamble ("retrieve from this headline: RBI ...")
+  if (rawLines.length === 1 && /\bheadlines?\s*:/i.test(raw)) {
+    const afterColon = cleanSingleHeadline(raw.split(/headlines?\s*:/i).slice(1).join(':'));
+    if (afterColon.length >= 14 && afterColon.length <= 260 && afterColon.split(/\s+/).length >= 3) {
+      return [afterColon];
+    }
+  }
+
+  return [];
+}
+
+function normalizeHeadlinePhrases(text = ''): string {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/['’]s\b/g, '')
+    .replace(/\breserve\s+bank\s+of\s+india\b/g, ' rbi ')
+    .replace(/\bsecurities\s+and\s+exchange\s+board\s+of\s+india\b/g, ' sebi ')
+    .replace(/\bpriority\s+sector\s+lending\b/g, ' psl ')
+    .replace(/\basset\s+management\s+compan(?:y|ies)\b/g, ' amc ')
+    .replace(/\bforeign\s+portfolio\s+investors?\b/g, ' fpi ')
+    .replace(/\bglobal\s+innovation\s+index\b/g, ' gii innovation index ')
+    .replace(/\bworld\s+intellectual\s+property\s+organi[sz]ation\b/g, ' wipo ')
+    .replace(/\bunited\s+nations\b/g, ' un ')
+    .replace(/[^a-z0-9\s]/g, ' ');
+}
+
+function stemHeadlineToken(t = ''): string {
+  if (t.length >= 6 && t.endsWith('es') && !t.endsWith('sses')) return t.slice(0, -2);
+  if (t.length >= 5 && t.endsWith('s') && !t.endsWith('ss')) return t.slice(0, -1);
+  if (t.length >= 6 && t.endsWith('ing')) return t.slice(0, -3);
+  if (t.length >= 5 && t.endsWith('ed')) return t.slice(0, -2);
+  return t;
+}
+
+function tokenizeHeadlineForMatch(text = ''): string[] {
+  const stop = new Set([
+    'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'over', 'after', 'amid', 'under',
+    'india', 'indian', 'news', 'today', 'daily', 'current', 'affairs', 'update', 'updates', 'latest',
+    'will', 'has', 'have', 'had', 'its', 'are', 'was', 'were', 'been', 'being', 'about', 'worth',
+    'new', 'says', 'said', 'gets', 'sets', 'marks', 'keeps', 'first', 'more', 'most', 'than', 'also',
+    'crore', 'lakh', 'million', 'billion', 'percent', 'year', 'years', '2024', '2025', '2026', '2027',
+    'based', 'using', 'headline', 'headlines', 'retrieve', 'search', 'check', 'verify', 'meeting',
+    'across', 'top', 'release', 'releases', 'released', 'revise', 'revises', 'revised',
+    'amend', 'amends', 'amended', 'approve', 'approves', 'approved', 'deploy', 'deploys', 'deployed',
+    'raise', 'raises', 'raising', 'state', 'states', 'economy', 'economies', 'framework', 'norm', 'norms',
+    'direction', 'directions', 'master', 'ranking', 'rank', 'ranked', 'innovative',
+  ]);
+  return Array.from(
+    new Set(
+      normalizeHeadlinePhrases(text)
+        .split(/\s+/)
+        .map(t => stemHeadlineToken(t))
+        .filter(t => t.length >= 2 && !stop.has(t))
+    )
+  );
+}
+
+function computeHeadlineHitOverlap(headline = '', hit: Record<string, any> = {}): number {
+  const hToks = tokenizeHeadlineForMatch(headline);
+  if (!hToks.length) return 0;
+  const hay = normalizeHeadlinePhrases(`${hit?.title || ''} ${hit?.snippet || ''} ${hit?.quoteSpan || ''}`);
+  const titleLow = normalizeHeadlinePhrases(String(hit?.title || ''));
+  const hayWords = hay.split(/\s+/).map(stemHeadlineToken);
+  const titleWords = titleLow.split(/\s+/).map(stemHeadlineToken);
+  const haySet = new Set(hayWords);
+  const titleSet = new Set(titleWords);
+  let matched = 0;
+  let titleMatched = 0;
+  for (const tok of hToks) {
+    const inHay = haySet.has(tok) || (tok.length >= 4 && hay.includes(tok));
+    if (inHay) {
+      matched += 1;
+      if (titleSet.has(tok) || (tok.length >= 4 && titleLow.includes(tok))) {
+        titleMatched += 1;
+      }
+    }
+  }
+  const coverage = matched / hToks.length;
+  const titleBonus = titleMatched / hToks.length;
+  if (matched < 2 && !(hToks.length === 1 && matched === 1)) return 0;
+  return Number((coverage * 0.75 + titleBonus * 0.25).toFixed(3));
+}
+
+export function matchHitsToProvidedHeadlines(
+  headlines: string[] = [],
+  hits: Array<Record<string, any>> = []
+): PyqHeadlineMatch[] {
+  const list = Array.isArray(headlines) ? headlines.filter(Boolean) : [];
+  if (!list.length) return [];
+  const pool = Array.isArray(hits) ? hits : [];
+  const results: PyqHeadlineMatch[] = list.map((headline, idx) => {
+    const chMatches = matchPyqCompendiumChapters(headline, 1).filter(m => m.matchedTerms.length > 0);
+    const chId = chMatches[0]?.chapter.id || 'general';
+    const chTitle = chMatches[0]?.chapter.title || 'General Current Affairs';
+    const wEntry = getPyqChapterWeightEntry(chId, headline);
+
+    let bestHit: Record<string, any> | null = null;
+    let bestScore = 0;
+    for (const h of pool) {
+      const ov = computeHeadlineHitOverlap(headline, h);
+      if (ov < 0.34) continue;
+      const eff = Number(h?.pyqEffectiveWeight ?? h?.pyqWeight ?? wEntry.weight);
+      const rankScore = ov + Math.min(0.25, eff * 0.06);
+      if (rankScore > bestScore) {
+        bestScore = rankScore;
+        bestHit = h;
+      }
+    }
+    const overlapScore = bestHit ? computeHeadlineHitOverlap(headline, bestHit) : 0;
+    const facts: PyqExamFacts = bestHit?.pyqExamFacts || {};
+    return {
+      index: idx + 1,
+      headline,
+      chapterId: chId,
+      chapterTitle: chTitle,
+      weight: wEntry.weight,
+      tier: wEntry.tier,
+      matched: Boolean(bestHit),
+      overlapScore,
+      ...(bestHit?.citeKey ? { citeKey: String(bestHit.citeKey) } : {}),
+      ...(bestHit?.title ? { title: String(bestHit.title) } : {}),
+      ...(bestHit?.url ? { url: String(bestHit.url) } : {}),
+      ...(bestHit && Number.isFinite(Number(bestHit.pyqFactSubWeight)) ? { pyqFactSubWeight: Number(bestHit.pyqFactSubWeight) } : {}),
+      ...(bestHit && Number.isFinite(Number(bestHit.pyqEffectiveWeight)) ? { pyqEffectiveWeight: Number(bestHit.pyqEffectiveWeight) } : {}),
+      ...(Array.isArray(bestHit?.pyqFactSignals) && bestHit.pyqFactSignals.length
+        ? { pyqFactSignals: bestHit.pyqFactSignals.map(String) }
+        : {}),
+      ...(Array.isArray(facts.numbers) && facts.numbers.length ? { examFigures: facts.numbers.slice(0, 4) } : {}),
+    };
+  });
+  results.sort(
+    (a, b) =>
+      Number(b.pyqEffectiveWeight ?? b.weight) - Number(a.pyqEffectiveWeight ?? a.weight) ||
+      a.index - b.index
+  );
+  return results;
 }
 
 export function detectDailyCurrentAffairsIntent(
@@ -539,21 +780,85 @@ export function buildPyqCurrentAffairsPlan(
   } = {}
 ): PyqCurrentAffairsPlan {
   const q = String(query || '').trim();
+  const providedHeadlines = extractProvidedHeadlines(q, 12);
+  const hasProvidedHeadlines = providedHeadlines.length > 0;
   const intent = detectDailyCurrentAffairsIntent(q, {
     pyqFocus: opts.pyqFocus,
     dailyCurrentAffairs: opts.dailyCurrentAffairs,
   });
   const explicitRecency = Number(opts.recencyDays) || 0;
-  const matchedChapters = matchPyqCompendiumChapters(q, intent.isDaily ? 4 : 3);
+  const todayLabel = String(opts.nowIsoDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const dateInfo = extractPyqTargetDateInfo(q, todayLabel);
+
+  // Build per-headline chapter/weight/sub-weight plans without mashing or truncating headlines
+  const headlineItems: PyqHeadlineItem[] = providedHeadlines.map((headline, idx) => {
+    const chMatches = matchPyqCompendiumChapters(headline, 1).filter(m => m.matchedTerms.length > 0);
+    const ch = chMatches[0]?.chapter || null;
+    const chId = ch?.id || 'general';
+    const wEntry = getPyqChapterWeightEntry(chId, headline);
+    const tpl = PYQ_CHAPTER_SUB_WEIGHT_TEMPLATES[chId];
+    const cleanSubQ = headline
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 180);
+    return {
+      index: idx + 1,
+      headline,
+      chapterId: chId,
+      chapterTitle: ch?.title || 'General Current Affairs',
+      weight: wEntry.weight,
+      tier: wEntry.tier,
+      ...(tpl ? { templateId: tpl.templateId } : {}),
+      preferredDomains: ch ? [...ch.preferredDomains] : [],
+      recommendedFeeds: ch ? [...ch.recommendedFeeds] : [],
+      subQuery: cleanSubQ,
+    };
+  });
+
+  // Sort headline items by exam priority (chapter weight DESC, preserving user order on ties)
+  const prioritizedHeadlineItems = [...headlineItems].sort(
+    (a, b) => b.weight - a.weight || a.index - b.index
+  );
+
+  // Collect matched chapters across ALL provided headlines (never capped to just 1 headline's chapter)
+  let matchedChapters: PyqChapterMatch[];
+  if (hasProvidedHeadlines) {
+    const byChapter = new Map<string, PyqChapterMatch>();
+    for (const hl of providedHeadlines) {
+      for (const m of matchPyqCompendiumChapters(hl, 2)) {
+        if (!m.matchedTerms.length) continue;
+        const prev = byChapter.get(m.chapter.id);
+        if (!prev) {
+          byChapter.set(m.chapter.id, { ...m, matchedTerms: [...m.matchedTerms] });
+        } else {
+          prev.score = Number(Math.max(prev.score, m.score).toFixed(3));
+          prev.matchedTerms = Array.from(new Set([...prev.matchedTerms, ...m.matchedTerms])).slice(0, 6);
+        }
+      }
+    }
+    matchedChapters = Array.from(byChapter.values()).sort(
+      (a, b) =>
+        getPyqChapterWeightEntry(b.chapter.id).weight - getPyqChapterWeightEntry(a.chapter.id).weight ||
+        b.score - a.score
+    );
+    if (!matchedChapters.length) {
+      matchedChapters = matchPyqCompendiumChapters(q, 4);
+    }
+  } else {
+    matchedChapters = matchPyqCompendiumChapters(q, intent.isDaily ? 4 : 3);
+  }
+
   const hasExplicitChapterMatch = matchedChapters.some(m => m.matchedTerms.length > 0);
-  const isPyqGrounded = intent.isDaily || intent.isPyqExplicit || hasExplicitChapterMatch;
+  const isPyqGrounded = intent.isDaily || intent.isPyqExplicit || hasExplicitChapterMatch || hasProvidedHeadlines;
 
   const recommendedRecencyDays =
     explicitRecency > 0
       ? explicitRecency
       : intent.isDaily
         ? intent.recencyHintDays || 2
-        : 0;
+        : hasProvidedHeadlines
+          ? 30
+          : 0;
 
   const recommendedScope: 'hybrid' | 'web' | 'local' =
     opts.requestedScope === 'local' || opts.requestedScope === 'web'
@@ -567,7 +872,7 @@ export function buildPyqCurrentAffairsPlan(
       ...(Array.isArray(opts.domains) ? opts.domains : []),
       ...matchedChapters.flatMap(m => m.chapter.preferredDomains),
     ])
-  ).slice(0, 8);
+  ).slice(0, 10);
 
   const recommendedFeeds = Array.from(
     new Set(matchedChapters.flatMap(m => m.chapter.recommendedFeeds))
@@ -575,15 +880,18 @@ export function buildPyqCurrentAffairsPlan(
 
   const trapChecklist = Array.from(
     new Set(matchedChapters.flatMap(m => m.chapter.examinerTraps))
-  ).slice(0, 5);
+  ).slice(0, 6);
 
-  const patternFiles = matchedChapters.map(m => `distilled/kb/${m.chapter.patternFile}`);
+  const patternFiles = matchedChapters.slice(0, 6).map(m => `distilled/kb/${m.chapter.patternFile}`);
 
-  const todayLabel = String(opts.nowIsoDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
-  const dateInfo = extractPyqTargetDateInfo(q, todayLabel);
   const expandedSubQueries: string[] = [];
 
-  if (intent.isDaily) {
+  if (hasProvidedHeadlines) {
+    // One clean, untruncated query per headline, ordered by PYQ chapter weight DESC
+    for (const item of prioritizedHeadlineItems) {
+      if (item.subQuery) expandedSubQueries.push(item.subQuery);
+    }
+  } else if (intent.isDaily) {
     // Strip meta-words to build crisp authoritative queries for the top matched PYQ chapters
     const focusStrip = q
       .replace(/\b(?:daily|today(?:'s)?|yesterday|weekly|monthly|pyq(?:s)?|previous\s+year\s+questions?|compendium|based\s+on|using|retrieve|search|fetch|get|latest|comprehensive|current\s+affairs|general\s+awareness|ga\s+(?:digest|updates?|news|briefing|notes)|aaj\s+(?:ka|ki|ke)|kal\s+(?:ka|ki|ke)|pichle\s+hafte\s+(?:ka|ki|ke)|is\s+hafte\s+(?:ka|ki|ke)|is\s+mahine\s+(?:ka|ki|ke)|taza\s+khabar|taaza\s+khabar|hal\s+hi\s+mein|haali\s+mein|samachar|samsamayiki|samanya\s+jagrukta)\b/gi, ' ')
@@ -625,20 +933,26 @@ export function buildPyqCurrentAffairsPlan(
     recommendedRecencyDays,
     recommendedScope,
     matchedChapters,
-    expandedSubQueries: Array.from(new Set(expandedSubQueries.filter(Boolean))).slice(0, intent.isDaily ? 4 : 3),
+    expandedSubQueries: Array.from(new Set(expandedSubQueries.filter(Boolean))).slice(
+      0,
+      hasProvidedHeadlines ? 12 : intent.isDaily ? 4 : 3
+    ),
     preferredDomains,
     recommendedFeeds,
     trapChecklist,
     patternFiles,
     targetDateIso: dateInfo.isoDate,
     targetDateHuman: dateInfo.humanDate,
-    reason: intent.isDaily
-      ? hasExplicitChapterMatch
-        ? `daily_ca_pyq_focused:${matchedChapters.map(m => m.chapter.id).join(',')}`
-        : 'daily_ca_pyq_high_yield_digest'
-      : hasExplicitChapterMatch
-        ? `pyq_chapter_matched:${matchedChapters[0].chapter.id}`
-        : 'general_query',
+    ...(hasProvidedHeadlines ? { providedHeadlines, headlineItems: prioritizedHeadlineItems } : {}),
+    reason: hasProvidedHeadlines
+      ? `pyq_headlines:${matchedChapters.map(m => m.chapter.id).join(',') || 'general'}`
+      : intent.isDaily
+        ? hasExplicitChapterMatch
+          ? `daily_ca_pyq_focused:${matchedChapters.map(m => m.chapter.id).join(',')}`
+          : 'daily_ca_pyq_high_yield_digest'
+        : hasExplicitChapterMatch
+          ? `pyq_chapter_matched:${matchedChapters[0].chapter.id}`
+          : 'general_query',
   };
 }
 
@@ -2861,8 +3175,9 @@ export function isHitRelevantToPyqQuery(hit: Record<string, any>, query = ''): b
   const hay = `${hit?.title || ''} ${hit?.snippet || ''} ${hit?.url || ''}`.toLowerCase();
   const qLow = String(query || '').toLowerCase();
   const intent = detectDailyCurrentAffairsIntent(qLow);
-  // Broad daily current affairs digests accept official items across any PYQ chapter
-  if (intent.isDaily) {
+  // Broad daily current affairs digests accept official items across any PYQ chapter (skip when query is a specific pasted headline)
+  const hasExplicitHeadlines = extractProvidedHeadlines(query, 2).length > 0;
+  if (intent.isDaily && !hasExplicitHeadlines) {
     const chMatches = matchPyqCompendiumChapters(hay, 1);
     if (chMatches.some(m => m.matchedTerms.length > 0)) return true;
   }
@@ -3033,10 +3348,15 @@ export function isPyqDailyCaNoisyHit(
       return true;
     }
 
-    // Filter routine individual SEBI enforcement recovery notices (e.g. PAN defaulter attachments/release orders)
+    // Filter routine individual SEBI enforcement recovery/appeal/adjudication notices
+    const isBroadRegulatoryReform = /\b(?:regulations?|amendment\s+directions?|master\s+direction|circular|disclosure\s+framework|consultation\s+paper|board\s+meeting)\b/i.test(titleAndUrl);
     if (
-      /\/enforcement\/recovery-proceedings\//i.test(urlNoQuery) ||
-      (/\b(?:notice\s+of\s+attachment|release\s+order|recovery\s+proceedings)\b/i.test(titleAndUrl) && /\bpan\s*:/i.test(titleAndUrl))
+      !isBroadRegulatoryReform &&
+      (
+        /\/enforcement\/(?:recovery-proceedings|orders|adjudication-orders|settlement-orders)\//i.test(urlNoQuery) ||
+        /\b(?:appeal\s+no\.?\s*\d+\s+of\s+20\d{2}|adjudication\s+order\s+in\s+respect\s+of|show\s+cause\s+notice\s+in\s+respect\s+of|hearing\s+notice\s+in\s+respect\s+of|settlement\s+order\s+in\s+respect\s+of)\b/i.test(titleAndUrl) ||
+        (/\b(?:notice\s+of\s+attachment|release\s+order|recovery\s+proceedings)\b/i.test(titleAndUrl) && /\bpan\s*:/i.test(titleAndUrl))
+      )
     ) {
       return true;
     }
@@ -3247,6 +3567,7 @@ export function filterAndDiversifyPyqDailyCaHits<T extends Record<string, any>>(
     targetIsoDate?: string;
     maxPerEventCluster?: number;
     maxPerDomain?: number;
+    prefetchedPassagesByUrl?: Map<string, { title?: string; passageText?: string }> | null;
   } = {}
 ): T[] {
   const input = Array.isArray(hits) ? hits : [];
@@ -3255,8 +3576,9 @@ export function filterAndDiversifyPyqDailyCaHits<T extends Record<string, any>>(
   const maxHits = Math.max(1, Math.min(24, Number(opts.maxHits) || 20));
   const targetIso = opts.targetIsoDate || plan?.targetDateIso || '';
   const targetHuman = plan?.targetDateHuman || '';
+  const hasProvidedHeadlines = Array.isArray(plan?.providedHeadlines) && plan.providedHeadlines.length > 0;
   const cleanHits = input.filter(h =>
-    !isPyqDailyCaNoisyHit(h, { domains: opts.domains, targetIsoDate: targetIso, isDailyCurrentAffairs: true })
+    !isPyqDailyCaNoisyHit(h, { domains: opts.domains, targetIsoDate: targetIso, isDailyCurrentAffairs: !hasProvidedHeadlines })
   );
   const nonNoisePool = cleanHits.length > 0 ? cleanHits : input;
   // Prefer atomic single-story primary & press sources; drop SEO digest wrappers whenever at least 1 atomic story exists
@@ -3290,8 +3612,11 @@ export function filterAndDiversifyPyqDailyCaHits<T extends Record<string, any>>(
   );
   const divLambda = maxHits >= 12 ? 1.2 : 0.75;
 
+  const prefMap = opts.prefetchedPassagesByUrl || null;
   const enriched = pool.map((hit, origIdx) => {
-    const hay = `${hit?.title || ''} ${hit?.snippet || ''} ${hit?.quoteSpan || ''}`.trim();
+    const pref = prefMap?.get(String(hit?.url || '')) || prefMap?.get(String(hit?.canonicalUrl || '')) || null;
+    const prefExcerpt = pref?.passageText ? String(pref.passageText).slice(0, 2200) : '';
+    const hay = `${hit?.title || ''} ${hit?.snippet || ''} ${hit?.quoteSpan || ''} ${prefExcerpt}`.trim();
     const chMatch = matchPyqCompendiumChapters(hay, 1).filter(m => m.matchedTerms.length > 0);
     const chapterId = chMatch[0]?.chapter.id || 'general';
     const weightEntry = getPyqChapterWeightEntry(chapterId, hay);
@@ -3349,6 +3674,51 @@ export function filterAndDiversifyPyqDailyCaHits<T extends Record<string, any>>(
   const domainCounts = new Map<string, number>();
   const chapterCounts = new Map<string, number>();
 
+  const recordPick = (chosen: (typeof enriched)[number]) => {
+    const urlKey = String(chosen.hit?.canonicalUrl || chosen.hit?.url || chosen.origIdx);
+    selected.push(chosen);
+    selectedUrls.add(urlKey);
+    clusterCounts.set(chosen.clusterKey, (clusterCounts.get(chosen.clusterKey) || 0) + 1);
+    domainCounts.set(chosen.host, (domainCounts.get(chosen.host) || 0) + 1);
+    chapterCounts.set(chosen.chapterId, (chapterCounts.get(chosen.chapterId) || 0) + 1);
+  };
+
+  // Pass 0 (headline mode): reserve the best matching hit for EACH user-provided headline
+  // (ordered by exam chapter weight DESC) so chapter/domain caps can never drop a requested headline.
+  if (hasProvidedHeadlines) {
+    const orderedHeadlines = (plan.headlineItems?.length
+      ? plan.headlineItems
+      : (plan.providedHeadlines || []).map((headline, idx) => ({
+          index: idx + 1,
+          headline,
+          weight: getPyqChapterWeightEntry(
+            matchPyqCompendiumChapters(headline, 1).filter(m => m.matchedTerms.length > 0)[0]?.chapter.id || 'general',
+            headline
+          ).weight,
+        }))
+    );
+    for (const hItem of orderedHeadlines) {
+      if (selected.length >= maxHits) break;
+      let bestIdx = -1;
+      let bestScore = -Infinity;
+      for (let i = 0; i < enriched.length; i += 1) {
+        const item = enriched[i];
+        const urlKey = String(item.hit?.canonicalUrl || item.hit?.url || item.origIdx);
+        if (selectedUrls.has(urlKey)) continue;
+        const ov = computeHeadlineHitOverlap(hItem.headline, item.hit);
+        if (ov < 0.34) continue;
+        const score = ov * 6 + item.baseScore * 0.35 + item.effChapterWeight * 0.9;
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx !== -1) {
+        recordPick(enriched[bestIdx]);
+      }
+    }
+  }
+
   const tryPickNext = (
     strictClusterCap: number,
     strictDomainCap: number,
@@ -3393,13 +3763,7 @@ export function filterAndDiversifyPyqDailyCaHits<T extends Record<string, any>>(
     }
 
     if (bestIdx === -1) return false;
-    const chosen = enriched[bestIdx];
-    const urlKey = String(chosen.hit?.canonicalUrl || chosen.hit?.url || chosen.origIdx);
-    selected.push(chosen);
-    selectedUrls.add(urlKey);
-    clusterCounts.set(chosen.clusterKey, (clusterCounts.get(chosen.clusterKey) || 0) + 1);
-    domainCounts.set(chosen.host, (domainCounts.get(chosen.host) || 0) + 1);
-    chapterCounts.set(chosen.chapterId, (chapterCounts.get(chosen.chapterId) || 0) + 1);
+    recordPick(enriched[bestIdx]);
     return true;
   };
 
@@ -3486,18 +3850,36 @@ export function formatPyqCurrentAffairsSection(
       }
     }
   }
+  if (plan?.providedHeadlines?.length && Array.isArray(annotatedHits)) {
+    const hMatches = matchHitsToProvidedHeadlines(plan.providedHeadlines, annotatedHits);
+    if (hMatches.length > 0) {
+      const matchedCount = hMatches.filter(m => m.matched).length;
+      lines.push(`\nHeadline Coverage (${matchedCount}/${hMatches.length} matched, ordered by effective exam weight):`);
+      for (const hm of hMatches) {
+        const eff = Number(hm.pyqEffectiveWeight ?? hm.weight).toFixed(2);
+        const sub = hm.pyqFactSubWeight && hm.pyqFactSubWeight !== 1 ? ` ×${hm.pyqFactSubWeight.toFixed(2)}` : '';
+        const status = hm.matched ? `MATCH [${hm.citeKey || 'W?'}]` : 'GAP';
+        const fig = hm.examFigures?.length ? ` | Figures: ${hm.examFigures.slice(0, 3).join(', ')}` : '';
+        lines.push(`- ${status} [${formatPyqTierTag(hm.tier)} w=${eff}${sub}] (${hm.chapterId.toUpperCase()}) ${hm.headline}${fig}`);
+      }
+    }
+  }
   return lines.join('\n');
 }
 
 export function shouldAutoDeliverDailyCaDocument(userText = ''): boolean {
   const text = String(userText || '').trim();
-  if (!text || text.length > 220) return false;
-  const intent = detectDailyCurrentAffairsIntent(text);
-  if (!intent.isDaily) return false;
+  if (!text) return false;
   if (/\b(?:quiz|mcq|mcqs|test\s+me|flashcards?|compare|explain\s+question|audio|podcast|write\s+code|debug|refactor|sql)\b/i.test(text)) {
     return false;
   }
-  return true;
+  const intent = detectDailyCurrentAffairsIntent(text);
+  const headlines = extractProvidedHeadlines(text, 12);
+  if (headlines.length >= 2 && text.length <= 4000) {
+    return intent.isDaily || intent.isPyqExplicit || /\b(?:headlines?|weight(?:age|s)?|sub[- ]?weights?|exam[- ]relevant|briefing|digest)\b/i.test(text);
+  }
+  if (text.length > 220) return false;
+  return intent.isDaily;
 }
 
 export interface PyqDailyCaDocumentResult {
@@ -3580,6 +3962,28 @@ export function formatPyqCurrentAffairsDocument(
       lines.push('| --- | ---: | ---: |');
       for (const s of orderedSections) {
         lines.push(`| ${s.sec} | ${s.items.length} | ${s.totalWeight.toFixed(2)} |`);
+      }
+      lines.push('');
+    }
+  }
+
+  if (plan?.providedHeadlines?.length) {
+    const hMatches = matchHitsToProvidedHeadlines(plan.providedHeadlines, items);
+    if (hMatches.length > 0) {
+      const matchedCount = hMatches.filter(m => m.matched).length;
+      lines.push(`## Headline Coverage & Exam Weight (${matchedCount}/${hMatches.length} Matched)`);
+      lines.push('');
+      lines.push('| Status | Ch. | Weight × Sub = Eff. | Provided Headline | Key Figures / Source |');
+      lines.push('| --- | --- | ---: | --- | --- |');
+      for (const hm of hMatches) {
+        const safeHeadline = String(hm.headline || '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
+        const wBase = Number(hm.weight || 1).toFixed(2);
+        const wSub = Number(hm.pyqFactSubWeight || 1).toFixed(2);
+        const wEff = Number(hm.pyqEffectiveWeight ?? hm.weight ?? 1).toFixed(2);
+        const status = hm.matched ? `MATCH [${hm.citeKey || 'W?'}]` : 'GAP';
+        const srcLink = hm.matched && hm.url ? `[Source](${hm.url})` : '—';
+        const figs = hm.examFigures?.length ? `${hm.examFigures.slice(0, 3).join(', ')} · ` : '';
+        lines.push(`| ${status} | ${hm.chapterId.toUpperCase()} (${formatPyqTierTag(hm.tier)}) | ${wBase} × ${wSub} = **${wEff}** | ${safeHeadline} | ${figs}${srcLink} |`);
       }
       lines.push('');
     }

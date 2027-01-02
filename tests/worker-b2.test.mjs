@@ -565,4 +565,106 @@ test("worker-b2 P2: flags placeholder B2_BUCKET with 503 and caches/invalidates 
   assert.equal(edgeStore.has(privUrl), false);
 });
 
+test("worker-b2 gives public vector slabs longer SWR Cache-Control and 24h KV TTL", async () => {
+  const pending = [];
+  const ctx = { waitUntil: (p) => pending.push(Promise.resolve(p)) };
+  const putTtls = [];
+  const baseKv = createMockKv();
+  const env = createBaseEnv({
+    KB_CACHE: {
+      store: baseKv.store,
+      async getWithMetadata(k) {
+        return baseKv.getWithMetadata(k);
+      },
+      async put(k, v, o) {
+        putTtls.push({ k, expirationTtl: o?.expirationTtl });
+        return baseKv.put(k, v, o);
+      },
+      async delete(k) {
+        return baseKv.delete(k);
+      },
+    },
+    __FETCH_B2: async () =>
+      new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: { "Content-Type": "application/octet-stream", "Content-Length": "4", ETag: "\"vec-1\"" },
+      }),
+  });
+
+  const resp = await worker.fetch(new Request("https://ai-kb-b2.workers.dev/_ai_bundles/vecs/shard0.bin"), env, ctx);
+  assert.equal(resp.status, 200);
+  assert.equal(resp.headers.get("Cache-Control"), "public, max-age=86400, stale-while-revalidate=604800");
+  await Promise.all(pending);
+  assert.equal(putTtls[0]?.expirationTtl, 86400);
+});
+
+test("worker-b2 skips KV writes for mutable private state keys (token_vault, schedule_digest, tracks)", async () => {
+  const pending = [];
+  const ctx = { waitUntil: (p) => pending.push(Promise.resolve(p)) };
+  const kvPuts = [];
+  const b2Store = new Map();
+  const baseKv = createMockKv();
+  const env = createBaseEnv({
+    KB_CACHE: {
+      store: baseKv.store,
+      async getWithMetadata(k) {
+        return baseKv.getWithMetadata(k);
+      },
+      async put(k, v, o) {
+        kvPuts.push(k);
+        return baseKv.put(k, v, o);
+      },
+      async delete(k) {
+        return baseKv.delete(k);
+      },
+    },
+    __FETCH_B2: async (url, init) => {
+      if (init.method === "PUT") {
+        b2Store.set(url, init.body);
+        return new Response(null, { status: 200, headers: { ETag: "\"mut-1\"" } });
+      }
+      if (init.method === "GET") {
+        const body = b2Store.get(url);
+        if (!body) return new Response("Not Found", { status: 404 });
+        return new Response(body, {
+          status: 200,
+          headers: { "Content-Type": "application/json", "Content-Length": String(body.byteLength ?? String(body).length), ETag: "\"mut-1\"" },
+        });
+      }
+      return new Response("Method Not Allowed", { status: 405 });
+    },
+  });
+
+  const keys = [
+    "/workspace/token_vault.enc.json",
+    "/workspace/schedule_digest.json",
+    "/workspace/tracks.json",
+    "/tenants/team-a/tracks.json",
+  ];
+  for (const keyPath of keys) {
+    const putResp = await worker.fetch(
+      new Request(`https://ai-kb-b2.workers.dev${keyPath}`, {
+        method: "PUT",
+        headers: { "X-Vault-Token": "vault-secret-123456", "Content-Type": "application/json" },
+        body: JSON.stringify({ updated: keyPath }),
+      }),
+      env,
+      ctx
+    );
+    assert.equal(putResp.status, 200, `PUT failed for ${keyPath}`);
+    const putJson = await putResp.json();
+    assert.equal(putJson.kvCached, false, `Expected kvCached: false for ${keyPath}`);
+
+    const getResp = await worker.fetch(
+      new Request(`https://ai-kb-b2.workers.dev${keyPath}`, {
+        headers: { "X-Vault-Token": "vault-secret-123456" },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(getResp.status, 200, `GET failed for ${keyPath}`);
+  }
+  await Promise.all(pending);
+  assert.equal(kvPuts.length, 0, `Expected 0 KV puts for mutable private keys, got: ${kvPuts.join(", ")}`);
+});
 

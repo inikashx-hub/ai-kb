@@ -1,4 +1,4 @@
-const CACHE_VERSION = "ai-kb-duet-v21";
+const CACHE_VERSION = "ai-kb-duet-v22";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -72,15 +72,14 @@ self.addEventListener("fetch", event => {
     return;
   }
 
-  // Network-first for HTML navigations and app JS/CSS modules so fresh updates arrive immediately
-  const isAppShellAsset =
+  // Network-first for HTML navigations and manifest so fresh deploys arrive immediately
+  const isHtmlShell =
     req.mode === "navigate" ||
     url.pathname === "/" ||
     url.pathname.endsWith(".html") ||
     url.pathname === "/manifest.webmanifest" ||
-    (url.pathname.startsWith("/web/") && !url.pathname.startsWith("/web/icons/")) ||
-    url.pathname.startsWith("/code/");
-  if (isAppShellAsset) {
+    url.pathname === "/code/";
+  if (isHtmlShell) {
     event.respondWith(
       fetch(req)
         .then(res => {

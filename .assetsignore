@@ -23,6 +23,8 @@
 /kb_build/
 /kb_semantic/
 /*.py
+__pycache__/
+*.pyc
 /server.js
 /server-*.mjs
 /Dockerfile*

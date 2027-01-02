@@ -244,20 +244,26 @@ export async function checkServerProjectHealth(): Promise<any> {
     });
     if (resp.ok) {
       const data = await resp.json().catch(() => ({}));
+      const serverAiAvailable = Boolean(data.serverAiAvailable ?? data.geminiConfigured);
       appState.serverProjectHealth = {
         ...appState.serverProjectHealth,
         ...data,
+        serverAiAvailable,
+        backgroundJobsAvailable: Boolean(data.backgroundJobsAvailable ?? serverAiAvailable),
         checked: true,
       };
       if (statusEl) {
         const copy = getDomainPackChromeCopy(getActiveDomainPack());
+        const bCount = loadBrowserKeyPool().length;
         const modeParts: string[] = [];
         modeParts.push(
-          data.serverAiAvailable
+          serverAiAvailable
             ? data.keyCount
               ? `Server AI ready (${data.keyCount} ${data.keyCount === 1 ? "key" : "keys"})`
               : "Server AI ready"
-            : copy.statusReadyLabel
+            : bCount > 0
+              ? `${copy.statusKeysPrefix} · ${bCount} key${bCount === 1 ? "" : "s"} saved`
+              : copy.statusReadyLabel
         );
         if (data.postgresEnabled) modeParts.push("Postgres synced");
         statusEl.textContent = modeParts.join(" · ");

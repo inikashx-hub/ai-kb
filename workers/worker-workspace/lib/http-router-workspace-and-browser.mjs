@@ -16,6 +16,8 @@ import {
   listConnectItems,
   parseOnePasswordConnectConfig,
 } from "../../../web/lib/credential-vault-core.mjs";
+import { scrubSecretsFromText } from "../../../web/lib/security-core.mjs";
+import { executeEdgeWebSearch, formatEdgeWebSearchText } from "./web-search.mjs";
 
 export function createWorkspaceAndBrowserRouteHandler({
   fetchWorkerPublicHtml,
@@ -386,6 +388,62 @@ export function createWorkspaceAndBrowserRouteHandler({
         brief,
         prewarmed: false,
         workspaceVault: this.getWorkspaceVaultStatusesSync({ packId: activePack?.id }),
+      });
+    }
+
+    if (pathname === "/api/edge/web/search" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const hdrTavily = String(request.headers.get("x-tavily-api-key") || "").replace(/[\r\n]/g, "").trim().slice(0, 256);
+      const hdrExa = String(request.headers.get("x-exa-api-key") || "").replace(/[\r\n]/g, "").trim().slice(0, 256);
+      const knownSecrets = this.collectKnownWorkerSecrets([hdrTavily, hdrExa]);
+      const searchRes = await executeEdgeWebSearch(this.env, body && typeof body === "object" ? body : {}, {
+        tavilyApiKeyOverride: hdrTavily,
+        exaApiKeyOverride: hdrExa,
+        signal: request.signal || null,
+      });
+      if (!searchRes.ok) {
+        const status = searchRes.code === "INVALID_QUERY" ? 400 : searchRes.code === "MISSING_SEARCH_KEYS" ? 503 : 502;
+        return jsonRes(
+          {
+            ok: false,
+            runtime: "worker",
+            code: searchRes.code || "SEARCH_PROVIDER_ERROR",
+            error: scrubSecretsFromText(searchRes.error || "Web search failed.", knownSecrets),
+            warnings: Array.isArray(searchRes.warnings)
+              ? searchRes.warnings.map((w) => scrubSecretsFromText(String(w || ""), knownSecrets))
+              : [],
+            hits: [],
+          },
+          status
+        );
+      }
+      const rawFormatted = scrubSecretsFromText(formatEdgeWebSearchText(searchRes), knownSecrets);
+      const scan = await this.sanitizeWorkerInboundText(rawFormatted, {
+        sourceKind: "web",
+        sourceName: `search:${searchRes.backend || "web"}`,
+        maxChars: 12000,
+        signal: request.signal || null,
+      });
+      const scrubbedHits = (Array.isArray(searchRes.hits) ? searchRes.hits : []).map((h) => ({
+        ...h,
+        title: scrubSecretsFromText(String(h?.title || ""), knownSecrets),
+        snippet: scrubSecretsFromText(String(h?.snippet || ""), knownSecrets),
+      }));
+      return jsonRes({
+        ok: true,
+        runtime: "worker",
+        backend: searchRes.backend,
+        answerSummary: scrubSecretsFromText(searchRes.answerSummary || "", knownSecrets),
+        hits: scrubbedHits,
+        warnings: Array.isArray(searchRes.warnings)
+          ? searchRes.warnings.map((w) => scrubSecretsFromText(String(w || ""), knownSecrets))
+          : [],
+        textMarkdown: scrubSecretsFromText(scan.wrappedText || rawFormatted, knownSecrets),
+        sanitizedText: scrubSecretsFromText(scan.text || rawFormatted, knownSecrets),
+        securityFlagged: Boolean(scan.flagged || scan.blockedByAudit),
+        ...((scan.flagged || scan.blockedByAudit)
+          ? { securityNotice: scan.auditReason || (Array.isArray(scan.reasons) ? scan.reasons.join("; ") : "Quarantined untrusted search content") }
+          : {}),
       });
     }
 

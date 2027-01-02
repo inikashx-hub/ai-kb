@@ -122,6 +122,7 @@ import {
   formatPyqCurrentAffairsSection,
   isHitRelevantToPyqQuery,
   isPyqDailyCaNoisyHit,
+  matchHitsToProvidedHeadlines,
   shouldConsolidateWebDeltas,
   stripSearchOperatorsForPublicApis,
 } from "./web/lib/web-search-mcp-core.mjs";
@@ -415,8 +416,11 @@ export function createRealtimeWebSearchExecutor({
         : scopeResolution.scope;
 
     const todayIso = new Date(nowMs).toISOString().slice(0, 10);
+    const hasProvidedHeadlines =
+      Array.isArray(pyqPlan.providedHeadlines) && pyqPlan.providedHeadlines.length > 0;
     const isBroadDailyCaDigest =
       pyqPlan.isDailyCurrentAffairs &&
+      !hasProvidedHeadlines &&
       !pyqPlan.matchedChapters.some(m => Array.isArray(m.matchedTerms) && m.matchedTerms.length > 0);
     const searchCacheTtlMs = pyqPlan.isDailyCurrentAffairs
       ? pyqPlan.targetDateIso && pyqPlan.targetDateIso < todayIso
@@ -529,15 +533,29 @@ export function createRealtimeWebSearchExecutor({
       effectiveScope === "hybrid" && kbPrfContext?.isShortOrUnderspecified && kbPrfContext?.expandedQuery
         ? kbPrfContext.expandedQuery
         : query;
-    const wantsComprehensiveDailyCa = pyqPlan.isDailyCurrentAffairs && mode === "deep";
+    const wantsComprehensiveDailyCa = (pyqPlan.isDailyCurrentAffairs || hasProvidedHeadlines) && mode === "deep";
     const pyqExcludeDomains =
       pyqPlan.isPyqGrounded && !domains.length ? [...PYQ_DAILY_CA_EXCLUDED_DOMAINS] : [];
-    const maxSubQueryCount = wantsComprehensiveDailyCa ? 4 : pyqPlan.isDailyCurrentAffairs ? 2 : 4;
+    const pyqTargetMaxHits = hasProvidedHeadlines
+      ? Math.max(12, Math.min(24, pyqPlan.providedHeadlines.length * 2))
+      : wantsComprehensiveDailyCa
+        ? 20
+        : mode === "deep"
+          ? 12
+          : mode === "fast"
+            ? 6
+            : 8;
+    const maxSubQueryCount = hasProvidedHeadlines
+      ? Math.min(12, pyqPlan.providedHeadlines.length)
+      : wantsComprehensiveDailyCa
+        ? 4
+        : pyqPlan.isDailyCurrentAffairs
+          ? 2
+          : 4;
     const plan = planParallelWebSearchQueries({ query: primaryExternalQuery, mode, domains });
     let subQueries;
-    if (pyqPlan.isDailyCurrentAffairs && pyqPlan.expandedSubQueries.length > 0) {
-      // Replace verbose meta-prompts ("comprehensive 20 current affairs based on pyq compendium...")
-      // with crisp chapter-targeted queries to avoid wasting free-tier search credits.
+    if ((pyqPlan.isDailyCurrentAffairs || hasProvidedHeadlines) && pyqPlan.expandedSubQueries.length > 0) {
+      // Replace verbose meta-prompts or pasted headline lists with crisp chapter/headline-targeted queries.
       subQueries = Array.from(new Set(pyqPlan.expandedSubQueries.filter(Boolean))).slice(0, maxSubQueryCount);
     } else {
       subQueries = plan.subQueries.length ? [...plan.subQueries] : [primaryExternalQuery];
@@ -559,7 +577,7 @@ export function createRealtimeWebSearchExecutor({
 
     const fetchPyqAuthorityFeedHits = async () => {
       if (
-        !pyqPlan.isDailyCurrentAffairs ||
+        (!pyqPlan.isDailyCurrentAffairs && !hasProvidedHeadlines) ||
         mode === "fast" ||
         !enableAuthorityFeedsInLiveSearch ||
         typeof fetchImpl !== "function" ||
@@ -629,7 +647,17 @@ export function createRealtimeWebSearchExecutor({
               query: cleanFeedQuery,
             });
             const cleanHits = (parsed.hits || [])
-              .filter(h => !isPyqDailyCaNoisyHit(h, { domains, targetIsoDate: pyqPlan.targetDateIso }))
+              .filter(h =>
+                !isPyqDailyCaNoisyHit(h, {
+                  domains,
+                  targetIsoDate: hasProvidedHeadlines ? "" : pyqPlan.targetDateIso,
+                  isDailyCurrentAffairs: !hasProvidedHeadlines,
+                })
+              )
+              .filter(h =>
+                !hasProvidedHeadlines ||
+                matchHitsToProvidedHeadlines(pyqPlan.providedHeadlines, [h]).some(m => m.matched)
+              )
               .slice(0, 6)
               .map((h, idx) => ({
                 ...h,
@@ -690,9 +718,13 @@ export function createRealtimeWebSearchExecutor({
           tavilyIncludeAnswer: dailyCaTavilyAnswer,
           serpLimit: dailyCaSerpLimit,
           // Skip Gemini grounding probe completely on dual-SERP daily CA runs (Tavily+Exa+RSS already cover all 4 slots cleanly with zero 429 warnings).
-          // On single-SERP daily CA, probe only sub-query 0 so a 429 triggers cooldown once instead of N concurrent 429s.
-          skipGemini: pyqPlan.isDailyCurrentAffairs && (hasDualPaidSerp || ((hasTavilyKey || hasExaKey) && idx > 0)),
-          useNewsTopic: pyqPlan.isDailyCurrentAffairs,
+          // On single-SERP or zero-key daily CA / headline runs, probe only sub-query 0 so a 429/timeout triggers cooldown once instead of N concurrent hangs.
+          skipGemini: (pyqPlan.isDailyCurrentAffairs || hasProvidedHeadlines) && (hasDualPaidSerp || idx > 0),
+          useNewsTopic: pyqPlan.isDailyCurrentAffairs || hasProvidedHeadlines,
+          isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs && !hasProvidedHeadlines,
+          hasProvidedHeadlines,
+          isPyqGrounded: pyqPlan.isPyqGrounded,
+          isBroadDailyDigest: isBroadDailyCaDigest,
           callMeter,
           tavilyApiKeyOverride,
           exaApiKeyOverride,
@@ -755,8 +787,8 @@ export function createRealtimeWebSearchExecutor({
         hits: base.hits.filter(h =>
           !isPyqDailyCaNoisyHit(h, {
             domains,
-            targetIsoDate: pyqPlan.isDailyCurrentAffairs ? pyqPlan.targetDateIso : "",
-            isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs,
+            targetIsoDate: pyqPlan.isDailyCurrentAffairs && !hasProvidedHeadlines ? pyqPlan.targetDateIso : "",
+            isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs && !hasProvidedHeadlines,
           })
         ),
       };
@@ -768,15 +800,15 @@ export function createRealtimeWebSearchExecutor({
 
     const mergedRaw = mergeParallelSearchResults(subResults, {
       domains,
-      limit: wantsComprehensiveDailyCa ? 48 : mode === "deep" ? 14 : mode === "fast" ? 6 : 10,
+      limit: hasProvidedHeadlines ? 100 : wantsComprehensiveDailyCa ? 48 : mode === "deep" ? 14 : mode === "fast" ? 6 : 10,
     });
     const safeMerged = filterSafePublicWebHits(mergedRaw.hits, { allowLoopbackForTest });
     const pyqCleanedMergedHits = pyqPlan.isPyqGrounded
       ? safeMerged.hits.filter(h =>
           !isPyqDailyCaNoisyHit(h, {
             domains,
-            targetIsoDate: pyqPlan.isDailyCurrentAffairs ? pyqPlan.targetDateIso : "",
-            isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs,
+            targetIsoDate: pyqPlan.isDailyCurrentAffairs && !hasProvidedHeadlines ? pyqPlan.targetDateIso : "",
+            isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs && !hasProvidedHeadlines,
           })
         )
       : safeMerged.hits;
@@ -786,7 +818,12 @@ export function createRealtimeWebSearchExecutor({
     const merged = {
       ...mergedRaw,
       backend: effectiveMergedBackend,
-      hits: pyqCleanedMergedHits.length > 0 ? pyqCleanedMergedHits : safeMerged.hits,
+      hits:
+        pyqPlan.isDailyCurrentAffairs || hasProvidedHeadlines
+          ? pyqCleanedMergedHits
+          : pyqCleanedMergedHits.length > 0
+            ? pyqCleanedMergedHits
+            : safeMerged.hits,
       warnings: [
         ...(mergedRaw.warnings || []),
         ...localWarnings,
@@ -832,18 +869,31 @@ export function createRealtimeWebSearchExecutor({
     // Step 2: Speculative Domain Prefetch of top unique URLs in parallel
     const prefetchedPassagesByUrl = new Map();
     const prefetchedUrls = [];
-    if (enableSpeculativePrefetch && plan.prefetchTargetCount > 0 && merged.hits.length > 0 && !signal?.aborted) {
+    const effectivePrefetchTargetCount =
+      pyqPlan.isDailyCurrentAffairs || hasProvidedHeadlines
+        ? Math.max(plan.prefetchTargetCount, Math.min(8, Math.max(4, hasProvidedHeadlines ? pyqPlan.providedHeadlines.length : 6)))
+        : plan.prefetchTargetCount;
+    if (enableSpeculativePrefetch && effectivePrefetchTargetCount > 0 && merged.hits.length > 0 && !signal?.aborted) {
       const targets = [];
       for (const h of merged.hits) {
         const check = validatePublicWebUrl(h.url, { allowLoopbackForTest });
         if (!check.ok) continue;
+        if (
+          pyqPlan.isPyqGrounded &&
+          /(?:wikipedia\.org|arxiv\.org|openalex\.org)/i.test(String(h?.domain || h?.url || ""))
+        ) {
+          continue;
+        }
         targets.push(h);
-        if (targets.length >= plan.prefetchTargetCount) break;
+        if (targets.length >= effectivePrefetchTargetCount) break;
       }
 
       if (targets.length > 0) {
         const prefetchCtrl = new AbortController();
-        const timer = setTimeout(() => prefetchCtrl.abort(new Error("Prefetch budget timeout")), 4500);
+        const timer = setTimeout(
+          () => prefetchCtrl.abort(new Error("Prefetch budget timeout")),
+          pyqPlan.isDailyCurrentAffairs || hasProvidedHeadlines ? 5000 : 4500
+        );
         const onParentAbort = () => prefetchCtrl.abort(signal?.reason || new Error("Aborted"));
         if (signal) signal.addEventListener("abort", onParentAbort, { once: true });
 
@@ -962,7 +1012,7 @@ export function createRealtimeWebSearchExecutor({
       chunkVecsByUrl,
       ...curriculumFilterArgs,
       knowledgeTracing: ktProfile?.matched ? ktProfile : ktState,
-      maxHits: wantsComprehensiveDailyCa ? 20 : mode === "deep" ? 12 : mode === "fast" ? 6 : 8,
+      maxHits: pyqTargetMaxHits,
       nowMs: nowFn(),
     });
 
@@ -1041,7 +1091,7 @@ export function createRealtimeWebSearchExecutor({
               : fwdVerdict || revVerdict,
             query,
             maxPool: pool.length,
-            maxHits: wantsComprehensiveDailyCa ? 20 : mode === "deep" ? 12 : 8,
+            maxHits: pyqTargetMaxHits,
           });
           finalHits = applied.hits;
           currentCandidates = applied.candidates;
@@ -1148,8 +1198,12 @@ export function createRealtimeWebSearchExecutor({
               tavilyDepth: dailyCaTavilyDepth,
               tavilyIncludeAnswer: dailyCaTavilyAnswer,
               serpLimit: dailyCaSerpLimit,
-              skipGemini: pyqPlan.isDailyCurrentAffairs && (hasTavilyKey || hasExaKey),
-              useNewsTopic: pyqPlan.isDailyCurrentAffairs,
+              skipGemini: pyqPlan.isDailyCurrentAffairs || hasProvidedHeadlines,
+              useNewsTopic: pyqPlan.isDailyCurrentAffairs || hasProvidedHeadlines,
+              isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs && !hasProvidedHeadlines,
+              hasProvidedHeadlines,
+              isPyqGrounded: pyqPlan.isPyqGrounded,
+              isBroadDailyDigest: isBroadDailyCaDigest,
               callMeter,
               tavilyApiKeyOverride,
               exaApiKeyOverride,
@@ -1174,8 +1228,8 @@ export function createRealtimeWebSearchExecutor({
             hits: base.hits.filter(h =>
               !isPyqDailyCaNoisyHit(h, {
                 domains,
-                targetIsoDate: pyqPlan.isDailyCurrentAffairs ? pyqPlan.targetDateIso : "",
-                isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs,
+                targetIsoDate: pyqPlan.isDailyCurrentAffairs && !hasProvidedHeadlines ? pyqPlan.targetDateIso : "",
+                isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs && !hasProvidedHeadlines,
               })
             ),
           };
@@ -1191,7 +1245,7 @@ export function createRealtimeWebSearchExecutor({
         allSubResults = [...allSubResults, ...r2SubResults];
         const combinedRaw = mergeParallelSearchResults(allSubResults, {
           domains,
-          limit: wantsComprehensiveDailyCa ? 48 : mode === "deep" ? 16 : 12,
+          limit: hasProvidedHeadlines ? 100 : wantsComprehensiveDailyCa ? 48 : mode === "deep" ? 16 : 12,
         });
         const safeCombined = filterSafePublicWebHits(combinedRaw.hits, { allowLoopbackForTest });
         totalBlockedUrlsCount = Math.max(totalBlockedUrlsCount, safeCombined.blockedUrls.length);
@@ -1204,8 +1258,8 @@ export function createRealtimeWebSearchExecutor({
               pyqPlan.isPyqGrounded &&
               isPyqDailyCaNoisyHit(h, {
                 domains,
-                targetIsoDate: pyqPlan.isDailyCurrentAffairs ? pyqPlan.targetDateIso : "",
-                isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs,
+                targetIsoDate: pyqPlan.isDailyCurrentAffairs && !hasProvidedHeadlines ? pyqPlan.targetDateIso : "",
+                isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs && !hasProvidedHeadlines,
               })
             ) {
               return false;
@@ -1371,7 +1425,7 @@ export function createRealtimeWebSearchExecutor({
             chunkVecsByUrl,
             ...curriculumFilterArgs,
             knowledgeTracing: ktProfile?.matched ? ktProfile : ktState,
-            maxHits: wantsComprehensiveDailyCa ? 20 : mode === "deep" ? 12 : 8,
+            maxHits: pyqTargetMaxHits,
             nowMs: nowFn(),
           });
           finalHits = reranked2.hits;
@@ -1411,9 +1465,27 @@ export function createRealtimeWebSearchExecutor({
       }
     }
 
-    if (pyqPlan.isDailyCurrentAffairs && Array.isArray(finalHits) && finalHits.length > 0) {
-      const candidateHitPool =
-        wantsComprehensiveDailyCa && Array.isArray(currentCandidates) && currentCandidates.length > finalHits.length
+    if ((pyqPlan.isDailyCurrentAffairs || hasProvidedHeadlines) && Array.isArray(finalHits) && finalHits.length > 0) {
+      const candidateMetaByUrl = new Map();
+      for (const c of Array.isArray(currentCandidates) ? currentCandidates : []) {
+        const u = String(c?.hit?.canonicalUrl || c?.hit?.url || "");
+        if (u) candidateMetaByUrl.set(u, c);
+      }
+      const candidateHitPool = hasProvidedHeadlines
+        ? merged.hits
+            .filter(h => Boolean(h?.url))
+            .map(h => {
+              const c = candidateMetaByUrl.get(String(h?.canonicalUrl || h?.url || ""));
+              return {
+                ...h,
+                ...(c?.rrf !== undefined ? { rrfScore: Number(c.rrf) } : {}),
+                ...(c?.quoteSpan ? { quoteSpan: c.quoteSpan } : {}),
+                ...(c?.prefetched ? { prefetched: true } : {}),
+                ...(c?.llmVerified ? { llmVerified: true } : {}),
+                ...(c?.debiasedConsensus ? { debiasedConsensus: true } : {}),
+              };
+            })
+        : wantsComprehensiveDailyCa && Array.isArray(currentCandidates) && currentCandidates.length > finalHits.length
           ? currentCandidates
               .filter(c => Boolean(c?.hit?.url))
               .map(c => ({
@@ -1427,8 +1499,13 @@ export function createRealtimeWebSearchExecutor({
           : finalHits;
       const diversifiedHits = filterAndDiversifyPyqDailyCaHits(candidateHitPool, pyqPlan, {
         domains,
-        maxHits: wantsComprehensiveDailyCa ? 20 : Math.min(20, Math.max(finalHits.length, 8)),
-        targetIsoDate: pyqPlan.targetDateIso,
+        maxHits: hasProvidedHeadlines
+          ? pyqTargetMaxHits
+          : wantsComprehensiveDailyCa
+            ? 20
+            : Math.min(20, Math.max(finalHits.length, 8)),
+        targetIsoDate: hasProvidedHeadlines ? "" : pyqPlan.targetDateIso,
+        prefetchedPassagesByUrl,
       });
       if (diversifiedHits.length > 0) {
         finalHits = assignWebCiteKeys(diversifiedHits);
@@ -1553,11 +1630,16 @@ export function createRealtimeWebSearchExecutor({
           prefetchedPassagesByUrl
         );
       }
-      const pyqCoverage = pyqPlan.isDailyCurrentAffairs
-        ? buildPyqDailyCaCoverageReport(out.structuredContent.hits || [])
-        : null;
+      const headlineMatches = hasProvidedHeadlines
+        ? matchHitsToProvidedHeadlines(pyqPlan.providedHeadlines, out.structuredContent.hits || [])
+        : [];
+      const pyqCoverage =
+        pyqPlan.isDailyCurrentAffairs || hasProvidedHeadlines
+          ? buildPyqDailyCaCoverageReport(out.structuredContent.hits || [])
+          : null;
       out.structuredContent.pyqCurrentAffairs = {
         isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs,
+        ...(hasProvidedHeadlines ? { providedHeadlines: pyqPlan.providedHeadlines, headlineMatches } : {}),
         reason: pyqPlan.reason,
         recommendedRecencyDays: pyqPlan.recommendedRecencyDays,
         recommendedScope: pyqPlan.recommendedScope,
@@ -1586,7 +1668,7 @@ export function createRealtimeWebSearchExecutor({
           costMeter: callMeter,
         },
       };
-      if (pyqPlan.isDailyCurrentAffairs && Array.isArray(out.content) && out.content[0]?.type === "text") {
+      if ((pyqPlan.isDailyCurrentAffairs || hasProvidedHeadlines) && Array.isArray(out.content) && out.content[0]?.type === "text") {
         const pyqSection = formatPyqCurrentAffairsSection(
           pyqPlan,
           out.structuredContent.hits || [],

@@ -844,6 +844,7 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
                 degradedChannel: out.degradedChannel ?? null,
                 qbat: out.qbat || null,
                 mvcc: out.mvcc || null,
+                usedVectors: Boolean(out.hasVecs || out.siftMaxStats),
                 siftMaxStats: out.siftMaxStats,
                 finalFilter: {
                     used: Boolean(out.filterInfo.used),

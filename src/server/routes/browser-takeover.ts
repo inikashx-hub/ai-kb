@@ -322,11 +322,43 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
         backendNodeId: Number(body.backendNodeId || 0),
         text: typeof body.text === 'string' ? body.text : '',
         isPassword: Boolean(body.isPassword),
+        ...(typeof body.privacyMode === 'boolean' ? { privacyMode: body.privacyMode } : {}),
       });
       if (!out.ok) return res.status(404).json(out);
       return res.json(out);
     } catch (err: unknown) {
       return res.status(400).json({ ok: false, error: String((err as { message?: unknown })?.message || 'Browser takeover action failed') });
+    }
+  });
+
+  app.post('/api/browser/takeover/:sessionId/privacy', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site privacy toggle rejected.' });
+    const existing = ctx.browserSessionRuntime.getSessionPublicStateAsync
+      ? await ctx.browserSessionRuntime.getSessionPublicStateAsync(req.params.sessionId)
+      : ctx.browserSessionRuntime.getSessionPublicState(req.params.sessionId);
+    if (!existing) return res.status(404).json({ ok: false, error: 'Browser takeover session not found.' });
+    if (sanitizeTenantId(existing.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== tenant.workspaceId) {
+      return res.status(403).json({ ok: false, error: 'Browser takeover session belongs to another workspace.' });
+    }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (typeof body.privacyMode !== 'boolean') {
+      return res.status(400).json({ ok: false, error: 'Boolean privacyMode is required.' });
+    }
+    try {
+      const out = await ctx.browserSessionRuntime.dispatchLiveInput(req.params.sessionId, {
+        type: 'privacy',
+        privacyMode: body.privacyMode,
+      });
+      if (!out?.ok) return res.status(400).json(out);
+      return res.json(out);
+    } catch (err: unknown) {
+      return res.status(400).json({
+        ok: false,
+        error: String((err as { message?: unknown })?.message || 'Failed to update privacy mode'),
+      });
     }
   });
 
